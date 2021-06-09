@@ -102,6 +102,19 @@ POST `http://127.0.0.1:1997/hook/`
 
 ![2](./docs/images/2.png)
 
+## 常见问题
+
+### 
+
+如果遇到错误信息:
+
+```
+status code: 405
+content: Invalid request: method GET not allowed, accept POST only
+```
+
+这可能是仓库的勾子地址不正确，一定要加上末尾的 `/` 符号。
+
 ## 开发计划
 
 [pdf2json]: https://www.npmjs.com/package/pdf2json

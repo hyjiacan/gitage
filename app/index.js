@@ -31,6 +31,7 @@ pathmap.map(router)
 
 console.info('Load http handlers')
 handlers.forEach(({test, handler}) => {
+  console.info(test)
   customHandlers.register(test, handler)
 })
 console.info('done')

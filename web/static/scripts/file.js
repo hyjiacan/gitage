@@ -69,7 +69,7 @@ function getUserInfo(origin, user, callback) {
     callback(users[user])
     return
   }
-  $.post('/proxy/', {
+  $.get('/proxy/', {
     target: origin + '/api/v1/users/' + user
   }).then(function (response) {
     users[user] = {
@@ -118,7 +118,7 @@ function highlightCurrentFile(editUrl) {
       .attr('datetime', date.attr('datetime'))
       .attr('title', date.attr('datetime'))
     setTimeout(function () {
-      getUserInfo(user.attr('data-user'), function (info) {
+      getUserInfo(origin, user.attr('data-user'), function (info) {
         if (info.avatar) {
           $('#update-user')
             .before($('<img width="16" height="16" style="vertical-align: -3px;margin-right: 2px">')

@@ -1,0 +1,57 @@
+#excel-sheets {
+    position: relative;
+    padding-bottom: 50px;
+}
+
+#content {
+    overflow: visible;
+}
+
+#table-header {
+    position: sticky;
+    top: 0;
+    width: 100%;
+    background-color: #ffffff;
+    padding: 0 0 10px 0;
+    overflow: auto;
+}
+
+.table-header--items {
+    border-bottom: 1px solid #eeeeee;
+    margin: 0;
+    padding: 0;
+}
+
+#table-header .table-sheet--name {
+    display: inline-block;
+    margin: 0 2px;
+    list-style: none;
+    font-size: 1.2em;
+    border-width: 1px 1px 0 1px;
+    border-color: #eeeeee;
+    border-style: solid;
+    padding: 5px 20px;
+    cursor: pointer;
+    color: #555555;
+}
+
+#table-header .table-sheet--name:hover,
+#table-header .table-sheet--name.active {
+    font-weight: bold;
+    border-top-width: 3px;
+}
+
+#table-content .table-content--sheet {
+    /*display: none;*/
+    height: 0;
+    opacity: 0;
+    overflow: hidden;
+    transition: height 600ms, opacity 600ms;
+}
+
+#table-content .table-content--sheet.active {
+    /*display: block;*/
+    height: auto;
+    opacity: 1;
+    overflow: visible;
+}

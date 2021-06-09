@@ -1,7 +1,7 @@
 {
   "name": "gitage",
   "description": "Static web server based on git-scm",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "private": true,
   "scripts": {
     "serve": "supervisor -w app -e js app/index.js",
@@ -27,7 +27,8 @@
     "@hyjiacan/wet": "^0.5.2",
     "iconv-lite": "^0.6.2",
     "mammoth": "^1.4.9",
-    "pdfobject": "^2.1.1"
+    "pdfobject": "^2.1.1",
+    "xlsx": "^0.17.0"
   },
   "devDependencies": {
     "chalk": "^4.1.0",
