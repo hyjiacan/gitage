@@ -194,6 +194,7 @@ module.exports = {
     const {stdout} = await util.runCommand(`git log -1 --format=fuller -- "${filePath}"`, tempDir)
 
     // commit 8e7b9877f68ccd08c770f891a28d887e2810c627
+    // Merge: e07453c fd210c2 这行在有合并时会出现
     // Author:     hyjiacan <hyjiacan@163.com>
     // AuthorDate: Tue Jul 28 10:37:11 2020 +0800
     // Commit:     hyjiacan <hyjiacan@163.com>
@@ -201,11 +202,21 @@ module.exports = {
     //
     //     Modified   docs/AJAX.md
     const lines = stdout.split('\n')
-    const {user} = /^Author:\s*(?<user>[\S]+)/.exec(lines[1]).groups
-    const {date, timezone} = /^AuthorDate:\s*(?<date>.+)(?<timezone>\+\d{4})$/.exec(lines[2]).groups
-    // 从第6行开始为消息内容
+    const hasMerge = lines[1].startsWith('Merge:')
+    let authorLine = lines[1]
+    let authorDate = lines[2]
+    if (hasMerge) {
+      authorLine = lines[2]
+      authorDate = lines[3]
+    } else {
+      authorLine = lines[1]
+      authorDate = lines[2]
+    }
+    const {user} = /^Author:\s*(?<user>[\S]+)/.exec(authorLine).groups
+    const {date, timezone} = /^AuthorDate:\s*(?<date>.+)(?<timezone>\+\d{4})$/.exec(authorDate).groups
+    // 从第6/7行开始为消息内容
     // 移除首尾的空白字符
-    const message = lines.slice(6).join('\n').trim()
+    const message = lines.slice(hasMerge ? 7 : 6).join('\n').trim()
 
     const localDate = new Date(date)
     // 得到的单位为分钟

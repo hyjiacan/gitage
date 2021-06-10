@@ -92,7 +92,8 @@ async function getReadmeFile(projectPath) {
 
 function getMeta(filename) {
   const relPath = path.relative(config.projectRoot, filename)
-  const {project, file} = /^(?<project>.+?[/\\].+?)[/\\](?<file>.+)$/.exec(relPath).groups
+  const match = /^(?<project>.+?[/\\].+?)[/\\](?<file>.+)$/.exec(relPath)
+  const {project, file} = match.groups
   return deploy.getFileInfo(project, file)
 }
 
