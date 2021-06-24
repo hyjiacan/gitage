@@ -26,6 +26,10 @@ const distConfig = {
         {
           from: './app/assets/',
           to: 'assets'
+        },
+        {
+          from: './app/http-handlers/tpls/',
+          to: 'tpls'
         }
         // {
         //   from: './workers/',

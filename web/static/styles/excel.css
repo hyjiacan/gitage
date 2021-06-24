@@ -28,5 +28,6 @@
 }
 
 #table-content .table-content--sheet table td {
-    min-height: 24px;
+    word-break: keep-all;
+    white-space: pre-wrap;
 }

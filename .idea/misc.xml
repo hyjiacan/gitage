@@ -3,4 +3,7 @@
   <component name="ProjectResources">
     <resource url="wet" location="$PROJECT_DIR$/node_modules/@hyjiacan/wet/src/jst.dtd" />
   </component>
+  <component name="WebPackConfiguration">
+    <option name="mode" value="DISABLED" />
+  </component>
 </project>
