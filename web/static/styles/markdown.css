@@ -1,6 +1,6 @@
-#content h1:not(:first-child),
-#content h2:not(:first-child),
-#content h3:not(:first-child) {
+#content.is-markdown h1:not(:first-child),
+#content.is-markdown h2:not(:first-child),
+#content.is-markdown h3:not(:first-child) {
     margin-top: 40px;
     margin-bottom: 10px;
 }
@@ -19,32 +19,32 @@
 
 }
 
-#content table {
+#content.is-markdown table {
     width: 100%;
     border-collapse: collapse;
     border: 1px solid #c1c1c1;
     margin-bottom: 10px;
 }
 
-#content table th p:last-child,
-#content table td p:last-child
+#content.is-markdown table th p:last-child,
+#content.is-markdown table td p:last-child
 {
     margin-bottom: 0;
 }
 
-#content table th,
-#content table td {
+#content.is-markdown table th,
+#content.is-markdown table td {
     border: 1px solid #c1c1c1;
     padding: 5px;
 }
 
-#content blockquote {
+#content.is-markdown blockquote {
     padding: 10px 5px;
     border-left: 4px solid #c0c0c0;
     color: #555555;
     background-color: #fafafa;
 }
 
-#content blockquote p:last-child {
+#content.is-markdown blockquote p:last-child {
     margin-bottom: 0;
 }

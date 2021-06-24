@@ -47,7 +47,7 @@ async function checkoutRepo(data) {
     let dirExists = fs.existsSync(tempDir)
 
     // .git 目录是否存在
-    if (!fs.existsSync(path.join(tempDir, '.git'))) {
+    if (dirExists && !fs.existsSync(path.join(tempDir, '.git'))) {
       fs.rmdirSync(tempDir, {recursive: true})
       dirExists = false
     }
