@@ -36,7 +36,7 @@ async function checkoutRepo(data) {
   // 由用户名和项目名称组成
   const tempDir = path.join(config.projectTemp, repository.owner.username, name)
 
-  const fullName = repository.full_name.replace('/', '#')
+  const fullName = repository.full_name
   const url = repository.clone_url
 
   // 写检出标记
@@ -119,12 +119,12 @@ async function checkoutRepo(data) {
     const ignore = pageConfig && pageConfig.ignore ? pageConfig.ignore : []
     ignore.push('.git')
 
-    const ignoreFile = path.join(config.projectTemp, '.ignore', `${repository.owner.username}#${name}.txt`)
+    const ignoreFile = path.join(config.projectTemp, '.ignore', `${repository.owner.username}/${name}.txt`)
     if (!fs.existsSync(path.dirname(ignoreFile))) {
       fs.mkdirSync(path.dirname(ignoreFile), {recursive: true})
     }
 
-    // // 此操作无法跨分区工作
+    // // renameSync 无法跨分区工作，所以弃之不用
     // fs.renameSync(dist, workingDir)
     if (process.platform === 'win32') {
       // Windows
@@ -152,9 +152,10 @@ async function checkoutRepo(data) {
       ]
       await util.runCommand(command.join(' '), tempDir)
     }
-    // 移除目录缓存
+    // 移除此仓库相关的缓存
     cache.remove('index', 'meta')
     cache.remove('catalog', fullName)
+    cache.remove('handlers', fullName)
     cache.remove('projects', 'projects')
     logger.info('Checkout done!')
   } catch (e) {

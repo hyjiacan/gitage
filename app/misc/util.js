@@ -97,9 +97,9 @@ module.exports = {
       stdout,
       stderr
     }
-    logger.debug(stdout)
+    logger.debug(this.iconv(stdout))
     if (stderr) {
-      logger.info(stderr)
+      logger.info(this.iconv(stderr))
     }
     return output
   },
@@ -152,5 +152,12 @@ module.exports = {
         resolve()
       }, delay)
     })
+  },
+  iconv(buffer) {
+    if (typeof buffer === 'string') {
+      buffer = new Buffer(buffer)
+    }
+    const charset = charsets.detect(buffer, 'gb2312')
+    return iconv.decode(buffer, charset)
   }
 }
