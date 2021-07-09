@@ -248,7 +248,7 @@ module.exports = {
 
     // 文件是否存在
     if (!fs.existsSync(abs)) {
-      logger.warn(`Assets not found: ${abs}`)
+      logger.warn(`Asset not found: ${abs}`)
       res.notFound()
       return
     }
