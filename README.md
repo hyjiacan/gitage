@@ -1,6 +1,6 @@
 # gitage
 
-Static web server based on NodeJS for git-pages.
+Git pages on NodeJS.
 
 Tested on [gitea](https://gitea.io/) for now.
 
