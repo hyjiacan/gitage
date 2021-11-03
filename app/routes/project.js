@@ -35,7 +35,18 @@ async function getPageConfig(userName, projectName) {
   const pageRoot = PAGE_CONFIG_MAP[projectName] = path.join(projectPath, dirName)
   // 部署内容的类型
   const contentType = pageConfig.type
-  const indexFile = path.join(pageRoot, pageConfig.index || (contentType === 'markdown' ? 'index.md' : 'index.html'))
+
+  let indexFile
+  if (pageConfig.index) {
+    indexFile = path.join(pageRoot, pageConfig.index)
+  } else if (contentType === 'markdown') {
+    indexFile = path.join(pageRoot, 'index.md')
+    if (!fs.existsSync(indexFile)) {
+      indexFile = path.join(pageRoot, 'readme.md')
+    }
+  } else {
+    indexFile = path.join(pageRoot, 'index.html')
+  }
 
   conf = {
     index: indexFile,
