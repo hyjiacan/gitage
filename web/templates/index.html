@@ -48,7 +48,7 @@
                 <t-for on="item of project.commits">
                   <li>
                     <span class="text-black-50">{{item.committer.name}}</span>
-                    <span datetime="{{item.timestamp}}" class="text-muted"></span>
+                    <span datetime="{{item.timestamp}}" class="commit-datetime text-muted"></span>
                     <span class="commit-message" title="{{item.message.length > 80 ? item.message : ''}}">
 					  <t-if on="item.message.length > 80">
 					    {{item.message.substr(0, 100)}}...

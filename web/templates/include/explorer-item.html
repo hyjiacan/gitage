@@ -1,0 +1,18 @@
+<t-with isfile="entity.type === 'file'">
+    <t-if on="isfile">
+        <span class="icon">
+            <span class="fa fa-file"></span>
+        </span>
+        <span class="entity-name">
+            <t-include file="explorer-item-link.html"/>
+        </span>
+    </t-if>
+    <t-else>
+        <span class="icon">
+            <span class="fa fa-folder"></span>
+        </span>
+        <span class="entity-name">
+            <t-include file="explorer-item-link.html"/>
+        </span>
+    </t-else>
+</t-with>

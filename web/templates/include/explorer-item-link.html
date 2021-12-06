@@ -1,0 +1,25 @@
+<t-with url="`/raw/${userName}/${projectName}/${currentPath}/${entity.name}`.replace(/\/+/g, '/')">
+    <t-if on="isfile">
+        <t-if on="entity.previewable">
+            <a href="javascript:previewFile('{{url}}', '{{entity.name}}')" title="预览">
+                {{entity.name}}
+            </a>
+            <a href="{{url}}" title="新窗口预览"
+               class="entity-item--link">
+                <i class="fa fa-external-link"></i>
+            </a>
+        </t-if>
+        <t-else>
+            <a>{{entity.name}}</a>
+        </t-else>
+        <a href="{{url}}?download" class="entity-item--link" target="{{url}}" title="下载">
+            <i class="fa fa-download"></i>
+        </a>
+    </t-if>
+    <t-else>
+        <a href="{{url}}" target="_self">{{entity.name}}</a>
+        <a href="{{url}}" target="{{url}}" class="entity-item--link" title="新窗口打开">
+            <i class="fa fa-external-link"></i>
+        </a>
+    </t-else>
+</t-with>

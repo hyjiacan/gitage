@@ -42,6 +42,7 @@ function loadFile(url, file) {
       contentElement.html(content)
       return
     }
+
     if (!isMarkdown(content)) {
       contentElement.empty().append($('<pre>').text(content))
       return

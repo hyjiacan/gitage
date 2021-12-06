@@ -12,12 +12,12 @@
 
 <script>
 $(function () {
-  if (timeago) {
+  if (window.timeago) {
     var items = document.querySelectorAll('span[datetime]')
     items.forEach(function (node) {
       node.title = node.getAttribute('datetime')
     })
-    timeago.render(items, 'zh_CN')
+    window.timeago.render(items, 'zh_CN')
   }
 })
 </script>

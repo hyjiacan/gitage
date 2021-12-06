@@ -204,8 +204,8 @@ module.exports = {
     //     Modified   docs/AJAX.md
     const lines = stdout.split('\n')
     const hasMerge = lines[1].startsWith('Merge:')
-    let authorLine = lines[1]
-    let authorDate = lines[2]
+    let authorLine
+    let authorDate
     if (hasMerge) {
       authorLine = lines[2]
       authorDate = lines[3]

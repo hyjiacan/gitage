@@ -16,9 +16,9 @@ class HttpClient {
     }
 
     this.options = {
-      host: this.url.hostname,
-      port: this.url.port,
-      path: this.url.pathname,
+      // host: this.url.hostname,
+      // port: this.url.port,
+      // path: this.url.pathname,
       headers: {
         'user-agent': `${pkg.name}/${pkg.version}`,
         'accept-encoding': 'utf-8',
@@ -33,7 +33,7 @@ class HttpClient {
 
   async get() {
     return new Promise((resolve, reject) => {
-      this.http.get(this.options, res => {
+      this.http.get(this.url, this.options, res => {
         if (res.statusCode !== 200) {
           reject(new Error(res.statusMessage))
         }

@@ -26,4 +26,11 @@
 
 .commit-message {
     word-break: break-all;
+    color: #666666;
+    font-size: 12px;
+}
+
+.commit-datetime {
+    color: #666666;
+    font-size: 12px;
 }

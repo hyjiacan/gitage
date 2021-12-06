@@ -53,6 +53,24 @@ const handlers = [{
     fs.writeFileSync(output, tpl.replace('${names}', names.join('')).replace('${sheets}', sheets.join('')))
     return {ext: '.html', mime: 'text/html'}
   }
+}, {
+  test: /\.(jpg|jpeg|bpm|png)/i,
+  size: 1024 * 100,
+  handler(filename, {output}) {
+    const extname = filename.split('.').pop()
+    const content = fs.readFileSync(filename)
+    fs.writeFileSync(output, content)
+    return {ext: extname, mime: `image/${extname}`}
+  }
+}, {
+  test: /\.svg/i,
+  size: 1024 * 100,
+  handler(filename, {output}) {
+    const extname = filename.split('.').pop()
+    const content = fs.readFileSync(filename)
+    fs.writeFileSync(output, content)
+    return {ext: extname, mime: `image/svg+xml`}
+  }
 }]
 
 module.exports = handlers

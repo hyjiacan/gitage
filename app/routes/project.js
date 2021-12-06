@@ -140,7 +140,7 @@ async function getMarkdownCatalog(currentPath, root) {
     // 文件
     const ext = path.extname(entity)
     const mime = MIME[ext] || 'application/octet-stream'
-    if (!/^\.(md|markdown|txt|text)$/i.test(ext) && !handlers.match(ext, mime)) {
+    if (!/^\.(md|markdown|txt|text)$/i.test(ext) && !handlers.match(ext, mime, stat.size)) {
       continue
     }
     const meta = await getMeta(abs)
@@ -259,14 +259,57 @@ module.exports = {
 
     // 文件是否存在
     if (!fs.existsSync(abs)) {
-      logger.warn(`Asset not found: ${abs}`)
-      res.notFound()
+      // logger.warn(`Asset not found: ${abs}`)
+      // res.notFound()
+      await res.render('explorer.html', {
+        projectName,
+        userName,
+        paths: [],
+        currentPath: '/',
+        entities: await this.getEntitiesFromPath(path.dirname(abs))
+      })
       return
     }
 
     const content = await util.readFile(filename)
     const mime = MIME[ext] || 'application/octet-stream'
     res.write(content, mime)
+  },
+  async getEntitiesFromPath(dirname) {
+    const entities = await util.readEntities(dirname)
+    // 先排序，直接排字符串更方便
+    entities.sort((a, b) => {
+      return a.toLowerCase() > b.toLowerCase() ? 1 : -1
+    })
+
+    const dirs = []
+    const files = []
+    for (const entity of entities) {
+      const fullname = path.join(dirname, entity)
+      const stat = fs.statSync(fullname)
+      const ext = path.extname(fullname)
+      const size = stat.size
+      if (stat.isFile()) {
+        if (['gitage.config.json', 'gitage.push.json'].indexOf(entity) !== -1) {
+          // 忽略配置相关文件
+          continue
+        }
+        files.push({
+          name: entity,
+          type: 'file',
+          previewable: stat.isFile() && handlers.match(ext, MIME[ext] || 'application/octet-stream', size)
+          // mtime: stat.mtime,
+          // size: size
+        })
+      } else {
+        dirs.push({
+          name: entity,
+          type: 'dir',
+          previewable: false
+        })
+      }
+    }
+    return [...dirs, ...files]
   },
   async raw(req, res, requestPath) {
     const userName = req.params.user
@@ -299,6 +342,20 @@ module.exports = {
     // 文件是否存在
     if (!fs.existsSync(abs)) {
       res.notFound()
+      return
+    }
+
+    if (fs.statSync(abs).isDirectory()) {
+      const paths = path.relative(conf.root, abs).split(path.sep)
+      // 当前项
+      const currentPath = paths.pop()
+      await res.render('explorer.html', {
+        projectName,
+        userName,
+        paths: paths,
+        currentPath,
+        entities: await this.getEntitiesFromPath(abs)
+      })
       return
     }
 

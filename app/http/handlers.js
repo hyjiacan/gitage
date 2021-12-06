@@ -8,17 +8,21 @@ const handlers = []
 
 const cachePath = path.join(config.cachePath, 'handlers')
 
-function register(test, handler) {
+function register({test, handler, size}) {
   handlers.push({
     expression: test,
+    size,
     handler
   })
 }
 
-function match(ext, mime) {
+function match(ext, mime, size) {
   let handler
   for (const item of handlers) {
     if (!item.expression.test(ext) && !item.expression.test(mime)) {
+      continue
+    }
+    if (size < item.size) {
       continue
     }
     handler = item.handler
