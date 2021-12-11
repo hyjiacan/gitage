@@ -30,3 +30,8 @@
 .entity-item--link:hover {
     text-decoration: none;
 }
+
+#content .img-fluid {
+    display: block;
+    margin: 15px auto
+}

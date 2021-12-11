@@ -54,8 +54,7 @@ const handlers = [{
     return {ext: '.html', mime: 'text/html'}
   }
 }, {
-  test: /\.(jpg|jpeg|bpm|png)/i,
-  size: 1024 * 100,
+  test: /\.(jpg|jpeg|bpm|png)$/i,
   handler(filename, {output}) {
     const extname = filename.split('.').pop()
     const content = fs.readFileSync(filename)

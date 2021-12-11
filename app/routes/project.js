@@ -297,7 +297,7 @@ module.exports = {
         files.push({
           name: entity,
           type: 'file',
-          previewable: stat.isFile() && handlers.match(ext, MIME[ext] || 'application/octet-stream', size)
+          previewable: !!handlers.match(ext, MIME[ext] || 'application/octet-stream', size)
           // mtime: stat.mtime,
           // size: size
         })
@@ -346,6 +346,14 @@ module.exports = {
     }
 
     if (fs.statSync(abs).isDirectory()) {
+      // 如果存在 index.html 就使用这个文件
+      const indexFile = path.join(abs, 'index.html')
+      if (fs.existsSync(indexFile)) {
+        res.write(fs.readFileSync(indexFile, {
+          encoding: ' utf8'
+        }), 'text/html')
+        return
+      }
       const paths = path.relative(conf.root, abs).split(path.sep)
       // 当前项
       const currentPath = paths.pop()

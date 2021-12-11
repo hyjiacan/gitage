@@ -1,4 +1,4 @@
-<t-with url="`/raw/${userName}/${projectName}/${currentPath}/${entity.name}`.replace(/\/+/g, '/')">
+<t-with url="`/raw/${userName}/${projectName}/${paths.join('/')}/${currentPath}/${entity.name}`.replace(/\/+/g, '/')">
     <t-if on="isfile">
         <t-if on="entity.previewable">
             <a href="javascript:previewFile('{{url}}', '{{entity.name}}')" title="预览">
