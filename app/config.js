@@ -15,7 +15,9 @@ const OPTIONS = {
   PROJECT_CHECKOUT_TMP: tempRoot,
   LOG_PATH: 'logs',
   LOG_LEVEL: 'info',
-  DEBUG: process.env.NODE_ENV !== 'production'
+  DEBUG: process.env.NODE_ENV !== 'production',
+  GIT_USERNAME: '',
+  GIT_PASSWORD: ''
 }
 
 function readConfigFile() {
@@ -56,6 +58,18 @@ if (!fs.existsSync(root)) {
   fs.mkdirSync(root, {recursive: true, mode: '777'})
 }
 
+function getGitAuthString() {
+  if (!OPTIONS.GIT_USERNAME) {
+    return ''
+  }
+  const user = encodeURIComponent(OPTIONS.GIT_USERNAME)
+  if (!OPTIONS.GIT_PASSWORD) {
+    return `${user}@`
+  }
+  const pswd = encodeURIComponent(OPTIONS.GIT_PASSWORD)
+  return `${user}:${pswd}@`
+}
+
 const options = {
   name: 'Gitage',
   description: '基于GIT的静态WEB服务',
@@ -71,7 +85,12 @@ const options = {
   logLevel: OPTIONS.LOG_LEVEL,
   host: OPTIONS.HOST,
   port: OPTIONS.PORT,
-  debug: OPTIONS.DEBUG
+  debug: OPTIONS.DEBUG,
+  git: {
+    username: (OPTIONS.GIT_USERNAME || '').trim(),
+    password: (OPTIONS.GIT_PASSWORD || '').trim(),
+    authString: getGitAuthString()
+  }
 }
 
 function createIfNotExists(thePath) {

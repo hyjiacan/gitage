@@ -37,8 +37,18 @@ function isMarkdown(content) {
 function loadFile(url, file) {
   var contentElement = $('#content').html('加载中...')
   $.get(url).then(function (content, state, xhr) {
+    if (Object.prototype.toString.call(content) === '[object XMLDocument]') {
+      contentElement.empty().append(content.documentElement)
+      return
+    }
+
     var contentType = xhr.getResponseHeader('content-type')
     if (/text\/html/.test(contentType)) {
+      contentElement.html(content)
+      return
+    }
+
+    if (/image\//.test(contentType)) {
       contentElement.html(content)
       return
     }

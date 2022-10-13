@@ -1,6 +1,7 @@
 const logger = require('../misc/logger')
 const deploy = require('../misc/deploy')
 const HttpClient = require('../http/HttpClient')
+const config = require('../config')
 
 const HOSTS = ['gitea', 'gogs', 'gitlab', 'github']
 
@@ -28,6 +29,12 @@ async function handleRequest(req, eventType) {
   const branch = ref.split('/')[2]
 
   const repoUrl = new URL(data.repository.html_url)
+  if (config.git.username) {
+    repoUrl.username = config.git.username
+  }
+  if (config.git.password) {
+    repoUrl.password = config.git.password
+  }
 
   // 判断请求是否有效
   // 加载 gitage.config.json

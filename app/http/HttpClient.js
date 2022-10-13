@@ -60,7 +60,7 @@ class HttpClient {
   /**
    *
    * @param url
-   * @param options
+   * @param [options]
    * @return {Promise<Buffer>}
    */
   static get(url, options) {

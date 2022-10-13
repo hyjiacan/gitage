@@ -132,7 +132,7 @@ async function checkoutRepo(data) {
       // 忽略的文件/目录
       // gitage.config.js ->
       // ignore: []
-      fs.appendFileSync(ignoreFile, ignore.map(item => path.join(tempDir, item)).join(os.EOL), {encoding: 'utf8'})
+      fs.writeFileSync(ignoreFile, ignore.map(item => path.join(tempDir, item)).join(os.EOL), {encoding: 'utf8'})
 
       await util.runCommand(`xcopy "${tempDir}" "${workingDir}" /S /I${VERBOSE ? '' : ' /Q'} /EXCLUDE:${ignoreFile}`, tempDir)
     } else {

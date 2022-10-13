@@ -69,6 +69,10 @@
         "https://cdn.jsdelivr.net/npm/highlightjs@9/styles/solarized-dark.min.css",
         "https://cdn.jsdelivr.net/npm/highlightjs@9/styles/solarized-light.min.css"
       ]
+    },
+    "viewer.js": {
+      "js": "https://cdn.jsdelivr.net/npm/viewerjs@1/dist/viewer.min.js",
+      "css": "https://cdn.jsdelivr.net/npm/viewerjs@1/dist/viewer.min.css"
     }
   }
 }
