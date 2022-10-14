@@ -14,10 +14,10 @@ const OPTIONS = {
   PROJECT_ROOT_URL: 'projects',
   PROJECT_CHECKOUT_TMP: tempRoot,
   LOG_PATH: 'logs',
-  LOG_LEVEL: 'info',
+  LOG_LEVEL: 'debug',
   DEBUG: process.env.NODE_ENV !== 'production',
-  GIT_USERNAME: '',
-  GIT_PASSWORD: ''
+  GIT_USERNAME: 'teamcity',
+  GIT_PASSWORD: '123asd'
 }
 
 function readConfigFile() {

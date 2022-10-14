@@ -65,6 +65,16 @@ function loadFile(url, file) {
     })
     var html = marked(content)
     contentElement.html(html).addClass('is-markdown')
+
+    // 目录
+    var headings = contentElement.find('h1[id], h2[id], h3[id], h4[id], h5[id], h6[id], h7[id]');
+    var catalog = $('<div id="md-catalog">')
+    $('div.item-content.active').parent().append(catalog)
+    headings.each(function(i, heading) {
+      var indent = parseInt(heading.tagName[1]) - 1
+      var headingText = $(heading).text().toLowerCase()
+      catalog.append($(`<div class="heading-item" style="text-indent: ${indent}em"><a href="#${encodeURIComponent(headingText)}">${headingText}</a></div>`))
+    })
   }).catch(e => {
     contentElement.html(`<div class="err text-muted m-5">File ${e.statusText}: <b>${decodeURI(file)}</b></div>`)
   })

@@ -34,10 +34,24 @@ async function checkoutRepo(data) {
   const branch = ref.split('/')[2]
 
   // 由用户名和项目名称组成
-  const tempDir = path.join(config.projectTemp, repository.owner.username, name)
+  const tempDir = path.join(config.projectTemp, repository.owner.username, name, branch)
 
   const fullName = repository.full_name
-  const url = repository.clone_url
+
+  logger.info(`Checking out repository: ${fullName}`)
+
+  const repoUrl = new URL(repository.clone_url)
+  if (config.git.username) {
+    repoUrl.username = config.git.username
+  }
+  if (config.git.password) {
+    repoUrl.password = config.git.password
+  }
+
+  // 判断请求是否有效
+  // 加载 gitage.config.json
+  // 当文件不存在时返回 500
+  const url = repoUrl.href
 
   // 写检出标记
   await setFlag(fullName)
@@ -48,7 +62,7 @@ async function checkoutRepo(data) {
 
     // .git 目录是否存在
     if (dirExists && !fs.existsSync(path.join(tempDir, '.git'))) {
-      fs.rmdirSync(tempDir, {recursive: true})
+      fs.rmSync(tempDir, {recursive: true})
       dirExists = false
     }
 
@@ -58,16 +72,17 @@ async function checkoutRepo(data) {
       await util.runCommand(`git remote set-url origin ${url}`, tempDir)
       // 清空工作目录
       await util.runCommand(`git clean -f -d "${tempDir}"`, tempDir)
-      // logger.info(`rmdir: ${dist}`)
-      // fs.rmdirSync(dist, {recursive: true})
+      // logger.info(`rm: ${dist}`)
+      // fs.rmSync(dist, {recursive: true})
       // git --work-tree=${WEB_DIR} checkout --force
       await util.runCommand(`git fetch origin ${branch} --prune ${VERBOSE}`, tempDir)
-      // await util.runCommand(`git reset --hard origin/${branch}`, dist)
+      await util.runCommand(`git reset --hard origin/${branch}`, tempDir)
       const head = await util.readFileContent(path.join(tempDir, '.git', 'HEAD'))
       logger.info('Checking current branch name: ' + head)
       if (!head.startsWith(`ref: refs/heads/${branch}`)) {
         await util.runCommand(`git checkout -B ${branch} -f`, tempDir)
       }
+      await util.runCommand(`git reset --hard origin/${branch}`, tempDir)
       try {
         await util.runCommand(`git merge --abort`, tempDir)
       } catch (e) {
@@ -82,6 +97,7 @@ async function checkoutRepo(data) {
       // await util.runComman(`git clone -b ${branch} ${VERBOSE} --depth=1 ${url} "${tempDir}"`, tempDir)
       await util.runCommand(`git clone -b ${branch} ${VERBOSE} ${url} "${tempDir}"`, tempDir)
     }
+    logger.info('Data is ready')
 
     // 写 push 数据
     await util.writeFile(path.join(tempDir, config.pushFile), data)
@@ -104,9 +120,9 @@ async function checkoutRepo(data) {
     }
 
     // 移动目录
-    const workingDir = path.join(config.projectRoot, repository.owner.username, name)
+    const workingDir = path.join(config.projectRoot, repository.owner.username, name, branch)
     if (fs.existsSync(workingDir)) {
-      fs.rmdirSync(workingDir, {recursive: true})
+      fs.rmSync(workingDir, {recursive: true})
     }
     try {
       fs.mkdirSync(workingDir, {recursive: true})
@@ -173,7 +189,7 @@ module.exports = {
    */
   clearFlag() {
     if (fs.existsSync(FLAG_DIR)) {
-      fs.rmdirSync(FLAG_DIR, {recursive: true})
+      fs.rmSync(FLAG_DIR, {recursive: true})
     }
   },
   /**

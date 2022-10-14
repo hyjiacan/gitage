@@ -45,14 +45,14 @@ async function handle(filename, ext, mime) {
   }
 
   // Try to read from cache
-  if (fs.existsSync(cacheFileName)) {
-    const {ext, mime} = await util.readFileContent(cacheFileName + '.json', true)
-    return {
-      ext,
-      mime,
-      file: cacheFileName
-    }
-  }
+  // if (fs.existsSync(cacheFileName)) {
+  //   const {ext, mime} = await util.readFileContent(cacheFileName + '.json', true)
+  //   return {
+  //     ext,
+  //     mime,
+  //     file: cacheFileName
+  //   }
+  // }
   const result = await handler.call(null, filename, {ext, mime, output: cacheFileName})
   if (!result.ext) {
     throw new Error('Return value of handler must contains field "ext"')

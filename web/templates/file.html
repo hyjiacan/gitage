@@ -17,7 +17,7 @@
 </head>
 <body>
 <!--<div class="{{isReadme ? 'container' : 'container'}}">-->
-<div class="container">
+<div id="container" class="">
   <t-include file="include/header.html"/>
   <nav aria-label="breadcrumb" class="position-relative">
     <ol class="breadcrumb">
@@ -32,7 +32,7 @@
       <li class="breadcrumb-item">
         <a href="/projects/{{userName}}/">{{userName}}</a>
       </li>
-      <li class="breadcrumb-item active" aria-current="page">{{projectName}}</li>
+      <li class="breadcrumb-item active" aria-current="page">{{projectName}}({{branchName}})</li>
       <li class="breadcrumb-item">
         {{decodeURI(file).split('/').pop()}}
       </li>
@@ -52,7 +52,7 @@
     <div class="float-left">
       <span>
         <i class="fa fa-book"></i>
-        <span>{{$project.repository.description}}</span>
+        <span>{{$project.repository.description || '无描述'}}</span>
       </span>
     </div>
     <div class="float-right">
@@ -75,7 +75,7 @@
     <span class="clearfix"></span>
   </div>
   <hr>
-  <div id="container">
+  <div id="container" class="{{isReadme ? 'is-readme' : ''}}">
     <t-if on="!isReadme">
       <div id="sidebar">
         <ul id="catalog">
@@ -99,7 +99,7 @@
                   <t-else>
                     <i class="fa fa-file-text-o"></i>
                   </t-else>
-                  <a href="/projects/{{userName}}/{{projectName}}/{{item.file}}" class="text-wrap">
+                  <a href="/projects/{{userName}}/{{projectName}}/{{branchName}}/{{item.file}}" class="text-wrap">
                     {{item.name}}
                   </a>
                   <div class="data-msg">
@@ -135,7 +135,7 @@
 </div>
 <script>
 (function () {
-  var container = $('body>.container:first')
+  var container = $('#container')
   $('#tool-btn-focus').click(function () {
     container.toggleClass('mode-focus')
   })
@@ -145,14 +145,14 @@
   <script src="/static/scripts/file.js"></script>
   <script type="text/javascript">
   $(function () {
-    loadFile('/raw/{{userName}}/{{projectName}}/{{file}}', '{{file}}')
+    loadFile('/raw/{{userName}}/{{projectName}}/{{branchName}}/{{file}}', '{{file}}')
   })
   </script>
 </t-if>
 <t-elif on="/^\.pdf$/i.test(ext)">
   <script type="text/javascript">
   $(function () {
-    PDFObject.embed('/raw/{{userName}}/{{projectName}}/{{file}}', '#content', {
+    PDFObject.embed('/raw/{{userName}}/{{projectName}}/{{branchName}}/{{file}}', '#content', {
       fallbackLink: `<p>你用的古董浏览器不支持PDF文件预览，点此<a href="[url]" target="_blank">下载</a></p>`
     })
   })

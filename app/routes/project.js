@@ -1,63 +1,68 @@
-const fs = require('fs')
-const path = require('path')
+const fs = require("fs");
+const path = require("path");
 // const {Worker} = require('worker_threads')
 
-const config = require('../config')
+const config = require("../config");
 
-const MIME = require('../assets/mime')
-const util = require('../misc/util')
-const logger = require('../misc/logger')
-const deploy = require('../misc/deploy')
-const cache = require('../misc/cache')
-const handlers = require('../http/handlers')
+const MIME = require("../assets/mime");
+const util = require("../misc/util");
+const logger = require("../misc/logger");
+const deploy = require("../misc/deploy");
+const cache = require("../misc/cache");
+const handlers = require("../http/handlers");
 
 // const catalogWorkerFile = path.resolve(path.join(config.root, 'workers/catalog.js'))
 
 // const catalogWorker = new Worker(catalogWorkerFile)
 
-const PAGE_CONFIG_MAP = Object.create(null)
+const PAGE_CONFIG_MAP = Object.create(null);
 
 // catalogWorker.setMaxListeners(Infinity)
 
 // 读取配置文件
-async function getPageConfig(userName, projectName) {
-  const id = `${userName}/${projectName}`
+async function getPageConfig(userName, projectName, branchName) {
+  const id = `${userName}/${projectName}/${branchName}`;
 
-  let conf = PAGE_CONFIG_MAP[id]
+  let conf = PAGE_CONFIG_MAP[id];
   if (conf) {
-    return conf
+    return conf;
   }
 
-  const projectPath = path.join(config.projectRoot, userName, projectName)
-  const configFile = path.join(projectPath, config.configFile)
-  const pageConfig = fs.existsSync(configFile) ? await util.readFileContent(configFile, true) : Object.create(null)
-  const dirName = pageConfig.path || 'docs'
-  const pageRoot = PAGE_CONFIG_MAP[projectName] = path.join(projectPath, dirName)
+  const projectPath = path.join(config.projectRoot, userName, projectName, branchName);
+  const configFile = path.join(projectPath, config.configFile);
+  const pageConfig = fs.existsSync(configFile)
+    ? await util.readFileContent(configFile, true)
+    : Object.create(null);
+  const dirName = pageConfig.path || "docs";
+  const pageRoot = (PAGE_CONFIG_MAP[id] = path.join(
+    projectPath,
+    dirName
+  ));
   // 部署内容的类型
-  const contentType = pageConfig.type
+  const contentType = pageConfig.type;
 
-  let indexFile
+  let indexFile;
   if (pageConfig.index) {
-    indexFile = path.join(pageRoot, pageConfig.index)
-  } else if (contentType === 'markdown') {
-    indexFile = path.join(pageRoot, 'index.md')
+    indexFile = path.join(pageRoot, pageConfig.index);
+  } else if (contentType === "markdown") {
+    indexFile = path.join(pageRoot, "index.md");
     if (!fs.existsSync(indexFile)) {
-      indexFile = path.join(pageRoot, 'readme.md')
+      indexFile = path.join(pageRoot, "readme.md");
     }
   } else {
-    indexFile = path.join(pageRoot, 'index.html')
+    indexFile = path.join(pageRoot, "index.html");
   }
 
   conf = {
     index: indexFile,
     root: pageRoot,
     type: contentType,
-    dirName
-  }
+    dirName,
+  };
 
-  PAGE_CONFIG_MAP[id] = conf
+  PAGE_CONFIG_MAP[id] = conf;
 
-  return conf
+  return conf;
 }
 
 /**
@@ -66,15 +71,15 @@ async function getPageConfig(userName, projectName) {
  * @return {Promise<string|null>}
  */
 async function getReadmeFile(projectPath) {
-  const files = await util.readDir(projectPath, true)
+  const files = await util.readDir(projectPath, true);
   // 查找第一个 以 readme 开头的文件即可
   // 忽略大小写
   for (const file of files) {
     if (/^readme/i.test(file)) {
-      return path.join(file)
+      return path.join(file);
     }
   }
-  return null
+  return null;
 }
 
 // async function getMarkdownCatalog(currentPath) {
@@ -102,10 +107,10 @@ async function getReadmeFile(projectPath) {
 // }
 
 function getMeta(filename) {
-  const relPath = path.relative(config.projectRoot, filename)
-  const match = /^(?<project>.+?[/\\].+?)[/\\](?<file>.+)$/.exec(relPath)
-  const {project, file} = match.groups
-  return deploy.getFileInfo(project, file)
+  const relPath = path.relative(config.projectRoot, filename);
+  const match = /^(?<project>.+?[/\\].+?[/\\].+?)[/\\](?<file>.+)$/.exec(relPath);
+  const { project, file } = match.groups;
+  return deploy.getFileInfo(project, file);
 }
 
 /**
@@ -113,284 +118,329 @@ function getMeta(filename) {
  * @return {Promise<>}
  */
 async function getMarkdownCatalog(currentPath, root) {
-  root = root || currentPath
-  const relativeRoot = path.relative(root, currentPath)
-  const entities = await util.readEntities(currentPath)
+  root = root || currentPath;
+  const relativeRoot = path.relative(root, currentPath);
+  const entities = await util.readEntities(currentPath);
 
   // entities.sort((a, b) => a > b ? 1 : -1)
 
-  const dirs = []
-  const files = []
+  const dirs = [];
+  const files = [];
 
   for (const entity of entities) {
-    const abs = path.join(currentPath, entity)
-    const stat = fs.statSync(abs)
+    const abs = path.join(currentPath, entity);
+    const stat = fs.statSync(abs);
     // 读取目录
     if (stat.isDirectory()) {
-      const children = await getMarkdownCatalog(abs, root)
+      const children = await getMarkdownCatalog(abs, root);
       if (!children.length) {
-        continue
+        continue;
       }
       dirs.push({
-        type: 'dir',
+        type: "dir",
         name: path.basename(entity),
-        children
-      })
+        children,
+      });
     }
     // 文件
-    const ext = path.extname(entity)
-    const mime = MIME[ext] || 'application/octet-stream'
-    if (!/^\.(md|markdown|txt|text)$/i.test(ext) && !handlers.match(ext, mime, stat.size)) {
-      continue
+    const ext = path.extname(entity);
+    const mime = MIME[ext] || "application/octet-stream";
+    if (
+      !/^\.(md|markdown|txt|text)$/i.test(ext) &&
+      !handlers.match(ext, mime, stat.size)
+    ) {
+      continue;
     }
-    const meta = await getMeta(abs)
+    const meta = await getMeta(abs);
     files.push({
       name: path.basename(entity),
       ext,
-      file: encodeURI(path.join(relativeRoot, entity).replace(/\\/g, '/')),
-      meta
-    })
+      file: encodeURI(path.join(relativeRoot, entity).replace(/\\/g, "/")),
+      meta,
+    });
   }
-  return dirs.concat(files)
+  return dirs.concat(files);
 }
 
 async function renderMarkdown(res, option) {
-  let {userName, projectName, requestName, docRoot, catalog, isReadme} = option
+  let { userName, projectName, branchName, requestName, docRoot, catalog, isReadme } =
+    option;
 
   // 这是原始的 push 数据
-  const project = await util.readFileContent(path.join(config.projectRoot, userName, projectName, config.pushFile), true)
-  requestName = requestName.replace(/\\/g, '/')
+  const project = await util.readFileContent(
+    path.join(config.projectRoot, userName, projectName, branchName, config.pushFile),
+    true
+  );
+  requestName = requestName.replace(/\\/g, "/");
 
-  await res.render('file.html', {
+  await res.render("file.html", {
     $project: project,
     userName,
     projectName,
+    branchName,
     catalog: catalog || [],
-    file: encodeURI(requestName.replace(/^\//, '')),
+    file: encodeURI(requestName.replace(/^\//, "")),
     name: path.basename(requestName),
     ext: path.extname(requestName),
     isReadme,
     editUrl: [
-      project.repository.html_url.replace(/\/$/g, ''),
-      project.ref.replace('refs/heads', 'src/branch'),
-      isReadme ? '' : docRoot.replace(/^\/(.+?)?\/?$/g, '$1'),
-      requestName.replace(/^\//, '')
-    ].filter(i => !!i).join('/')
-  })
+      project.repository.html_url.replace(/\/$/g, ""),
+      project.ref.replace("refs/heads", "src/branch"),
+      isReadme ? "" : docRoot.replace(/^\/(.+?)?\/?$/g, "$1"),
+      requestName.replace(/^\//, ""),
+    ]
+      .filter((i) => !!i)
+      .join("/"),
+  });
 }
 
 module.exports = {
   async read(userPath) {
-    const dirs = await util.readDir(userPath)
-    const projects = []
-    for (const dir of dirs) {
+    const projects = [];
+  const dirs = await util.readDir(userPath);
+
+  for (const dir of dirs) {
+    const projectPath = path.join(userPath, dir);
+    const branches = await util.readDir(projectPath);
+
+    for (const branch of branches) {
       // 这是原始的 push 数据
-      const project = await util.readFileContent(path.join(userPath, dir, config.pushFile), true)
+      const project = await util.readFileContent(
+        path.join(projectPath, branch, config.pushFile),
+        true
+      );
+      project.branch = branch
       // 追加 readme 文件信息
-      const readmeFile = await getReadmeFile(path.join(userPath, dir))
+      const readmeFile = await getReadmeFile(path.join(projectPath, branch));
       if (readmeFile) {
-        project.readme = readmeFile
+        project.readme = readmeFile;
       }
-      projects.push(project)
+      projects.push(project);
     }
-    return projects
+  }
+  
+  return projects;
   },
   async index(req, res, requestPath) {
-    const userName = req.params.user
-    const projectName = req.params.project
+    const userName = req.params.user;
+    const projectName = req.params.project;
+    const branchName = req.params.branch;
 
-    const projectPath = path.join(config.projectRoot, userName, projectName)
+    const projectPath = path.join(config.projectRoot, userName, projectName, branchName);
 
     if (!util.checkPath(res, projectPath)) {
-      return
+      return;
     }
 
-    const fullName = `${userName}/${projectName}`
+    const fullName = `${userName}/${projectName}/${branchName}`;
 
     if (deploy.isPending(fullName)) {
-      await res.notAvailable(`Project ${fullName} is deploying, please waiting for a moment`)
-      return
+      await res.notAvailable(
+        `Project ${fullName} is deploying, please waiting for a moment`
+      );
+      return;
     }
 
-    const conf = await getPageConfig(userName, projectName)
+    const conf = await getPageConfig(userName, projectName, branchName);
 
     // 查看项目的 readme
     if (/^\/readme/i.test(requestPath)) {
       if (!util.checkPath(res, path.join(projectPath, requestPath))) {
-        return
+        return;
       }
       await renderMarkdown(res, {
         userName,
         projectName,
+        branchName,
         requestName: requestPath,
         docRoot: conf.dirName,
-        isReadme: true
-      })
-      return
+        isReadme: true,
+      });
+      return;
     }
 
-    const filename = requestPath === '/' ? conf.index : path.join(conf.root, requestPath)
+    const filename =
+      requestPath === "/" ? conf.index : path.join(conf.root, requestPath);
 
-    const abs = path.resolve(filename)
+    const abs = path.resolve(filename);
 
     // 如果最后的绝对路径不是以 projectPath 开头，表示越权访问了
     if (!abs.startsWith(projectPath)) {
-      logger.warn(`Access not granted: ${requestPath}`)
-      res.notFound()
-      return
+      logger.warn(`Access not granted: ${requestPath}`);
+      res.notFound();
+      return;
     }
 
-    const ext = path.extname(filename)
+    const ext = path.extname(filename);
 
     // 部署的是 markdown 内容
-    if (conf.type === 'markdown' && (/^\.(markdown|md|txt|text)$/i.test(ext) || handlers.match(ext, MIME[ext]))) {
-      const catalog = await cache.get('catalog', fullName, () => {
-        return getMarkdownCatalog(conf.root)
-      })
+    if (
+      conf.type === "markdown" &&
+      (/^\.(markdown|md|txt|text)$/i.test(ext) ||
+        handlers.match(ext, MIME[ext]))
+    ) {
+      const catalog = await cache.get("catalog", fullName, () => {
+        return getMarkdownCatalog(conf.root);
+      });
       await renderMarkdown(res, {
         userName,
         projectName,
+        branchName,
         requestName: path.relative(conf.root, filename),
         docRoot: conf.dirName,
-        catalog
-      })
-      return
+        catalog,
+      });
+      return;
     }
 
     // 文件是否存在
     if (!fs.existsSync(abs)) {
       // logger.warn(`Asset not found: ${abs}`)
       // res.notFound()
-      await res.render('explorer.html', {
+      await res.render("explorer.html", {
         projectName,
         userName,
         paths: [],
-        currentPath: '/',
-        entities: await this.getEntitiesFromPath(path.dirname(abs))
-      })
-      return
+        currentPath: "/",
+        entities: await this.getEntitiesFromPath(path.dirname(abs)),
+      });
+      return;
     }
 
-    const content = await util.readFile(filename)
-    const mime = MIME[ext] || 'application/octet-stream'
-    res.write(content, mime)
+    const content = await util.readFile(filename);
+    const mime = MIME[ext] || "application/octet-stream";
+    res.write(content, mime);
   },
   async getEntitiesFromPath(dirname) {
-    const entities = await util.readEntities(dirname)
+    const entities = await util.readEntities(dirname);
     // 先排序，直接排字符串更方便
     entities.sort((a, b) => {
-      return a.toLowerCase() > b.toLowerCase() ? 1 : -1
-    })
+      return a.toLowerCase() > b.toLowerCase() ? 1 : -1;
+    });
 
-    const dirs = []
-    const files = []
+    const dirs = [];
+    const files = [];
     for (const entity of entities) {
-      const fullname = path.join(dirname, entity)
-      const stat = fs.statSync(fullname)
-      const ext = path.extname(fullname)
-      const size = stat.size
+      const fullname = path.join(dirname, entity);
+      const stat = fs.statSync(fullname);
+      const ext = path.extname(fullname);
+      const size = stat.size;
       if (stat.isFile()) {
-        if (['gitage.config.json', 'gitage.push.json'].indexOf(entity) !== -1) {
+        if (["gitage.config.json", "gitage.push.json"].indexOf(entity) !== -1) {
           // 忽略配置相关文件
-          continue
+          continue;
         }
         files.push({
           name: entity,
-          type: 'file',
-          previewable: !!handlers.match(ext, MIME[ext] || 'application/octet-stream', size)
+          type: "file",
+          previewable: !!handlers.match(
+            ext,
+            MIME[ext] || "application/octet-stream",
+            size
+          ),
           // mtime: stat.mtime,
           // size: size
-        })
+        });
       } else {
         dirs.push({
           name: entity,
-          type: 'dir',
-          previewable: false
-        })
+          type: "dir",
+          previewable: false,
+        });
       }
     }
-    return [...dirs, ...files]
+    return [...dirs, ...files];
   },
   async raw(req, res, requestPath) {
-    const userName = req.params.user
-    const projectName = req.params.project
+    const userName = req.params.user;
+    const projectName = req.params.project;
+    const branchName = req.params.branch;
 
-    const projectPath = path.join(config.projectRoot, userName, projectName)
+    const projectPath = path.join(config.projectRoot, userName, projectName, branchName);
 
     if (!util.checkPath(res, projectPath)) {
-      return
+      return;
     }
 
-    const fullName = `${userName}/${projectName}`
+    const fullName = `${userName}/${projectName}/${branchName}`;
 
     if (deploy.isPending(fullName)) {
-      await res.notAvailable(`正在部署项目 "${fullName}"，请稍等片刻`, 'text/plain')
-      return
+      await res.notAvailable(
+        `正在部署项目 "${fullName}"，请稍等片刻`,
+        "text/plain"
+      );
+      return;
     }
-    const conf = await getPageConfig(userName, projectName)
+    const conf = await getPageConfig(userName, projectName, branchName);
 
-    const filename = /^\/readme/i.test(requestPath) ? path.join(projectPath, requestPath) : path.join(conf.root, requestPath)
+    const filename = /^\/readme/i.test(requestPath)
+      ? path.join(projectPath, requestPath)
+      : path.join(conf.root, requestPath);
 
-    const abs = path.resolve(filename)
+    const abs = path.resolve(filename);
 
     // 如果最后的绝对路径不是以 projectPath 开头，表示越权访问了
     if (!abs.startsWith(projectPath)) {
-      res.notFound()
-      return
+      res.notFound();
+      return;
     }
 
     // 文件是否存在
     if (!fs.existsSync(abs)) {
-      res.notFound()
-      return
+      res.notFound();
+      return;
     }
 
     if (fs.statSync(abs).isDirectory()) {
       // 如果存在 index.html 就使用这个文件
-      const indexFile = path.join(abs, 'index.html')
+      const indexFile = path.join(abs, "index.html");
       if (fs.existsSync(indexFile)) {
-        res.write(fs.readFileSync(indexFile, {
-          encoding: ' utf8'
-        }), 'text/html')
-        return
+        res.write(
+          fs.readFileSync(indexFile, {
+            encoding: " utf8",
+          }),
+          "text/html"
+        );
+        return;
       }
-      const paths = path.relative(conf.root, abs).split(path.sep)
+      const paths = path.relative(conf.root, abs).split(path.sep);
       // 当前项
-      const currentPath = paths.pop()
-      await res.render('explorer.html', {
+      const currentPath = paths.pop();
+      await res.render("explorer.html", {
         projectName,
         userName,
+        branchName,
         paths: paths,
         currentPath,
-        entities: await this.getEntitiesFromPath(abs)
-      })
-      return
+        entities: await this.getEntitiesFromPath(abs),
+      });
+      return;
     }
 
-    let ext = path.extname(abs)
-    let mime = MIME[ext] || 'application/octet-stream'
+    let ext = path.extname(abs);
+    let mime = MIME[ext] || "application/octet-stream";
 
-    let outputFilename
+    let outputFilename;
     if (req.query.download) {
-      res.header('Content-Disposition', 'attachment')
-      outputFilename = abs
+      res.header("Content-Disposition", "attachment");
+      outputFilename = abs;
     } else {
       // 下载时不需要去做这个事
-      const result = await handlers.handle(abs, ext, mime)
+      const result = await handlers.handle(abs, ext, mime);
       if (result) {
-        ext = result.ext
-        mime = result.mime
-        outputFilename = result.file
+        ext = result.ext;
+        mime = result.mime;
+        outputFilename = result.file;
       } else {
-        outputFilename = abs
+        outputFilename = abs;
       }
     }
-    let content
-    if (mime.startsWith('text/')) {
-      content = await util.readFileContent(outputFilename)
+    let content;
+    if (mime.startsWith("text/")) {
+      content = await util.readFileContent(outputFilename);
     } else {
-      content = await util.readFile(outputFilename)
+      content = await util.readFile(outputFilename);
     }
-    res.write(content, mime)
-  }
-}
+    res.write(content, mime);
+  },
+};

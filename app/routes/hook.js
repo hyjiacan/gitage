@@ -39,9 +39,12 @@ async function handleRequest(req, eventType) {
   // 判断请求是否有效
   // 加载 gitage.config.json
   // 当文件不存在时返回 500
-  const url = `${repoUrl.origin}/api/v1/repos/${data.repository.full_name}/contents/gitage.config.json?ref=${data.after}`
+  repoUrl.pathname = `/api/v1/repos/${data.repository.full_name}/contents/gitage.config.json`
+  repoUrl.searchParams.append('ref', data.after)
+  const url = repoUrl.href
+  // const url = `${repoUrl.origin}/api/v1/repos/${data.repository.full_name}/contents/gitage.config.json?ref=${data.after}`
   try {
-    logger.debug(`Loading gitage.config.json from remote repo.`)
+    logger.debug(`Loading gitage.config.json from remote repo: ${url}`)
     // 得到的是 base64
     const response = await HttpClient.get(url)
     logger.debug('Load complete')

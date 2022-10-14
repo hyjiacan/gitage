@@ -88,7 +88,7 @@ module.exports = {
   },
 
   async runCommand(cmd, workingDir) {
-    logger.info(`exec: ${cmd}`)
+    logger.info(`Start exec: ${cmd}`)
     const {stdout, stderr} = await util.promisify(child_process.exec)(cmd, {
       windowsHide: true,
       cwd: workingDir
@@ -97,10 +97,13 @@ module.exports = {
       stdout,
       stderr
     }
-    logger.debug(this.iconv(stdout))
+    if (stdout) {
+      logger.debug(this.iconv(stdout))
+    }
     if (stderr) {
       logger.info(this.iconv(stderr))
     }
+    logger.info(`End exec: ${cmd}`)
     return output
   },
   /**

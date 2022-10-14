@@ -24,7 +24,7 @@
         <dt class="mt-4">
           <a href="/projects/{{repo.owner.username}}">{{repo.owner.username}}</a>
           <span>/</span>
-          <a href="/projects/{{repo.full_name}}/">{{repo.name}}</a>
+          <a href="/projects/{{repo.full_name}}/{{item.branch}}/">{{repo.name}}({{item.branch}})</a>
           <small style="font-size: 14px">
             <span class="badge badge-light">
               <img src="{{item.pusher.avatar_url}}" alt="{{item.pusher.username}}" width="20"/>
@@ -35,7 +35,7 @@
             <a href="{{repo.html_url}}">仓库</a>
             <t-if on="item.readme">
               <span>|</span>
-              <a href="/projects/{{repo.full_name}}/{{item.readme}}">README</a>
+              <a href="/projects/{{repo.full_name}}/{{item.branch}}/{{item.readme}}">README</a>
             </t-if>
           </small>
         </dt>

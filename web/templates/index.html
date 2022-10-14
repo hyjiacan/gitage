@@ -41,7 +41,7 @@
               <img src="{{project.pusher.avatar_url}}" alt="{{project.pusher.username}}" width="20" />
               <span>{{project.pusher.full_name}}</span>
             </span>
-            <a href="/projects/{{project.repository.full_name}}/">{{project.repository.full_name}}</a>
+            <a href="/projects/{{project.repository.full_name}}/{{project.branch}}/">{{project.repository.full_name}} ({{project.branch}})</a>
             <span class="text-muted">{{project.repository.description}}</span>
             <t-if on="project.commits.length">
               <ul>

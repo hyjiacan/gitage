@@ -46,7 +46,7 @@ module.exports = {
   clear() {
     if (fs.existsSync(cachePath)) {
       logger.info('Clear cache directories')
-      fs.rmdirSync(cachePath, {recursive: true})
+      fs.rmSync(cachePath, {recursive: true})
     }
   }
 }

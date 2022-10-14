@@ -28,10 +28,17 @@ module.exports = {
     router.get('/projects/:user/:project', async (req, res) => {
       const p = req.path.substring(`/projects/${req.params.user}/${req.params.project}`.length)
       await project.index(req, res, decodeURIComponent(p))
-    })
+    })/**
+    * 项目首页
+    * @param {{params: {project: string}}} req
+    */
+   router.get('/projects/:user/:project/:branch', async (req, res) => {
+     const p = req.path.substring(`/projects/${req.params.user}/${req.params.project}/${req.params.branch}`.length)
+     await project.index(req, res, decodeURIComponent(p))
+   })
     // 项目原始文件
-    router.get('/raw/:user/:project', async (req, res) => {
-      const p = req.path.substring(`/raw/${req.params.user}/${req.params.project}`.length)
+    router.get('/raw/:user/:project/:branch', async (req, res) => {
+      const p = req.path.substring(`/raw/${req.params.user}/${req.params.project}/${req.params.branch}`.length)
       await project.raw(req, res, decodeURIComponent(p))
     })
   }

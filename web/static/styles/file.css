@@ -1,6 +1,7 @@
 
 #container {
     position: relative;
+    padding: 0 20px;
 }
 
 #container:after {
@@ -15,6 +16,14 @@
     position: sticky;
     top: 0;
     overflow: auto;
+}
+
+#container.is-readme #sidebar {
+    display: none;
+}
+
+#container.is-readme #content {
+    margin-left: 0;
 }
 
 #catalog {
@@ -145,7 +154,7 @@ span[data-date] {
 
 .mode-focus #tool-buttons {
     transform: translateX(40px);
-    border-radius: 50%;
+    border-radius: 20%;
     background-color: rgba(0, 0, 0, .5);
     border-color: #ffffff;
 }
@@ -166,4 +175,31 @@ span[data-date] {
 
 .mode-focus #content {
     margin-left: 0;
+}
+
+/* h1[id], h2[id], h3[id], h4[id], h5[id], h6[id], h7[id] {
+    color: #015aba;
+    cursor: pointer;
+} */
+/* h1[id]:before, h2[id]:before, h3[id]:before, h4[id]:before, h5[id]:before, h6[id]:before, h7[id]:before {
+    content: '#';
+    margin-right: 5px;
+} */
+
+#md-catalog {
+    margin-left: 20px;
+    padding-left: 10px;
+    border-left: 1px dotted transparent;
+}
+
+#md-catalog:hover {
+    border-left-color: #015aba;
+}
+
+#md-catalog a {
+    color: #000;
+}
+
+#md-catalog a:hover {
+    color: #015aba;
 }
