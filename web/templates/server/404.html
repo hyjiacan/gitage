@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <title>找不到资源 - {{$config.name}}</title>
+  <t-include file="../include/assets.html"/>
+</head>
+<body>
+<div class="container">
+  <t-include file="../include/header.html" />
+  <nav aria-label="breadcrumb" class="position-relative">
+    <ol class="breadcrumb">
+      <li class="breadcrumb-item">
+        <a href="/">
+          <i class="fa fa-home"></i>
+        </a>
+      </li>
+      <li class="breadcrumb-item">
+        <a href="/projects/">项目</a>
+      </li>
+      <li class="breadcrumb-item">
+        <a href="/projects/{{userName}}/">{{userName}}</a>
+      </li>
+      <li class="breadcrumb-item active" aria-current="page">{{projectName}}({{branchName}})</li>
+    </ol>
+  </nav>
+  <div class="">
+    <p class="display-6 text-muted">
+      <span>找不到资源：</span>
+      <span>{{requestPath}}</span>
+    </p>
+  </div>
+</div>
+</body>
+</html>

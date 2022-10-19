@@ -132,6 +132,8 @@ class HttpResponse {
       this._res.write(this._content)
     }
     this._res.end()
+
+    logger.debug(`${this._req.method} ${decodeURIComponent(this._req.url)} ${this._code}`)
   }
 }
 

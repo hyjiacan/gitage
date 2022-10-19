@@ -1,14 +1,26 @@
-<t-with url="`/raw/${userName}/${projectName}/${paths.join('/')}/${currentPath}/${entity.name}`.replace(/\/+/g, '/')">
+<t-with
+    url="`/raw/${userName}/${projectName}/${branchName}/${paths.join('/')}/${currentPath}/${entity.name}`.replace(/\/+/g, '/')">
     <t-if on="isfile">
-        <t-if on="entity.previewable">
-            <a href="javascript:previewFile('{{url}}', '{{entity.name}}')" title="预览">
-                {{entity.name}}
+        <t-if on="entity.isImage">
+            <a href="javascript:previewImage('{{url}}', '{{entity.name}}')" title="预览">
+                <img src="{{url}}" class="link-img-preview-small" />
+                <div class="link-img-preview-box">
+                    <img class="link-img-preview-large" src="{{url}}" />
+                </div>
+                <span>{{entity.name}}</span>
             </a>
-            <a href="{{url}}" title="新窗口预览"
-               class="entity-item--link">
+            <a href="{{url}}" target="{{url}}" class="entity-item--link" title="新窗口预览">
                 <i class="fa fa-external-link"></i>
             </a>
         </t-if>
+        <t-elif on="entity.previewable || /\.md/i.test(entity.name)">
+            <a href="javascript:previewFile('{{url}}', '{{entity.name}}')" title="预览">
+                <span>{{entity.name}}</span>
+            </a>
+            <a href="{{url}}" target="{{url}}" class="entity-item--link" title="新窗口预览">
+                <i class="fa fa-external-link"></i>
+            </a>
+        </t-elif>
         <t-else>
             <a>{{entity.name}}</a>
         </t-else>

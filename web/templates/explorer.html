@@ -1,12 +1,16 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <title>项目 [{{projectName}}] - {{$config.name}} - {{$config.description}}</title>
+    <title>项目 [{{projectName}}({{branchName}})] - {{$config.name}} - {{$config.description}}</title>
     <t-include file="include/assets.html"/>
     <link rel="stylesheet" type="text/css" href="/static/styles/explorer.css">
-    <link rel="stylesheet" type="text/css" href="/static/lib/viewer.js/viewer.min.css">
+    <!-- <link rel="stylesheet" type="text/css" href="/static/lib/viewer.js/viewer.min.css"> -->
     <script src="/static/scripts/file.js"></script>
-    <script src="/static/lib/viewer.js/viewer.min.js"></script>
+    <script src="/static/styles/file.css"></script>
+    <!-- <script src="/static/lib/viewer.js/viewer.min.js"></script> -->
+    <script src="/static/lib/highlightjs/js/highlight.pack.min.js"></script>
+    <script src="/static/lib/marked/marked.min.js"></script>
+    <link href="/static/lib/highlightjs/styles/solarized-light.min.css" rel="stylesheet">
 </head>
 <body>
 
@@ -27,17 +31,17 @@
             </li>
             <li class="breadcrumb-item">
                 <t-if on="currentPath === '/'">
-                    {{projectName}}
+                    {{projectName}}({{branchName}})
                 </t-if>
                 <t-else>
-                    <a href="/projects/{{userName}}/{{projectName}}">
-                        {{projectName}}
+                    <a href="/projects/{{userName}}/{{projectName}}/{{branchName}}">
+                        {{projectName}}({{branchName}})
                     </a>
                 </t-else>
             </li>
-            <t-for on="item of paths">
+            <t-for on="item, idx of paths">
                 <li class="breadcrumb-item">
-                    <a href="/raw/{{userName}}/{{projectName}}/{{item}}">
+                    <a href="/raw/{{userName}}/{{projectName}}/{{branchName}}/{{paths.slice(0, idx).join('/')}}/{{item}}">
                         {{item}}
                     </a>
                 </li>
@@ -59,7 +63,7 @@
     </ul>
     <t-include file="./include/footer.html"/>
 </div>
-<div class="modal" tabindex="-1" data-backdrop="static" data-keyboard="false" id="preview-model">
+<div class="modal" tabindex="-1" data-backdrop="static" data-keyboard="true" id="preview-model">
     <div class="modal-dialog modal-xl modal-dialog-scrollable">
         <div class="modal-content">
             <div class="modal-header">
@@ -71,22 +75,23 @@
                     <span aria-hidden="true">&times;</span>
                 </button>
             </div>
-            <div class="modal-body">
+            <div class="modal-body" style="padding: 5px;">
                 <div id="content"></div>
             </div>
         </div>
     </div>
 </div>
 <script>
+  function previewImage(url, filename) {
+    var content = $('#content').text('正在加载...')
+    $('#preview-filename').text(filename)
+    $('#preview-model').modal('show')
+    content.html('<img src="' + url + '" alt="' + filename + '" class="img-fluid" /> ')
+  }
   function previewFile(url, filename) {
     var content = $('#content').text('正在加载...')
     $('#preview-filename').text(filename)
     $('#preview-model').modal('show')
-    if (['.png', '.bmp', '.jpg', '.jpeg'].indexOf(filename.split('.').pop().toLowerCase() !== -1)) {
-      // 处理图片
-      content.html('<img src="' + url + '" alt="' + filename + '" class="img-fluid" /> ')
-      return
-    }
     loadFile(url, filename)
   }
 </script>

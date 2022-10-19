@@ -28,16 +28,18 @@ async function getPageConfig(userName, projectName, branchName) {
     return conf;
   }
 
-  const projectPath = path.join(config.projectRoot, userName, projectName, branchName);
+  const projectPath = path.join(
+    config.projectRoot,
+    userName,
+    projectName,
+    branchName
+  );
   const configFile = path.join(projectPath, config.configFile);
   const pageConfig = fs.existsSync(configFile)
     ? await util.readFileContent(configFile, true)
     : Object.create(null);
   const dirName = pageConfig.path || "docs";
-  const pageRoot = (PAGE_CONFIG_MAP[id] = path.join(
-    projectPath,
-    dirName
-  ));
+  const pageRoot = (PAGE_CONFIG_MAP[id] = path.join(projectPath, dirName));
   // 部署内容的类型
   const contentType = pageConfig.type;
 
@@ -108,7 +110,9 @@ async function getReadmeFile(projectPath) {
 
 function getMeta(filename) {
   const relPath = path.relative(config.projectRoot, filename);
-  const match = /^(?<project>.+?[/\\].+?[/\\].+?)[/\\](?<file>.+)$/.exec(relPath);
+  const match = /^(?<project>.+?[/\\].+?[/\\].+?)[/\\](?<file>.+)$/.exec(
+    relPath
+  );
   const { project, file } = match.groups;
   return deploy.getFileInfo(project, file);
 }
@@ -163,12 +167,25 @@ async function getMarkdownCatalog(currentPath, root) {
 }
 
 async function renderMarkdown(res, option) {
-  let { userName, projectName, branchName, requestName, docRoot, catalog, isReadme } =
-    option;
+  let {
+    userName,
+    projectName,
+    branchName,
+    requestName,
+    docRoot,
+    catalog,
+    isReadme,
+  } = option;
 
   // 这是原始的 push 数据
   const project = await util.readFileContent(
-    path.join(config.projectRoot, userName, projectName, branchName, config.pushFile),
+    path.join(
+      config.projectRoot,
+      userName,
+      projectName,
+      branchName,
+      config.pushFile
+    ),
     true
   );
   requestName = requestName.replace(/\\/g, "/");
@@ -197,36 +214,41 @@ async function renderMarkdown(res, option) {
 module.exports = {
   async read(userPath) {
     const projects = [];
-  const dirs = await util.readDir(userPath);
+    const dirs = await util.readDir(userPath);
 
-  for (const dir of dirs) {
-    const projectPath = path.join(userPath, dir);
-    const branches = await util.readDir(projectPath);
+    for (const dir of dirs) {
+      const projectPath = path.join(userPath, dir);
+      const branches = await util.readDir(projectPath);
 
-    for (const branch of branches) {
-      // 这是原始的 push 数据
-      const project = await util.readFileContent(
-        path.join(projectPath, branch, config.pushFile),
-        true
-      );
-      project.branch = branch
-      // 追加 readme 文件信息
-      const readmeFile = await getReadmeFile(path.join(projectPath, branch));
-      if (readmeFile) {
-        project.readme = readmeFile;
+      for (const branch of branches) {
+        // 这是原始的 push 数据
+        const project = await util.readFileContent(
+          path.join(projectPath, branch, config.pushFile),
+          true
+        );
+        project.branch = branch;
+        // 追加 readme 文件信息
+        const readmeFile = await getReadmeFile(path.join(projectPath, branch));
+        if (readmeFile) {
+          project.readme = readmeFile;
+        }
+        projects.push(project);
       }
-      projects.push(project);
     }
-  }
-  
-  return projects;
+
+    return projects;
   },
   async index(req, res, requestPath) {
     const userName = req.params.user;
     const projectName = req.params.project;
     const branchName = req.params.branch;
 
-    const projectPath = path.join(config.projectRoot, userName, projectName, branchName);
+    const projectPath = path.join(
+      config.projectRoot,
+      userName,
+      projectName,
+      branchName
+    );
 
     if (!util.checkPath(res, projectPath)) {
       return;
@@ -235,9 +257,7 @@ module.exports = {
     const fullName = `${userName}/${projectName}/${branchName}`;
 
     if (deploy.isPending(fullName)) {
-      await res.notAvailable(
-        `Project ${fullName} is deploying, please waiting for a moment`
-      );
+      await res.notAvailable("项目正在部署<br/>，请稍等片刻...", "text/plain");
       return;
     }
 
@@ -266,8 +286,16 @@ module.exports = {
 
     // 如果最后的绝对路径不是以 projectPath 开头，表示越权访问了
     if (!abs.startsWith(projectPath)) {
-      logger.warn(`Access not granted: ${requestPath}`);
-      res.notFound();
+      logger.warn(`Access denied: ${requestPath}`);
+      res.notFound()
+      await res.render('server/404.html', {
+        userName,
+        projectName,
+        branchName,
+        requestName: path.relative(conf.root, filename),
+        docRoot: conf.dirName,
+        requestPath
+      });
       return;
     }
 
@@ -300,6 +328,7 @@ module.exports = {
       await res.render("explorer.html", {
         projectName,
         userName,
+        branchName,
         paths: [],
         currentPath: "/",
         entities: await this.getEntitiesFromPath(path.dirname(abs)),
@@ -330,10 +359,12 @@ module.exports = {
           // 忽略配置相关文件
           continue;
         }
+        const isImage = /\.(jpg|jpeg|bmp|png|gif)$/i.test(ext)
         files.push({
           name: entity,
           type: "file",
-          previewable: !!handlers.match(
+          isImage,
+          previewable: !isImage && !!handlers.match(
             ext,
             MIME[ext] || "application/octet-stream",
             size
@@ -345,7 +376,7 @@ module.exports = {
         dirs.push({
           name: entity,
           type: "dir",
-          previewable: false,
+          isImage: false,
         });
       }
     }
@@ -356,7 +387,12 @@ module.exports = {
     const projectName = req.params.project;
     const branchName = req.params.branch;
 
-    const projectPath = path.join(config.projectRoot, userName, projectName, branchName);
+    const projectPath = path.join(
+      config.projectRoot,
+      userName,
+      projectName,
+      branchName
+    );
 
     if (!util.checkPath(res, projectPath)) {
       return;
@@ -365,10 +401,7 @@ module.exports = {
     const fullName = `${userName}/${projectName}/${branchName}`;
 
     if (deploy.isPending(fullName)) {
-      await res.notAvailable(
-        `正在部署项目 "${fullName}"，请稍等片刻`,
-        "text/plain"
-      );
+      await res.notAvailable("项目正在部署<br/>，请稍等片刻...", "text/plain");
       return;
     }
     const conf = await getPageConfig(userName, projectName, branchName);
@@ -381,13 +414,29 @@ module.exports = {
 
     // 如果最后的绝对路径不是以 projectPath 开头，表示越权访问了
     if (!abs.startsWith(projectPath)) {
-      res.notFound();
+      res.notFound()
+      await res.render('server/404.html', {
+        userName,
+        projectName,
+        branchName,
+        requestName: path.relative(conf.root, filename),
+        docRoot: conf.dirName,
+        requestPath
+      });
       return;
     }
 
     // 文件是否存在
     if (!fs.existsSync(abs)) {
-      res.notFound();
+      res.notFound()
+      await res.render('server/404.html', {
+        userName,
+        projectName,
+        branchName,
+        requestName: path.relative(conf.root, filename),
+        docRoot: conf.dirName,
+        requestPath
+      });
       return;
     }
 

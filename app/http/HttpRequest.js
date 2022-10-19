@@ -1,4 +1,5 @@
 const url = require('url')
+// const logger = require('../misc/logger')
 
 function resolveQuery(url) {
   const query = Object.create(null)
@@ -30,6 +31,8 @@ class HttpRequest {
     this._url = url.parse(request.url)
     this._body = body
     this._query = resolveQuery(this._url)
+
+    // logger.debug(`Requesting: ${request.method} ${request.url}`)
   }
 
   get body() {

@@ -81,6 +81,7 @@ function loadFile(url, file) {
 }
 
 var users = {}
+var userQueue = {}
 
 /**
  * 加载用户名和头像
@@ -90,6 +91,11 @@ function getUserInfo(origin, user, callback) {
     callback(users[user])
     return
   }
+  if (userQueue[user]) {
+    userQueue[user].push(callback)
+    return
+  }
+  userQueue[user] = [callback]
   $.get('/proxy/', {
     target: origin + '/api/v1/users/' + user
   }).then(function (response) {
@@ -97,7 +103,11 @@ function getUserInfo(origin, user, callback) {
       avatar: response.avatar_url,
       name: response.full_name || user
     }
-    callback(users[user])
+    var callbacks = userQueue[user]
+    delete userQueue[user]
+    callbacks.forEach(function(callback) {
+      callback(users[user])
+    })
   }).catch(function () {
   })
 }

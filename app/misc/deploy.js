@@ -9,14 +9,14 @@ const os = require('os')
 
 const VERBOSE = '' // --verbose
 
-const FLAG_DIR = path.join(config.projectRoot, '.pending')
+const FLAG_DIR = path.join(config.projectRoot, '#pending#')
 
 async function setFlag(name) {
-  await util.writeFile(path.join(FLAG_DIR, name), '')
+  await util.writeFile(path.join(FLAG_DIR, name.replace(/[\\/]/g, '#')), '')
 }
 
 function removeFlag(name) {
-  fs.unlinkSync(path.join(FLAG_DIR, name))
+  fs.unlinkSync(path.join(FLAG_DIR, name.replace(/[\\/]/g, '#')))
 }
 
 /**
@@ -36,7 +36,7 @@ async function checkoutRepo(data) {
   // 由用户名和项目名称组成
   const tempDir = path.join(config.projectTemp, repository.owner.username, name, branch)
 
-  const fullName = repository.full_name
+  const fullName = [repository.owner.username, name, branch].join('/')
 
   logger.info(`Checking out repository: ${fullName}`)
 
@@ -198,7 +198,7 @@ module.exports = {
    * @return {boolean}
    */
   isPending(fullName) {
-    return fs.existsSync(path.join(FLAG_DIR, fullName.replace('/', '#')))
+    return fs.existsSync(path.join(FLAG_DIR, fullName.replace(/[\\/]/g, '#')))
   },
   /**
    * 获取仓库内某个文件的最后更新时间和用户
