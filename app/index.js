@@ -21,7 +21,7 @@ console.info(splitter)
 for (const name in config) {
   console.info('%s: %s', name, config[name])
 }
-console.info(splitter)
+// console.info(splitter)
 
 // 初始化
 deploy.clearFlag()

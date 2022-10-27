@@ -1,12 +1,11 @@
-const fs = require('fs')
-const path = require('path')
-const crypto = require('crypto')
-const child_process = require('child_process')
-const util = require('util')
-const iconv = require('iconv-lite')
-const logger = require('./logger')
-const charsets = require('./charsets')
-
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+const child_process = require("child_process");
+const util = require("util");
+const iconv = require("iconv-lite");
+const logger = require("./logger");
+const charsets = require("./charsets");
 
 module.exports = {
   /**
@@ -17,22 +16,22 @@ module.exports = {
    */
   async readFileContent(fileName, decodeAsJson) {
     const buffer = await util.promisify(fs.readFile)(fileName, {
-      flag: 'r'
-    })
+      flag: "r",
+    });
 
     // 当未检测到编码时，使用 gb2312
-    const charset = charsets.detect(buffer, 'gb2312')
-    const content = iconv.decode(buffer, charset)
+    const charset = charsets.detect(buffer, "gb2312");
+    const content = iconv.decode(buffer, charset);
     if (decodeAsJson) {
-      return JSON.parse(content)
+      return JSON.parse(content);
     }
-    return content
+    return content;
   },
 
   async readFile(fileName) {
     return util.promisify(fs.readFile)(fileName, {
-      flag: 'r'
-    })
+      flag: "r",
+    });
   },
 
   /**
@@ -42,16 +41,16 @@ module.exports = {
    * @return {[]}
    */
   async readDir(targetPath, isFile = false) {
-    const dirs = await this.readEntities(targetPath)
-    return dirs.filter(dirName => {
+    const dirs = await this.readEntities(targetPath);
+    return dirs.filter((dirName) => {
       // 隐藏目录，不需要
-      if (dirName.startsWith('.')) {
-        return false
+      if (dirName.startsWith(".")) {
+        return false;
       }
-      const dirPath = path.join(targetPath, dirName)
-      const stat = fs.statSync(dirPath)
-      return isFile ? stat.isFile() : stat.isDirectory()
-    })
+      const dirPath = path.join(targetPath, dirName);
+      const stat = fs.statSync(dirPath);
+      return isFile ? stat.isFile() : stat.isDirectory();
+    });
   },
 
   /**
@@ -60,51 +59,71 @@ module.exports = {
    * @return {[]}
    */
   async readEntities(targetPath) {
-    const dirs = await util.promisify(fs.readdir)(targetPath)
-    return dirs.filter(dirName => {
+    const dirs = await util.promisify(fs.readdir)(targetPath);
+    return dirs.filter((dirName) => {
       // 隐藏目录，不需要
-      return !dirName.startsWith('.')
-    })
+      return !dirName.startsWith(".");
+    });
   },
 
   async writeFile(filename, content) {
-    const dir = path.dirname(filename)
+    const dir = path.dirname(filename);
     if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, {recursive: true, mode: '777'})
+      fs.mkdirSync(dir, { recursive: true, mode: "777" });
     }
-    if (typeof content === 'object') {
-      content = JSON.stringify(content, null, 2)
+    if (typeof content === "object") {
+      content = JSON.stringify(content, null, 2);
     }
-    return util.promisify(fs.writeFile)(filename, content, {encoding: 'utf-8'})
+    return util.promisify(fs.writeFile)(filename, content, {
+      encoding: "utf-8",
+    });
   },
 
   checkPath(res, pathName) {
     if (fs.existsSync(pathName)) {
-      return true
+      return true;
     }
-    logger.info(`Path not found: ${pathName}`)
-    res.notFound()
-    return false
+    logger.info(`Path not found: ${pathName}`);
+    res.notFound();
+    return false;
   },
-
-  async runCommand(cmd, workingDir) {
-    logger.info(`[exec] Start: ${cmd}\n #>WorkingDIR= ${workingDir}`)
-    const {stdout, stderr} = await util.promisify(child_process.exec)(cmd, {
+  async runCommandSync(cmd, workingDir) {
+    logger.info(`[exec] Start: ${cmd}\n #>WorkingDIR= ${workingDir}`);
+    const { stdout, stderr } = child_process.execSync(cmd, {
       windowsHide: true,
-      cwd: workingDir
-    })
+      cwd: workingDir,
+    });
     const output = {
       stdout,
-      stderr
-    }
+      stderr,
+    };
     if (stdout) {
-      logger.debug('[exec] Result of STDOUT: \n' + this.iconv(stdout))
+      logger.debug("[exec] Result of STDOUT: \n" + this.iconv(stdout));
     }
     if (stderr) {
-      logger.info('[exec] Result of STDERR: \n' + this.iconv(stderr))
+      logger.info("[exec] Result of STDERR: \n" + this.iconv(stderr));
     }
-    logger.info(`[exec] End: ${cmd}`)
-    return output
+    logger.info(`[exec] End: ${cmd}`);
+    return output;
+  },
+  async runCommand(cmd, workingDir) {
+    logger.info(`[exec] Start: ${cmd}\n #>WorkingDIR= ${workingDir}`);
+    const { stdout, stderr } = await util.promisify(child_process.exec)(cmd, {
+      windowsHide: true,
+      cwd: workingDir,
+    });
+    const output = {
+      stdout,
+      stderr,
+    };
+    if (stdout) {
+      logger.debug("[exec] Result of STDOUT: \n" + this.iconv(stdout));
+    }
+    if (stderr) {
+      logger.info("[exec] Result of STDERR: \n" + this.iconv(stderr));
+    }
+    logger.info(`[exec] End: ${cmd}`);
+    return output;
   },
   /**
    *
@@ -113,18 +132,18 @@ module.exports = {
    */
   async receivePostData(req) {
     return new Promise((resolve, reject) => {
-      let buffer = []
-      req.on('data', chunk => {
-        buffer.push(chunk)
-      })
+      let buffer = [];
+      req.on("data", (chunk) => {
+        buffer.push(chunk);
+      });
 
-      req.on('end', () => {
-        resolve(Buffer.concat(buffer))
-      })
-      req.on('error', e => {
-        reject(e)
-      })
-    })
+      req.on("end", () => {
+        resolve(Buffer.concat(buffer));
+      });
+      req.on("error", (e) => {
+        reject(e);
+      });
+    });
   },
   /**
    *
@@ -132,17 +151,17 @@ module.exports = {
    * @return {Promise<string>}
    */
   async getFileMd5(filename) {
-    return new Promise(resolve => {
-      const md5sum = crypto.createHash('md5')
-      const stream = fs.createReadStream(filename)
-      stream.on('data', chunk => {
-        md5sum.update(chunk)
-      })
-      stream.on('end', () => {
-        const md5 = md5sum.digest('hex')
-        resolve(md5)
-      })
-    })
+    return new Promise((resolve) => {
+      const md5sum = crypto.createHash("md5");
+      const stream = fs.createReadStream(filename);
+      stream.on("data", (chunk) => {
+        md5sum.update(chunk);
+      });
+      stream.on("end", () => {
+        const md5 = md5sum.digest("hex");
+        resolve(md5);
+      });
+    });
   },
   /**
    *
@@ -150,17 +169,17 @@ module.exports = {
    * @return {Promise<unknown>}
    */
   async sleep(delay) {
-    return new Promise(resolve => {
+    return new Promise((resolve) => {
       setTimeout(() => {
-        resolve()
-      }, delay)
-    })
+        resolve();
+      }, delay);
+    });
   },
   iconv(buffer) {
-    if (typeof buffer === 'string') {
-      buffer = new Buffer(buffer)
+    if (typeof buffer === "string") {
+      buffer = new Buffer(buffer);
     }
-    const charset = charsets.detect(buffer, 'gb2312')
-    return iconv.decode(buffer, charset)
-  }
-}
+    const charset = charsets.detect(buffer, "gb2312");
+    return iconv.decode(buffer, charset);
+  },
+};

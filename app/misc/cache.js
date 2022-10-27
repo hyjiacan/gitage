@@ -23,6 +23,9 @@ module.exports = {
     if (fs.existsSync(filename)) {
       return util.readFileContent(filename, true)
     }
+    if (!defaultValueGetter) {
+      return null
+    }
     const result = await defaultValueGetter()
     await this.set(type, name, result)
     return result

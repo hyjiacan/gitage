@@ -257,7 +257,7 @@ module.exports = {
     const fullName = `${userName}/${projectName}/${branchName}`;
 
     if (deploy.isPending(fullName)) {
-      await res.notAvailable("项目正在部署<br/>，请稍等片刻...", "text/plain");
+      await res.notAvailable("项目正在部署，<br/>请稍等片刻...", "text/plain");
       return;
     }
 
@@ -287,14 +287,14 @@ module.exports = {
     // 如果最后的绝对路径不是以 projectPath 开头，表示越权访问了
     if (!abs.startsWith(projectPath)) {
       logger.warn(`Access denied: ${requestPath}`);
-      res.notFound()
-      await res.render('server/404.html', {
+      res.notFound();
+      await res.render("server/404.html", {
         userName,
         projectName,
         branchName,
         requestName: path.relative(conf.root, filename),
         docRoot: conf.dirName,
-        requestPath
+        requestPath,
       });
       return;
     }
@@ -325,13 +325,20 @@ module.exports = {
     if (!fs.existsSync(abs)) {
       // logger.warn(`Asset not found: ${abs}`)
       // res.notFound()
+      let repoUrl = new URL(await deploy.getRepoUrl(fullName));
+      repoUrl = `${repoUrl.origin}/${repoUrl.pathname}`;
       await res.render("explorer.html", {
         projectName,
         userName,
         branchName,
+        repoUrl,
         paths: [],
         currentPath: "/",
-        entities: await this.getEntitiesFromPath(path.dirname(abs)),
+        entities: await this.getEntitiesFromPath(
+          path.dirname(abs),
+          projectPath,
+          fullName
+        ),
       });
       return;
     }
@@ -340,7 +347,7 @@ module.exports = {
     const mime = MIME[ext] || "application/octet-stream";
     res.write(content, mime);
   },
-  async getEntitiesFromPath(dirname) {
+  async getEntitiesFromPath(dirname, projectRoot, fullName) {
     const entities = await util.readEntities(dirname);
     // 先排序，直接排字符串更方便
     entities.sort((a, b) => {
@@ -354,21 +361,29 @@ module.exports = {
       const stat = fs.statSync(fullname);
       const ext = path.extname(fullname);
       const size = stat.size;
+      const vcsInfo = await deploy.getFileInfo(
+        fullName,
+        path.relative(projectRoot, fullname)
+      );
+      
       if (stat.isFile()) {
-        if (["gitage.config.json", "gitage.push.json"].indexOf(entity) !== -1) {
+        if ([config.configFile, config.pushFile].indexOf(entity) !== -1) {
           // 忽略配置相关文件
           continue;
         }
-        const isImage = /\.(jpg|jpeg|bmp|png|gif)$/i.test(ext)
+        const isImage = /\.(jpg|jpeg|bmp|png|gif)$/i.test(ext);
         files.push({
           name: entity,
           type: "file",
           isImage,
-          previewable: !isImage && !!handlers.match(
-            ext,
-            MIME[ext] || "application/octet-stream",
-            size
-          ),
+          previewable:
+            !isImage &&
+            !!handlers.match(
+              ext,
+              MIME[ext] || "application/octet-stream",
+              size
+            ),
+          meta: vcsInfo,
           // mtime: stat.mtime,
           // size: size
         });
@@ -377,6 +392,7 @@ module.exports = {
           name: entity,
           type: "dir",
           isImage: false,
+          meta: vcsInfo,
         });
       }
     }
@@ -401,7 +417,7 @@ module.exports = {
     const fullName = `${userName}/${projectName}/${branchName}`;
 
     if (deploy.isPending(fullName)) {
-      await res.notAvailable("项目正在部署<br/>，请稍等片刻...", "text/plain");
+      await res.notAvailable("项目正在部署，<br/>请稍等片刻...", "text/plain");
       return;
     }
     const conf = await getPageConfig(userName, projectName, branchName);
@@ -414,28 +430,28 @@ module.exports = {
 
     // 如果最后的绝对路径不是以 projectPath 开头，表示越权访问了
     if (!abs.startsWith(projectPath)) {
-      res.notFound()
-      await res.render('server/404.html', {
+      res.notFound();
+      await res.render("server/404.html", {
         userName,
         projectName,
         branchName,
         requestName: path.relative(conf.root, filename),
         docRoot: conf.dirName,
-        requestPath
+        requestPath,
       });
       return;
     }
 
     // 文件是否存在
     if (!fs.existsSync(abs)) {
-      res.notFound()
-      await res.render('server/404.html', {
+      res.notFound();
+      await res.render("server/404.html", {
         userName,
         projectName,
         branchName,
         requestName: path.relative(conf.root, filename),
         docRoot: conf.dirName,
-        requestPath
+        requestPath,
       });
       return;
     }
@@ -446,12 +462,14 @@ module.exports = {
       if (fs.existsSync(indexFile)) {
         res.write(
           fs.readFileSync(indexFile, {
-            encoding: " utf8",
+            encoding: "utf8",
           }),
           "text/html"
         );
         return;
       }
+      let repoUrl = new URL(await deploy.getRepoUrl(fullName));
+      repoUrl = `${repoUrl.origin}/${repoUrl.pathname}`;
       const paths = path.relative(conf.root, abs).split(path.sep);
       // 当前项
       const currentPath = paths.pop();
@@ -459,9 +477,10 @@ module.exports = {
         projectName,
         userName,
         branchName,
+        repoUrl,
         paths: paths,
         currentPath,
-        entities: await this.getEntitiesFromPath(abs),
+        entities: await this.getEntitiesFromPath(abs, projectPath, fullName),
       });
       return;
     }

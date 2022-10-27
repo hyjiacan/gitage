@@ -1,4 +1,4 @@
-<t-with isfile="entity.type === 'file'">
+<t-with isfile="entity.type === 'file'" item="entity">
     <t-if on="isfile">
         <span class="icon">
             <span class="fa fa-file"></span>
@@ -15,4 +15,5 @@
             <t-include file="explorer-item-link.html"/>
         </span>
     </t-else>
+    <t-include file="commit.html" />
 </t-with>

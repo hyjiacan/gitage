@@ -25,7 +25,7 @@
   "dependencies": {
     "@hyjiacan/wet": "^0.5.2",
     "iconv-lite": "^0.6.2",
-    "mammoth": "^1.4.9",
+    "mammoth": "^1.5.1",
     "pdfobject": "^2.1.1",
     "xlsx": "^0.17.0"
   },
@@ -70,9 +70,8 @@
         "https://cdn.jsdelivr.net/npm/highlightjs@9/styles/solarized-light.min.css"
       ]
     },
-    "viewer.js": {
-      "js": "https://cdn.jsdelivr.net/npm/viewerjs@1/dist/viewer.min.js",
-      "css": "https://cdn.jsdelivr.net/npm/viewerjs@1/dist/viewer.min.css"
+    "mermaid": {
+      "js": "https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"
     }
   }
 }

@@ -173,6 +173,7 @@ async function checkoutRepo(data) {
     cache.remove('catalog', fullName)
     cache.remove('handlers', fullName)
     cache.remove('projects', 'projects')
+    cache.remove('file-vcs-info', fullName)
     logger.info('Checkout done!')
   } catch (e) {
     logger.error(e)
@@ -207,6 +208,13 @@ module.exports = {
    * @return {Promise<void>}
    */
   async getFileInfo(fullName, filePath) {
+    const cacheName = `${fullName}/${filePath}`
+
+    const cacheData = await cache.get('file-vcs-info', cacheName)
+    if (cacheData) {
+      return cacheData
+    }
+
     const tempDir = path.join(config.projectTemp, fullName)
     const {stdout} = await util.runCommand(`git log -1 --format=fuller -- "${filePath}"`, tempDir)
 
@@ -218,6 +226,9 @@ module.exports = {
     // CommitDate: Tue Jul 28 10:37:11 2020 +0800
     //
     //     Modified   docs/AJAX.md
+    if (!stdout) {
+      return null
+    }
     const lines = stdout.split('\n')
     const hasMerge = lines[1].startsWith('Merge:')
     let authorLine
@@ -240,12 +251,21 @@ module.exports = {
     const offset = parseInt(timezone.substr(0, 1) + '1') *
       (parseInt(timezone.substr(1, 2)) * 60 + parseInt(timezone.substr(3, 2)))
     localDate.setMinutes(localDate.getMinutes() + offset)
-    return {
+    
+    const info = {
       user,
       date: localDate.toJSON()
         .replace('T', ' ')
         .replace('Z', ''),
       message
     }
+
+    cache.set('file-vcs-info', cacheName, info)
+
+    return info
+  },
+  async getRepoUrl(fullName) {
+    const tempDir = path.join(config.projectTemp, fullName)
+    return (await util.runCommand(`git remote get-url origin`, tempDir)).stdout
   }
 }

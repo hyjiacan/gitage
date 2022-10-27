@@ -5,179 +5,249 @@
  * @return {boolean}
  */
 function isMarkdown(content) {
-  return content.split('\n').some(function (line) {
+  return content.split("\n").some(function (line) {
     // heading
     if (/^#+/.test(line)) {
-      return true
+      // console.log('is-markdown: heading')
+      return true;
     }
-    // inline code
-    if (/`.+?`/.test(line)) {
-      return true
-    }
+    // // inline code
+    // if (/`.+?`/.test(line)) {
+    //   return true
+    // }
     // block code
     if (/^```/.test(line)) {
-      return true
+      // console.log('is-markdown: block code')
+      return true;
     }
     // quoteblock
     if (/^\s*>/.test(line)) {
-      return true
+      // console.log('is-markdown: quoteblock')
+      return true;
     }
     // link/image
     if (/\[.+?]\(.+?\)/.test(line)) {
-      return true
+      // console.log('is-markdown: link/image')
+      return true;
     }
     // table
-    if (/^\|?-+/.test(line)) {
-      return true
+    if (/^\|\s*:?-+:?\s*\|/.test(line)) {
+      // console.log('is-markdown: table')
+      return true;
     }
-    return false
-  })
+    return false;
+  });
+}
+if (window.marked) {
+  var renderer = new marked.Renderer();
+  renderer.code = function (code, language) {
+    if (language !== "mermaid") {
+      return "<pre><code>" + code + "</code></pre>";
+    }
+    var id = Math.random().toString().split(".")[1];
+    return (
+      '<div class="mermaid"><template id="mermaid-' +
+      id +
+      '">' +
+      code +
+      "</template></div>"
+    );
+  };
+  var config = {
+    startOnLoad: true,
+    flowchart: { useMaxWidth: true, htmlLabels: true },
+  };
+  mermaid.initialize(config);
 }
 
 function loadFile(url, file) {
-  var contentElement = $('#content').html('加载中...')
-  $.get(url).then(function (content, state, xhr) {
-    if (Object.prototype.toString.call(content) === '[object XMLDocument]') {
-      contentElement.empty().append(content.documentElement)
-      return
-    }
-
-    var contentType = xhr.getResponseHeader('content-type')
-    if (/text\/html/.test(contentType)) {
-      contentElement.html(content)
-      return
-    }
-
-    if (/image\//.test(contentType)) {
-      contentElement.html(content)
-      return
-    }
-
-    if (!isMarkdown(content)) {
-      contentElement.empty().append($('<pre>').text(content))
-      return
-    }
-    marked.setOptions({
-      highlight: function (code, language) {
-        const validLanguage = hljs.getLanguage(language) ? language : 'plaintext'
-        return hljs.highlight(validLanguage, code).value
+  var contentElement = $("#content").html("加载中...");
+  $.get(url)
+    .then(function (content, state, xhr) {
+      if (Object.prototype.toString.call(content) === "[object XMLDocument]") {
+        contentElement.empty().append(content.documentElement);
+        return;
       }
-    })
-    var html = marked(content)
-    contentElement.html(html).addClass('is-markdown')
 
-    // 目录
-    var headings = contentElement.find('h1[id], h2[id], h3[id], h4[id], h5[id], h6[id], h7[id]');
-    var catalog = $('<div id="md-catalog">')
-    $('div.item-content.active').parent().append(catalog)
-    headings.each(function(i, heading) {
-      var indent = parseInt(heading.tagName[1]) - 1
-      var headingText = $(heading).text().toLowerCase()
-      catalog.append($(`<div class="heading-item" style="text-indent: ${indent}em"><a href="#${encodeURIComponent(headingText)}">${headingText}</a></div>`))
+      var contentType = xhr.getResponseHeader("content-type");
+      if (/text\/html/.test(contentType)) {
+        contentElement.html(content);
+        return;
+      }
+
+      if (/image\//.test(contentType)) {
+        contentElement.html(content);
+        return;
+      }
+
+      if (!isMarkdown(content)) {
+        contentElement.empty().append($("<pre>").text(content));
+        return;
+      }
+      if (window.marked) {
+        marked.setOptions({
+          highlight: function (code, language) {
+            const validLanguage = hljs.getLanguage(language)
+              ? language
+              : "plaintext";
+            return hljs.highlight(validLanguage, code).value;
+          },
+          renderer: renderer,
+        });
+        var html = marked(content);
+        contentElement.html(html).addClass("is-markdown");
+      }
+      contentElement.find("table").addClass("table table-bordered");
+
+      $("div.mermaid").each(function () {
+        var el = $(this);
+        var tpl = el.find("template");
+        var id = tpl.attr("id");
+        try {
+          mermaid.mermaidAPI.render(
+            id,
+            tpl.html().replace(/&gt;/g, ">").replace(/&lt;/g, "<"),
+            function (svg) {
+              el.html(svg);
+            }
+          );
+        } catch (e) {
+          console.log(e);
+        }
+      });
+
+      // 目录
+      var headings = contentElement.find(
+        "h1[id], h2[id], h3[id], h4[id], h5[id], h6[id], h7[id]"
+      );
+      var catalog = $('<div id="md-catalog">');
+      $("div.item-content.active").parent().append(catalog);
+      headings.each(function (i, heading) {
+        var indent = parseInt(heading.tagName[1]) - 1;
+        var headingText = $(heading).text().toLowerCase();
+        catalog.append(
+          $(
+            `<div class="heading-item" style="text-indent: ${indent}em"><a href="#${encodeURIComponent(
+              headingText
+            )}">${headingText}</a></div>`
+          )
+        );
+      });
     })
-  }).catch(e => {
-    contentElement.html(`<div class="err text-muted m-5">File ${e.statusText}: <b>${decodeURI(file)}</b></div>`)
-  })
+    .catch((e) => {
+      contentElement.html(
+        `<div class="err text-muted m-5">File ${e.statusText}: <b>${decodeURI(
+          file
+        )}</b></div>`
+      );
+    });
 }
 
-var users = {}
-var userQueue = {}
+var users = {};
+var userQueue = {};
 
 /**
  * 加载用户名和头像
  */
 function getUserInfo(origin, user, callback) {
   if (users[user]) {
-    callback(users[user])
-    return
+    callback(users[user]);
+    return;
   }
   if (userQueue[user]) {
-    userQueue[user].push(callback)
-    return
+    userQueue[user].push(callback);
+    return;
   }
-  userQueue[user] = [callback]
-  $.get('/proxy/', {
-    target: origin + '/api/v1/users/' + user
-  }).then(function (response) {
-    users[user] = {
-      avatar: response.avatar_url,
-      name: response.full_name || user
-    }
-    var callbacks = userQueue[user]
-    delete userQueue[user]
-    callbacks.forEach(function(callback) {
-      callback(users[user])
-    })
-  }).catch(function () {
+  userQueue[user] = [callback];
+  $.get("/proxy/", {
+    target: origin + "/api/v1/users/" + user,
   })
+    .then(function (response) {
+      users[user] = {
+        avatar: response.avatar_url,
+        name: response.full_name || user,
+      };
+      var callbacks = userQueue[user];
+      delete userQueue[user];
+      callbacks.forEach(function (callback) {
+        callback(users[user]);
+      });
+    })
+    .catch(function () {});
 }
 
 function highlightCurrentFile(editUrl) {
   // 高亮当前文件
-  var current = decodeURI(window.location.pathname)
-  var catalog = $('#catalog')
-  var origin = new URL(editUrl).origin
-  catalog.find('span[data-user]').each(function () {
-    var el = $(this)
-    var user = el.attr('data-user')
-    el.text(user[0]).attr('title', '用户 ' + user + ' 最后更新')
+  var current = decodeURI(window.location.pathname);
+  var catalog = $("#catalog");
+  var origin = new URL(editUrl).origin;
+  catalog.find("span[data-user]").each(function () {
+    var el = $(this);
+    var user = el.attr("data-user");
+    el.text(user[0]).attr("title", "用户 " + user + " 最后更新");
     getUserInfo(origin, user, function (info) {
-      var title = '用户 ' + info.name + ' 最后更新'
+      var title = "用户 " + info.name + " 最后更新";
       if (info.avatar) {
-        el.before($('<img width="16" height="16"' +
-          ' style="vertical-align: -3px;margin-right: 2px" title="' +
-          title +
-          '">')
-          .attr('src', info.avatar))
-        el.hide()
-        return
+        el.before(
+          $(
+            '<img width="16" height="16"' +
+              ' style="vertical-align: -3px;margin-right: 2px" title="' +
+              title +
+              '">'
+          ).attr("src", info.avatar)
+        );
+        el.hide();
+        return;
       }
-      el.text(info.name[0]).attr('title', title)
-    })
-  })
-  catalog.find('a[href]').each(function () {
-    var link = decodeURI($(this).attr('href'))
+      el.text(info.name[0]).attr("title", title);
+    });
+  });
+  catalog.find("a[href]").each(function () {
+    var link = decodeURI($(this).attr("href"));
     if (link !== current) {
-      return
+      return;
     }
-    $(this).removeAttr('href').parent().addClass('active')
-    var msg = $(this).next()
-    var user = msg.find('span[data-user]')
-    $('#update-user').text(user.attr('data-user'))
-    var date = user.next()
-    $('#update-date').text(date.text())
-      .attr('datetime', date.attr('datetime'))
-      .attr('title', date.attr('datetime'))
+    $(this).removeAttr("href").parent().addClass("active");
+    var msg = $(this).next();
+    var user = msg.find("span[data-user]");
+    $("#update-user").text(user.attr("data-user"));
+    var date = user.next();
+    $("#update-date")
+      .text(date.text())
+      .attr("datetime", date.attr("datetime"))
+      .attr("title", date.attr("datetime"));
     setTimeout(function () {
-      getUserInfo(origin, user.attr('data-user'), function (info) {
+      getUserInfo(origin, user.attr("data-user"), function (info) {
         if (info.avatar) {
-          $('#update-user')
-            .before($('<img width="16" height="16" style="vertical-align: -3px;margin-right: 2px">')
-              .attr('src', info.avatar))
+          $("#update-user").before(
+            $(
+              '<img width="16" height="16" style="vertical-align: -3px;margin-right: 2px">'
+            ).attr("src", info.avatar)
+          );
         }
-        $('#update-user').text(info.name)
-      })
-    }, 0)
-    return false
-  })
+        $("#update-user").text(info.name);
+      });
+    }, 0);
+    return false;
+  });
 }
 
 function highlightLastUpdatedFile() {
-  const items = $('#catalog').find('.item-content.is-file [datetime]')
+  const items = $("#catalog").find(".item-content.is-file [datetime]");
 
   items.sort(function (a, b) {
-    const timestampA = new Date($(a).attr('datetime'))
-    const timestampB = new Date($(b).attr('datetime'))
-    return timestampB - timestampA
-  })
+    const timestampA = new Date($(a).attr("datetime"));
+    const timestampB = new Date($(b).attr("datetime"));
+    return timestampB - timestampA;
+  });
 
-  const now = new Date()
-  const day = 12 * 60 * 60 * 1000
+  const now = new Date();
+  const day = 12 * 60 * 60 * 1000;
   items.each(function () {
-    const date = new Date($(this).attr('datetime'))
+    const date = new Date($(this).attr("datetime"));
     if (now - date > day) {
-      return
+      return;
     }
-    $(this).css('color', 'red')
-  })
+    $(this).css("color", "red");
+  });
 }
