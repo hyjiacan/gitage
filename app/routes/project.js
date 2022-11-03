@@ -327,6 +327,15 @@ module.exports = {
       // res.notFound()
       let repoUrl = new URL(await deploy.getRepoUrl(fullName));
       repoUrl = `${repoUrl.origin}/${repoUrl.pathname}`;
+      const url = new URL(repoUrl)
+      const confDir = conf.dirName[0] === '/' ? conf.dirName.substring(1) : conf.dirName
+      let x = `${userName}/${projectName}/src/branch/${branchName}/${confDir}/${requestPath}`
+      x = x.replace(/\.[\\/]/g, '').replace(/[\\/]{2,}/g, '/')
+      // console.log('==============================================')
+      // console.log(branchName, confDir, requestPath)
+      // console.log(x)
+      // console.log('==============================================')
+      url.pathname = x
       await res.render("explorer.html", {
         projectName,
         userName,
@@ -339,6 +348,7 @@ module.exports = {
           projectPath,
           fullName
         ),
+        dirUrl: url.href,
       });
       return;
     }
@@ -365,19 +375,21 @@ module.exports = {
         fullName,
         path.relative(projectRoot, fullname)
       );
-      
+
       if (stat.isFile()) {
         if ([config.configFile, config.pushFile].indexOf(entity) !== -1) {
           // 忽略配置相关文件
           continue;
         }
         const isImage = /\.(jpg|jpeg|bmp|png|gif)$/i.test(ext);
+        const isSvg = /\.svg$/i.test(ext)
         files.push({
           name: entity,
           type: "file",
           isImage,
+          isSvg,
           previewable:
-            !isImage &&
+            !isImage && !isSvg &&
             !!handlers.match(
               ext,
               MIME[ext] || "application/octet-stream",
@@ -473,6 +485,15 @@ module.exports = {
       const paths = path.relative(conf.root, abs).split(path.sep);
       // 当前项
       const currentPath = paths.pop();
+      const url = new URL(repoUrl)
+      const confDir = conf.dirName[0] === '/' ? conf.dirName.substring(1) : conf.dirName
+      let x = `${userName}/${projectName}/src/branch/${branchName}/${confDir}/${requestPath}`
+      x = x.replace(/\.[\\/]/g, '').replace(/[\\/]{2,}/g, '/')
+      // console.log('==============================================')
+      // console.log(branchName, confDir, requestPath)
+      // console.log(x)
+      // console.log('==============================================')
+      url.pathname = x
       await res.render("explorer.html", {
         projectName,
         userName,
@@ -481,6 +502,7 @@ module.exports = {
         paths: paths,
         currentPath,
         entities: await this.getEntitiesFromPath(abs, projectPath, fullName),
+        dirUrl: url.href,
       });
       return;
     }

@@ -97,7 +97,7 @@ async function checkoutRepo(data) {
       // await util.runComman(`git clone -b ${branch} ${VERBOSE} --depth=1 ${url} "${tempDir}"`, tempDir)
       await util.runCommand(`git clone -b ${branch} ${VERBOSE} ${url} "${tempDir}"`, tempDir)
     }
-    logger.info('Data is ready')
+    logger.info('Repository is ready to go')
 
     // 写 push 数据
     await util.writeFile(path.join(tempDir, config.pushFile), data)
@@ -117,6 +117,8 @@ async function checkoutRepo(data) {
       //       return `Ignore: branch ${branch} is not expected`
       //     }
       //   }
+    } else {
+      // 文件不存在？ 不存在这种情形
     }
 
     // 移动目录
@@ -168,6 +170,7 @@ async function checkoutRepo(data) {
       ]
       await util.runCommand(command.join(' '), tempDir)
     }
+    
     // 移除此仓库相关的缓存
     cache.remove('index', 'meta')
     cache.remove('catalog', fullName)
@@ -208,7 +211,7 @@ module.exports = {
    * @return {Promise<void>}
    */
   async getFileInfo(fullName, filePath) {
-    const cacheName = `${fullName}/${filePath}`
+    const cacheName = `${fullName}/${filePath}.json`
 
     const cacheData = await cache.get('file-vcs-info', cacheName)
     if (cacheData) {

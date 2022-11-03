@@ -117,7 +117,7 @@ const handlers = [
     },
   },
   {
-    test: /\.(jpg|jpeg|bmp|png|gif)$/i,
+    test: /\.(jpg|jpeg|bmp|png|gif|svg)$/i,
     handler(filename, { output }) {
       const extname = filename.split(".").pop();
       const content = fs.readFileSync(filename);

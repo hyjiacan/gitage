@@ -7,7 +7,12 @@ const logger = require('../misc/logger')
 const cachePath = config.cachePath
 
 function getCacheFileName(type, name) {
-  return path.join(cachePath, type, name)
+  const filename = path.join(cachePath, type, name)
+  const dirName = path.dirname(filename)
+  if (!fs.existsSync(dirName)) {
+    fs.mkdirSync(dirName, {recursive: true})
+  }
+  return filename
 }
 
 module.exports = {
@@ -38,7 +43,7 @@ module.exports = {
     if (fs.existsSync(filename)) {
       logger.debug(`Remove directory "${filename}"`)
       try {
-        fs.unlinkSync(filename)
+        fs.rmSync(filename, {recursive: true})
       } catch (e) {
         logger.error(e)
       }
