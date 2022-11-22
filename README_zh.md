@@ -48,7 +48,7 @@ LOG_LEVEL = info
 # 仓库部署路径，可以指定为绝对路径或相对路径
 PROJECT_ROOT_PATH = projects
 # 仓库检出临时目录，留空使用系统临时目录
-PROJECT_CHECKOUT_TMP = 
+PROJECT_CHECKOUT_PATH = 
 ```
 
 > 在无此文件时，使用以上默认配置

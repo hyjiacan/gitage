@@ -134,6 +134,7 @@ async function getMarkdownCatalog(currentPath, root) {
   for (const entity of entities) {
     const abs = path.join(currentPath, entity);
     const stat = fs.statSync(abs);
+    const meta = await getMeta(abs);
     // 读取目录
     if (stat.isDirectory()) {
       const children = await getMarkdownCatalog(abs, root);
@@ -144,7 +145,11 @@ async function getMarkdownCatalog(currentPath, root) {
         type: "dir",
         name: path.basename(entity),
         children,
+        meta
       });
+    }
+    if ([config.configFile, config.pushFile].includes(entity)) {
+      continue
     }
     // 文件
     const ext = path.extname(entity);
@@ -155,7 +160,6 @@ async function getMarkdownCatalog(currentPath, root) {
     ) {
       continue;
     }
-    const meta = await getMeta(abs);
     files.push({
       name: path.basename(entity),
       ext,

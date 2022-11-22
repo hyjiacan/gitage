@@ -35,7 +35,7 @@ PROJECT_ROOT_PATH = projects
 # Log the messages which higher than this level
 LOG_LEVEL = info
 # The temporary  path to the checkout, leave it blank to use the system temp path
-PROJECT_CHECKOUT_TMP = 
+PROJECT_CHECKOUT_PATH = 
 ```
 
 > If no _config_ file, the value above will be the default values.

@@ -107,7 +107,7 @@ module.exports = {
     const {host, value: eventType} = event
 
     if (eventType !== 'push' && eventType !== 'create') {
-      const msg = 'Currently accepts PUSH method only'
+      const msg = 'Currently accepts PUSH event only'
       logger.info(msg)
       res.write(msg)
       return

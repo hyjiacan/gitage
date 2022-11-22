@@ -34,7 +34,7 @@ async function checkoutRepo(data) {
   const branch = ref.split('/')[2]
 
   // 由用户名和项目名称组成
-  const tempDir = path.join(config.projectTemp, repository.owner.username, name, branch)
+  const tempDir = path.join(config.repoRoot, repository.owner.username, name, branch)
 
   const fullName = [repository.owner.username, name, branch].join('/')
 
@@ -137,7 +137,7 @@ async function checkoutRepo(data) {
     const ignore = pageConfig && pageConfig.ignore ? pageConfig.ignore : []
     ignore.push('.git')
 
-    const ignoreFile = path.join(config.projectTemp, '.ignore', `${repository.owner.username}/${name}.txt`)
+    const ignoreFile = path.join(config.repoRoot, '.ignore', `${repository.owner.username}/${name}.txt`)
     if (!fs.existsSync(path.dirname(ignoreFile))) {
       fs.mkdirSync(path.dirname(ignoreFile), {recursive: true})
     }
@@ -218,57 +218,62 @@ module.exports = {
       return cacheData
     }
 
-    const tempDir = path.join(config.projectTemp, fullName)
-    const {stdout} = await util.runCommand(`git log -1 --format=fuller -- "${filePath}"`, tempDir)
+    const tempDir = path.join(config.repoRoot, fullName)
+    try {
+      const {stdout} = await util.runCommand(`git log -1 --format=fuller -- "${filePath}"`, tempDir)
 
-    // commit 8e7b9877f68ccd08c770f891a28d887e2810c627
-    // Merge: e07453c fd210c2 这行在有合并时会出现
-    // Author:     hyjiacan <hyjiacan@163.com>
-    // AuthorDate: Tue Jul 28 10:37:11 2020 +0800
-    // Commit:     hyjiacan <hyjiacan@163.com>
-    // CommitDate: Tue Jul 28 10:37:11 2020 +0800
-    //
-    //     Modified   docs/AJAX.md
-    if (!stdout) {
-      return null
+      // commit 8e7b9877f68ccd08c770f891a28d887e2810c627
+      // Merge: e07453c fd210c2 这行在有合并时会出现
+      // Author:     hyjiacan <hyjiacan@163.com>
+      // AuthorDate: Tue Jul 28 10:37:11 2020 +0800
+      // Commit:     hyjiacan <hyjiacan@163.com>
+      // CommitDate: Tue Jul 28 10:37:11 2020 +0800
+      //
+      //     Modified   docs/AJAX.md
+      if (!stdout) {
+        return null
+      }
+      const lines = stdout.split('\n')
+      const hasMerge = lines[1].startsWith('Merge:')
+      let authorLine
+      let authorDate
+      if (hasMerge) {
+        authorLine = lines[2]
+        authorDate = lines[3]
+      } else {
+        authorLine = lines[1]
+        authorDate = lines[2]
+      }
+      const {user} = /^Author:\s*(?<user>[\S]+)/.exec(authorLine).groups
+      const {date, timezone} = /^AuthorDate:\s*(?<date>.+)(?<timezone>\+\d{4})$/.exec(authorDate).groups
+      // 从第6/7行开始为消息内容
+      // 移除首尾的空白字符
+      const message = lines.slice(hasMerge ? 7 : 6).join('\n').trim()
+
+      const localDate = new Date(date)
+      // 得到的单位为分钟
+      const offset = parseInt(timezone.substr(0, 1) + '1') *
+        (parseInt(timezone.substr(1, 2)) * 60 + parseInt(timezone.substr(3, 2)))
+      localDate.setMinutes(localDate.getMinutes() + offset)
+      
+      const info = {
+        user,
+        date: localDate.toJSON()
+          .replace('T', ' ')
+          .replace('Z', ''),
+        message
+      }
+
+      cache.set('file-vcs-info', cacheName, info)
+
+      return info
+    }catch(e) {
+      logger.error(e)
+      return {}
     }
-    const lines = stdout.split('\n')
-    const hasMerge = lines[1].startsWith('Merge:')
-    let authorLine
-    let authorDate
-    if (hasMerge) {
-      authorLine = lines[2]
-      authorDate = lines[3]
-    } else {
-      authorLine = lines[1]
-      authorDate = lines[2]
-    }
-    const {user} = /^Author:\s*(?<user>[\S]+)/.exec(authorLine).groups
-    const {date, timezone} = /^AuthorDate:\s*(?<date>.+)(?<timezone>\+\d{4})$/.exec(authorDate).groups
-    // 从第6/7行开始为消息内容
-    // 移除首尾的空白字符
-    const message = lines.slice(hasMerge ? 7 : 6).join('\n').trim()
-
-    const localDate = new Date(date)
-    // 得到的单位为分钟
-    const offset = parseInt(timezone.substr(0, 1) + '1') *
-      (parseInt(timezone.substr(1, 2)) * 60 + parseInt(timezone.substr(3, 2)))
-    localDate.setMinutes(localDate.getMinutes() + offset)
-    
-    const info = {
-      user,
-      date: localDate.toJSON()
-        .replace('T', ' ')
-        .replace('Z', ''),
-      message
-    }
-
-    cache.set('file-vcs-info', cacheName, info)
-
-    return info
   },
   async getRepoUrl(fullName) {
-    const tempDir = path.join(config.projectTemp, fullName)
+    const tempDir = path.join(config.repoRoot, fullName)
     return (await util.runCommand(`git remote get-url origin`, tempDir)).stdout
   }
 }
