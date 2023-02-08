@@ -113,7 +113,7 @@ function loadSvg(url, target, handler) {
     target.append(svg);
     return;
   }
-  $.get(url).then((content) => {
+  $.get(url).then(function(content) {
     cache[url] = content;
     var svg = $(content);
     if (handler) {

@@ -1,162 +1,237 @@
 <!DOCTYPE html>
 <html lang="en">
-<head>
-  <title>{{userName}}/{{projectName}} - {{$config.name}} - {{$config.description}}</title>
-  <t-include file="include/assets.html"/>
-  <script src="/static/lib/timeago.js/timeago.min.js"></script>
-  <script src="/static/lib/mermaid/js/mermaid.min.js"></script>
-  <t-if on="/^\.(md|markdown|txt|text)$/i.test(ext)">
-    <script src="/static/lib/highlightjs/js/highlight.pack.min.js"></script>
-    <script src="/static/lib/marked/marked.min.js"></script>
-    <link href="/static/lib/highlightjs/styles/solarized-light.min.css" rel="stylesheet">
-  </t-if>
-  <t-elif on="/^\.pdf$/i.test(ext)">
-    <script src="/static/lib/pdfobject/pdfobject.min.js"></script>
-  </t-elif>
-  <link rel="stylesheet" type="text/css" href="/static/styles/markdown.css"/>
-  <link rel="stylesheet" type="text/css" href="/static/styles/file.css"/>
-</head>
-<body>
-<!--<div class="{{isReadme ? 'container' : 'container'}}">-->
-<div id="container" class="">
-  <t-include file="include/header.html"/>
-  <nav aria-label="breadcrumb" class="position-relative">
-    <ol class="breadcrumb">
-      <li class="breadcrumb-item">
-        <a href="/">
-          <i class="fa fa-home"></i>
-        </a>
-      </li>
-      <li class="breadcrumb-item">
-        <a href="/projects/">项目</a>
-      </li>
-      <li class="breadcrumb-item">
-        <a href="/projects/{{userName}}/">{{userName}}</a>
-      </li>
-      <li class="breadcrumb-item active" aria-current="page">{{projectName}}({{branchName}})</li>
-      <li class="breadcrumb-item">
-        {{decodeURI(file).split('/').pop()}}
-      </li>
-    </ol>
-    <div class="position-absolute" style="right: 10px;top: 12px;">
-      <a href="{{editUrl}}" target="_blank" class="mr-2">
-        <i class="fa fa-edit"></i>
-        <span>编辑</span>
-      </a>
-      <a href="/raw/{{userName}}/{{projectName}}/{{decodeURI(file)}}?download" target="_blank">
-        <i class="fa fa-download"></i>
-        <span>下载</span>
-      </a>
-    </div>
-  </nav>
-  <div class="mb-2">
-    <div class="float-left">
-      <span>
-        <i class="fa fa-book"></i>
-        <span>{{$project.repository.description || '无描述'}}</span>
-      </span>
-    </div>
-    <div class="float-right">
-      <t-if on="isReadme">
-        <span class="badge badge-light">
-          <img src="{{$project.pusher.avatar_url}}" alt="{{$project.pusher.username}}" width="20"/>
-          <span>{{$project.pusher.full_name}}</span>
-          <span>更新于</span>
-          <span datetime="{{$project.repository.updated_at}}"></span>
-        </span>
-      </t-if>
-      <t-else>
-        <span class="badge badge-light">
-          <span id="update-user">{{$project.pusher.full_name}}</span>
-          <span>更新于</span>
-          <span id="update-date" datetime="{{$project.repository.updated_at}}"></span>
-        </span>
-      </t-else>
-    </div>
-    <span class="clearfix"></span>
-  </div>
-  <hr>
-  <div id="container" class="{{isReadme ? 'is-readme' : ''}}">
-    <t-if on="!isReadme">
-      <div id="sidebar">
-        <ul id="catalog">
-          <t-tree on="catalog as item">
-            <li>
-              <div class="item-content d-inline-block {{item.type !== 'dir' ? 'is-file' : ''}}">
-                <t-if on="item.type === 'dir'">
-                  <i class="fa fa-folder-o"></i>
-                  <span class="text-wrap">{{item.name}}</span>
-                </t-if>
-                <t-else>
-                  <t-if on="/^\.(md|markdown)$/i.test(item.ext)">
-                    <i class="fa fa-file-code-o"></i>
-                  </t-if>
-                  <t-elif on="/^\.docx$/i.test(item.ext)">
-                    <i class="fa fa-file-word-o"></i>
-                  </t-elif>
-                  <t-elif on="/^\.pdf$/i.test(item.ext)">
-                    <i class="fa fa-file-pdf-o"></i>
-                  </t-elif>
-                  <t-else>
-                    <i class="fa fa-file-text-o"></i>
-                  </t-else>
-                  <a href="/projects/{{userName}}/{{projectName}}/{{branchName}}/{{item.file}}" class="text-wrap">
-                    {{item.name}}
-                  </a>
-                  <t-include file="include/commit.html" />
-                </t-else>
-              </div>
-              <t-if on="item.children">
-                <ul>
-                  <t-children/>
-                </ul>
-              </t-if>
-            </li>
-          </t-tree>
-        </ul>
-      </div>
+  <head>
+    <title>
+      {{userName}}/{{projectName}} - {{$config.name}} - {{$config.description}}
+    </title>
+    <t-include file="include/assets.html" />
+    <script src="/static/lib/timeago.js/timeago.min.js"></script>
+    <script src="/static/lib/mermaid/js/mermaid.min.js"></script>
+    <t-if on="/^\.(md|markdown|txt|text)$/i.test(ext)">
+      <script src="/static/lib/highlightjs/js/highlight.pack.min.js"></script>
+      <script src="/static/lib/marked/marked.min.js"></script>
+      <link
+        href="/static/lib/highlightjs/styles/solarized-light.min.css"
+        rel="stylesheet"
+      />
     </t-if>
-    <div id="content"></div>
-  </div>
-  <t-include file="./include/footer.html"/>
-</div>
-<div class="position-fixed" id="tool-buttons">
-  <a class="btn btn-sm btn-dark text-light" href="#" title="回到顶部" id="tool-btn-top">
-    <i class="fa fa-arrow-up"></i>
-  </a>
-  <a class="btn btn-sm btn-dark text-light" title="专注模式" id="tool-btn-focus">
-    <i class="fa fa-dot-circle-o"></i>
-  </a>
-</div>
-<script>
-(function () {
-  var container = $('#container')
-  $('#tool-btn-focus').click(function () {
-    container.toggleClass('mode-focus')
-  })
-})()
-</script>
-<t-if on="!/^\.pdf$/i.test(ext)">
-  <script src="/static/scripts/file.js"></script>
-  <script type="text/javascript">
-  $(function () {
-    loadFile('/raw/{{userName}}/{{projectName}}/{{branchName}}/{{file}}', '{{file}}')
-  })
-  </script>
-</t-if>
-<t-elif on="/^\.pdf$/i.test(ext)">
-  <script type="text/javascript">
-  $(function () {
-    PDFObject.embed('/raw/{{userName}}/{{projectName}}/{{branchName}}/{{file}}', '#content', {
-      fallbackLink: `<p>你用的古董浏览器不支持PDF文件预览，点此<a href="[url]" target="_blank">下载</a></p>`
-    })
-  })
-  </script>
-</t-elif>
-<script>
-highlightCurrentFile('{{editUrl}}')
-highlightLastUpdatedFile()
-$('#sidebar').css('height', window.innerHeight + 'px')
-</script>
-</body>
+    <t-elif on="/^\.pdf$/i.test(ext)">
+      <script src="/static/lib/pdfobject/pdfobject.min.js"></script>
+    </t-elif>
+    <link rel="stylesheet" type="text/css" href="/static/styles/markdown.css" />
+    <link rel="stylesheet" type="text/css" href="/static/styles/file.css" />
+  </head>
+  <body>
+    <!--<div class="{{isReadme ? 'container' : 'container'}}">-->
+    <div id="container" class="">
+      <t-include file="include/header.html" />
+      <nav aria-label="breadcrumb" class="position-relative">
+        <ol class="breadcrumb">
+          <li class="breadcrumb-item">
+            <a href="/">
+              <i class="fa fa-home"></i>
+            </a>
+          </li>
+          <li class="breadcrumb-item">
+            <a href="/projects/">项目</a>
+          </li>
+          <li class="breadcrumb-item">
+            <a href="/projects/{{userName}}/">{{userName}}</a>
+          </li>
+          <li class="breadcrumb-item active" aria-current="page">
+            {{projectName}}({{branchName}})
+          </li>
+          <li class="breadcrumb-item">{{decodeURI(file).split('/').pop()}}</li>
+        </ol>
+        <div class="position-absolute" style="right: 10px; top: 12px">
+          <a href="{{editUrl}}" target="_blank" class="mr-2">
+            <i class="fa fa-edit"></i>
+            <span>编辑</span>
+          </a>
+          <a
+            href="/raw/{{userName}}/{{projectName}}/{{branchName}}/{{decodeURI(file)}}?download"
+            target="_blank"
+          >
+            <i class="fa fa-download"></i>
+            <span>下载</span>
+          </a>
+        </div>
+      </nav>
+      <div class="mb-2">
+        <div class="float-left">
+          <span>
+            <i class="fa fa-book"></i>
+            <span>{{$project.repository.description || '无描述'}}</span>
+          </span>
+        </div>
+        <div class="float-right">
+          <t-if on="isReadme">
+            <span class="badge badge-light">
+              <img
+                src="{{$project.pusher.avatar_url}}"
+                alt="{{$project.pusher.username}}"
+                width="20"
+              />
+              <span>{{$project.pusher.full_name}}</span>
+              <span>更新于</span>
+              <span datetime="{{$project.repository.updated_at}}"></span>
+            </span>
+          </t-if>
+          <t-else>
+            <span class="badge badge-light">
+              <span id="update-user">{{$project.pusher.full_name}}</span>
+              <span>更新于</span>
+              <span
+                id="update-date"
+                datetime="{{$project.repository.updated_at}}"
+              ></span>
+            </span>
+          </t-else>
+        </div>
+        <span class="clearfix"></span>
+      </div>
+      <hr />
+      <div id="container" class="{{isReadme ? 'is-readme' : ''}}">
+        <t-if on="!isReadme">
+          <div id="sidebar">
+            <ul id="catalog">
+              <t-tree on="catalog as item">
+                <li>
+                  <div
+                    class="item-content d-inline-block {{item.type !== 'dir' ? 'is-file' : ''}}"
+                  >
+                    <t-if on="item.type === 'dir'">
+                      <i class="fa fa-folder-o"></i>
+                      <span class="text-wrap">{{item.name}}</span>
+                    </t-if>
+                    <t-else>
+                      <t-if on="/^\.(md|markdown)$/i.test(item.ext)">
+                        <i class="fa fa-file-code-o"></i>
+                      </t-if>
+                      <t-elif on="/^\.docx$/i.test(item.ext)">
+                        <i class="fa fa-file-word-o"></i>
+                      </t-elif>
+                      <t-elif on="/^\.pdf$/i.test(item.ext)">
+                        <i class="fa fa-file-pdf-o"></i>
+                      </t-elif>
+                      <t-else>
+                        <i class="fa fa-file-text-o"></i>
+                      </t-else>
+                      <a
+                        href="/projects/{{userName}}/{{projectName}}/{{branchName}}/{{item.file}}"
+                        class="text-wrap"
+                      >
+                        {{item.name}}
+                      </a>
+                      <t-include file="include/commit.html" />
+                    </t-else>
+                  </div>
+                  <t-if on="item.children">
+                    <ul>
+                      <t-children />
+                    </ul>
+                  </t-if>
+                </li>
+              </t-tree>
+            </ul>
+          </div>
+        </t-if>
+        <div id="content" tabindex="0"></div>
+        <div id="zoom-info"></div>
+      </div>
+      <t-include file="./include/footer.html" />
+    </div>
+    <div class="position-fixed" id="tool-buttons">
+      <a
+        class="btn btn-sm btn-dark text-light"
+        href="#"
+        title="回到顶部"
+        id="tool-btn-top"
+      >
+        <i class="fa fa-arrow-up"></i>
+      </a>
+      <a
+        class="btn btn-sm btn-dark text-light"
+        title="专注模式"
+        id="tool-btn-focus"
+      >
+        <i class="fa fa-dot-circle-o"></i>
+      </a>
+    </div>
+    <script>
+      (function () {
+        var container = $("#container");
+        var content = $("#content");
+        var fontZoom = 1;
+        var zoom = 5;
+        var max = Math.pow(1.1, zoom);
+        var min = Math.pow(0.9, zoom);
+        $("#tool-btn-focus").click(function () {
+          container.toggleClass("mode-focus");
+        });
+        content.on("wheel", function (e) {
+          if (!e.ctrlKey) {
+            return;
+          }
+          e.preventDefault();
+          if (e.originalEvent.deltaY < 0) {
+            if (fontZoom >= max) {
+              return;
+            }
+            fontZoom = fontZoom * 1.1;
+          } else if (e.originalEvent.deltaY > 0) {
+            if (fontZoom <= min) {
+              return;
+            }
+            fontZoom = fontZoom * 0.9;
+          } else {
+            return;
+          }
+          if (fontZoom >= 0.95 && fontZoom <= 1.05) {
+            fontZoom = 1;
+          }
+          content.css("font-size", fontZoom.toString() + "em");
+          showZoomTip();
+        });
+        var timer;
+        function showZoomTip() {
+          clearTimeout(timer);
+          var tip = Math.round(fontZoom * 100).toString() + "%";
+          $("#zoom-info").text(tip).show().addClass("visible");
+          timer = setTimeout(function () {
+            $("#zoom-info").removeClass("visible");
+          }, 1000);
+        }
+      })();
+    </script>
+    <t-if on="!/^\.pdf$/i.test(ext)">
+      <script src="/static/scripts/file.js"></script>
+      <script type="text/javascript">
+        $(function () {
+          loadFile(
+            "/raw/{{userName}}/{{projectName}}/{{branchName}}/{{file}}",
+            "{{file}}"
+          );
+        });
+      </script>
+    </t-if>
+    <t-elif on="/^\.pdf$/i.test(ext)">
+      <script type="text/javascript">
+        $(function () {
+          PDFObject.embed(
+            "/raw/{{userName}}/{{projectName}}/{{branchName}}/{{file}}",
+            "#content",
+            {
+              fallbackLink: `<p>你用的古董浏览器不支持PDF文件预览，点此<a href="[url]" target="_blank">下载</a></p>`,
+            }
+          );
+        });
+      </script>
+    </t-elif>
+    <script>
+      highlightCurrentFile("{{editUrl}}");
+      highlightLastUpdatedFile();
+      $("#sidebar").css("height", window.innerHeight + "px");
+    </script>
+  </body>
 </html>

@@ -97,7 +97,6 @@ function loadFile(url, file) {
         var html = marked(content);
         contentElement.html(html).addClass("is-markdown");
       }
-      contentElement.find("table").addClass("table table-bordered");
 
       $("div.mermaid").each(function () {
         var el = $(this);
@@ -115,26 +114,31 @@ function loadFile(url, file) {
           console.log(e);
         }
       });
-
+    })
+    .then(function () {
+      contentElement.find("table").addClass("table table-bordered table-sm");
       // 目录
-      var headings = contentElement.find(
-        "h1[id], h2[id], h3[id], h4[id], h5[id], h6[id], h7[id]"
-      );
-      var catalog = $('<div id="md-catalog">');
+      var headings = contentElement.find("h1, h2, h3, h4, h5, h6, h7");
+      var catalog = $("#file-catalog");
+      if (!catalog.length) {
+        catalog = $('<div id="file-catalog">');
+      }
       $("div.item-content.active").parent().append(catalog);
       headings.each(function (i, heading) {
+        var anchorId = "anchor-heading-" + i;
+        var anchor = $(heading).find("a");
+        if (!anchor.length) {
+          anchor = $(`<a id="${anchorId}"></a>`);
+          $(heading).append(anchor);
+        }
         var indent = parseInt(heading.tagName[1]) - 1;
         var headingText = $(heading).text().toLowerCase();
         catalog.append(
-          $(
-            `<div class="heading-item" style="text-indent: ${indent}em"><a href="#${encodeURIComponent(
-              headingText
-            )}">${headingText}</a></div>`
-          )
+          `<div class="heading-item heading-lv-${indent}" style="text-indent: ${indent}em"><a href="#${anchorId}">${headingText}</a></div>`
         );
       });
     })
-    .catch((e) => {
+    .catch(function (e) {
       contentElement.html(
         `<div class="err text-muted m-5">File ${e.statusText}: <b>${decodeURI(
           file
@@ -185,22 +189,22 @@ function highlightCurrentFile(editUrl) {
     var el = $(this);
     var user = el.attr("data-user");
     el.text(user[0]).attr("title", "用户 " + user + " 最后更新");
-    getUserInfo(origin, user, function (info) {
-      var title = "用户 " + info.name + " 最后更新";
-      if (info.avatar) {
-        el.before(
-          $(
-            '<img width="16" height="16"' +
-              ' style="vertical-align: -3px;margin-right: 2px" title="' +
-              title +
-              '">'
-          ).attr("src", info.avatar)
-        );
-        el.hide();
-        return;
-      }
-      el.text(info.name[0]).attr("title", title);
-    });
+    // getUserInfo(origin, user, function (info) {
+    //   var title = "用户 " + info.name + " 最后更新";
+    //   if (info.avatar) {
+    //     el.before(
+    //       $(
+    //         '<img width="16" height="16"' +
+    //           ' style="vertical-align: -3px;margin-right: 2px" title="' +
+    //           title +
+    //           '">'
+    //       ).attr("src", info.avatar)
+    //     );
+    //     el.hide();
+    //     return;
+    //   }
+    //   el.text(info.name[0]).attr("title", title);
+    // });
   });
   catalog.find("a[href]").each(function () {
     var link = decodeURI($(this).attr("href"));
@@ -217,16 +221,16 @@ function highlightCurrentFile(editUrl) {
       .attr("datetime", date.attr("datetime"))
       .attr("title", date.attr("datetime"));
     setTimeout(function () {
-      getUserInfo(origin, user.attr("data-user"), function (info) {
-        if (info.avatar) {
-          $("#update-user").before(
-            $(
-              '<img width="16" height="16" style="vertical-align: -3px;margin-right: 2px">'
-            ).attr("src", info.avatar)
-          );
-        }
-        $("#update-user").text(info.name);
-      });
+      // getUserInfo(origin, user.attr("data-user"), function (info) {
+      //   if (info.avatar) {
+      //     $("#update-user").before(
+      //       $(
+      //         '<img width="16" height="16" style="vertical-align: -3px;margin-right: 2px">'
+      //       ).attr("src", info.avatar)
+      //     );
+      //   }
+      //   $("#update-user").text(info.name);
+      // });
     }, 0);
     return false;
   });

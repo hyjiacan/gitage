@@ -20,7 +20,9 @@
 }
 
 #content.is-markdown table {
-    width: 100%;
+    max-width: 100%;
+    min-width: 40%;
+    width: auto;
     border-collapse: collapse;
     border: 1px solid #c1c1c1;
     margin-bottom: 10px;

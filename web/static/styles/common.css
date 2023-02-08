@@ -34,3 +34,8 @@
     color: #666666;
     font-size: 12px;
 }
+
+table tr:hover td {
+    background-color:rgba(30, 30, 30, 0.05);
+    color: blue;
+}

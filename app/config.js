@@ -5,7 +5,7 @@ const root = process.env.NODE_ENV === 'production' ? __dirname : path.resolve(pa
 
 const OPTIONS = {
   HOST: '0.0.0.0',
-  PORT: 1997,
+  PORT: 1997, 
   PROJECT_ROOT_PATH: 'projects',
   PROJECT_ROOT_URL: 'projects',
   PROJECT_CHECKOUT_PATH: "repos",
@@ -13,7 +13,10 @@ const OPTIONS = {
   LOG_LEVEL: 'debug',
   DEBUG: process.env.NODE_ENV !== 'production',
   GIT_USERNAME: 'teamcity',
-  GIT_PASSWORD: '123asd'
+  GIT_PASSWORD: '123asd',
+  // 是否要从仓库加载文件的元信息
+  // 启用后，会导致文件多的页面加载速度变慢，甚至可能出现卡顿
+  ENABLE_FILE_INFO: false
 }
 
 function readConfigFile() {
@@ -86,7 +89,8 @@ const options = {
     username: (OPTIONS.GIT_USERNAME || '').trim(),
     password: (OPTIONS.GIT_PASSWORD || '').trim(),
     authString: getGitAuthString()
-  }
+  },
+  enableFileInfo: OPTIONS.ENABLE_FILE_INFO
 }
 
 function createIfNotExists(thePath) {

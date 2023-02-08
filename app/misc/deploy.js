@@ -6,6 +6,7 @@ const util = require('./util')
 const cache = require('./cache')
 const config = require('../config')
 const os = require('os')
+const options = require('../config')
 
 const VERBOSE = '' // --verbose
 
@@ -211,6 +212,10 @@ module.exports = {
    * @return {Promise<void>}
    */
   async getFileInfo(fullName, filePath) {
+    if (!config.enableFileInfo) {
+      return {}
+    }
+
     const cacheName = `${fullName}/${filePath}.json`
 
     const cacheData = await cache.get('file-vcs-info', cacheName)
