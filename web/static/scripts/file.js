@@ -128,8 +128,8 @@ function loadFile(url, file) {
         var anchorId = "anchor-heading-" + i;
         var anchor = $(heading).find("a");
         if (!anchor.length) {
-          anchor = $(`<a id="${anchorId}"></a>`);
-          $(heading).append(anchor);
+          anchor = $(`<a href="#${anchorId}" id="${anchorId}">#</a>`);
+          $(heading).prepend(anchor);
         }
         var indent = parseInt(heading.tagName[1]) - 1;
         var headingText = $(heading).text().toLowerCase();
@@ -137,6 +137,17 @@ function loadFile(url, file) {
           `<div class="heading-item heading-lv-${indent}" style="text-indent: ${indent}em"><a href="#${anchorId}">${headingText}</a></div>`
         );
       });
+    })
+    .then(function () {
+      var hash = window.location.hash.substring(1)
+      if (!hash) {
+        return;
+      }
+      var heading = $('#' + hash).get(0);
+      if (!heading) {
+        return;
+      }
+      heading.scrollIntoView();
     })
     .catch(function (e) {
       contentElement.html(

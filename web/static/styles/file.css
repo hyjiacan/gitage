@@ -221,6 +221,57 @@ span[data-date] {
 }
 
 #zoom-info.visible {
-    opacity: 1;
-    display: block;
+  opacity: 1;
+  display: block;
+}
+
+#content h1 {
+  margin-top: 40px;
+}
+
+#content h2 {
+  margin-top: 30px;
+}
+
+#content h3 {
+  margin-top: 24px;
+}
+
+#content h4 {
+  margin-top: 20px;
+}
+
+#content h5 {
+  margin-top: 20px;
+}
+
+#content h5 {
+  margin-top: 18px;
+}
+
+#content h6 {
+  margin-top: 18px;
+}
+
+#content h7 {
+  margin-top: 18px;
+}
+
+#content p {
+  line-height: 2;
+}
+
+#content > p {
+  margin-left: 2em;
+}
+#content > img {
+  margin-left: 2em;
+}
+#content > table {
+  margin-left: 2em;
+}
+
+#content table > tr:nth-child(2n),
+#content table > tbody > tr:nth-child(2n) {
+  background-color: #f3faff;
 }
