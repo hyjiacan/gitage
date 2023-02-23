@@ -134,16 +134,16 @@ function loadFile(url, file) {
         var indent = parseInt(heading.tagName[1]) - 1;
         var headingText = $(heading).text().toLowerCase();
         catalog.append(
-          `<div class="heading-item heading-lv-${indent}" style="text-indent: ${indent}em"><a href="#${anchorId}">${headingText}</a></div>`
+          `<div class="heading-item heading-lv-${indent}" style="text-indent: ${indent}em"><a href="#${anchorId}" title="${headingText}">${headingText}</a></div>`
         );
       });
     })
     .then(function () {
-      var hash = window.location.hash.substring(1)
+      var hash = window.location.hash.substring(1);
       if (!hash) {
         return;
       }
-      var heading = $('#' + hash).get(0);
+      var heading = $("#" + hash).get(0);
       if (!heading) {
         return;
       }
@@ -266,3 +266,50 @@ function highlightLastUpdatedFile() {
     $(this).css("color", "red");
   });
 }
+
+(function () {
+  // 调整大小支持
+  var handle = $("#resize-handle");
+  var sidebar = $("#sidebar");
+  var content = $("#content");
+
+  var mouseDown = false;
+  var mouseDownPos = 0;
+  var HANDLE_LEFT = 377;
+  var CONTENT_LEFT = 370;
+  var SIDEBAR_WIDTH = 360;
+  handle.on("mousedown", function (e) {
+    mouseDown = true;
+    mouseDownPos = e.pageX;
+    $(document.body).addClass('resize-mode');
+  });
+
+  $(document)
+    .on("mousemove", function (e) {
+      requestAnimationFrame(function () {
+        if (!mouseDown) {
+          return;
+        }
+        if (e.pageX < 40) {
+          return;
+        }
+        if (e.pageX > window.innerWidth * 0.7) {
+          return;
+        }
+        var offset = e.pageX - mouseDownPos;
+        HANDLE_LEFT += offset;
+        SIDEBAR_WIDTH += offset;
+        CONTENT_LEFT += offset;
+        
+        mouseDownPos = e.pageX;
+
+        handle.css("left", `${HANDLE_LEFT + offset}px`);
+        sidebar.css("width", `${SIDEBAR_WIDTH + offset}px`);
+        content.css("margin-left", `${CONTENT_LEFT + offset}px`);
+      });
+    })
+    .on("mouseup", function () {
+      mouseDown = false;
+      $(document.body).removeClass('resize-mode');
+    });
+})();

@@ -15,6 +15,8 @@
   position: sticky;
   top: 0;
   overflow: auto;
+  border-right: 3px solid #ededed;
+  box-sizing: border-box;
 }
 
 #container.is-readme #sidebar {
@@ -208,16 +210,17 @@ span[data-date] {
 
 #zoom-info {
   position: fixed;
-  color: grey;
+  color: rgb(158, 157, 157);
   text-align: center;
   left: 0;
   top: 0;
   right: 0;
   padding-top: 20%;
-  font-size: 40px;
+  font-size: 60px;
   opacity: 0;
   transition: opacity 200ms;
   display: none;
+  text-shadow: 2px 2px #ffffff;
 }
 
 #zoom-info.visible {
@@ -274,4 +277,34 @@ span[data-date] {
 #content table > tr:nth-child(2n),
 #content table > tbody > tr:nth-child(2n) {
   background-color: #f3faff;
+}
+
+.heading-item {
+  word-break: keep-all;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 377px;
+  width: 3px;
+  cursor: ew-resize;
+}
+
+#resize-handle:hover {
+  background-color: #5a5a5a;
+}
+
+.resize-mode {
+  cursor: ew-resize;
+  user-select: none;
+  overflow: hidden;
+}
+
+.resize-mode #sidebar {
+  overflow: hidden;
 }
