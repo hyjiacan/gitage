@@ -119,10 +119,23 @@ function loadFile(url, file) {
       contentElement.find("table").addClass("table table-bordered table-sm");
       // 目录
       var headings = contentElement.find("h1, h2, h3, h4, h5, h6, h7");
+      if (!headings.length) {
+        return;
+      }
       var catalog = $("#file-catalog");
       if (!catalog.length) {
         catalog = $('<div id="file-catalog">');
+        var catalogBar = $(
+          '<div id="file-catalog--bar"><span class="catalog-title">::目录</span></div>'
+        );
+        catalog.append(catalogBar);
+        var btn = $('<a href="javascript:" class="btn"></a>');
+        btn.on("click", function () {
+          catalog.toggleClass("collapsed");
+        });
+        catalogBar.append(btn);
       }
+      catalog.removeClass("collapsed");
       $("div.item-content.active").parent().append(catalog);
       headings.each(function (i, heading) {
         var anchorId = "anchor-heading-" + i;
@@ -281,7 +294,7 @@ function highlightLastUpdatedFile() {
   handle.on("mousedown", function (e) {
     mouseDown = true;
     mouseDownPos = e.pageX;
-    $(document.body).addClass('resize-mode');
+    $(document.body).addClass("resize-mode");
   });
 
   $(document)
@@ -300,7 +313,7 @@ function highlightLastUpdatedFile() {
         HANDLE_LEFT += offset;
         SIDEBAR_WIDTH += offset;
         CONTENT_LEFT += offset;
-        
+
         mouseDownPos = e.pageX;
 
         handle.css("left", `${HANDLE_LEFT + offset}px`);
@@ -310,6 +323,6 @@ function highlightLastUpdatedFile() {
     })
     .on("mouseup", function () {
       mouseDown = false;
-      $(document.body).removeClass('resize-mode');
+      $(document.body).removeClass("resize-mode");
     });
 })();

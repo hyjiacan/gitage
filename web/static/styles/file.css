@@ -200,12 +200,44 @@ span[data-date] {
   border-left-color: #015aba;
 }
 
+#file-catalog--bar {
+  border-bottom: 1px dashed #015aba55;
+  cursor: default;
+  display: flex;
+  /* justify-content: space-between; */
+  align-items: center;
+  margin-bottom: 5px;
+}
+
+#file-catalog--bar .catalog-title {
+  font-weight: 700;
+}
+
+#file-catalog--bar .btn {
+  font-size: 12px;
+  color: #015aba;
+  outline: none;
+  padding: 2px 5px;
+}
+
+#file-catalog--bar .btn:after {
+  content: "收起";
+}
+
+#file-catalog.collapsed #file-catalog--bar .btn:after {
+  content: "展开";
+}
+
 #file-catalog a {
   color: #000;
 }
 
 #file-catalog a:hover {
   color: #015aba;
+}
+
+#file-catalog.collapsed > .heading-item {
+  display: none;
 }
 
 #zoom-info {
