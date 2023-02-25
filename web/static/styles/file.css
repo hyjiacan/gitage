@@ -1,9 +1,9 @@
-#container {
+#file-container {
   position: relative;
   padding: 0 20px;
 }
 
-#container:after {
+#file-container:after {
   content: " ";
   clear: both;
   display: block;
@@ -17,6 +17,10 @@
   overflow: auto;
   border-right: 3px solid #ededed;
   box-sizing: border-box;
+}
+
+#container {
+  position: relative;
 }
 
 #container.is-readme #sidebar {
@@ -178,7 +182,7 @@ span[data-date] {
 }
 
 .mode-focus #content {
-  margin-left: 0;
+  margin-left: 0 !important;
 }
 
 /* h1[id], h2[id], h3[id], h4[id], h5[id], h6[id], h7[id] {
@@ -322,7 +326,7 @@ span[data-date] {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 377px;
+  left: 357px;
   width: 3px;
   cursor: ew-resize;
 }
@@ -339,4 +343,15 @@ span[data-date] {
 
 .resize-mode #sidebar {
   overflow: hidden;
+}
+.pdfobject-container {
+  height: calc(100vh - 190px);
+}
+
+.mode-focus .pdfobject-container {
+  height: calc(100vh - 50px);
+}
+
+.mode-focus #resize-handle {
+  display: none;
 }

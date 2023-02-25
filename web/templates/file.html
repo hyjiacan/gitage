@@ -7,6 +7,7 @@
     <t-include file="include/assets.html" />
     <script src="/static/lib/timeago.js/timeago.min.js"></script>
     <script src="/static/lib/mermaid/js/mermaid.min.js"></script>
+    <script src="/static/scripts/file.js"></script>
     <t-if on="/^\.(md|markdown|txt|text)$/i.test(ext)">
       <script src="/static/lib/highlightjs/js/highlight.pack.min.js"></script>
       <script src="/static/lib/marked/marked.min.js"></script>
@@ -23,7 +24,7 @@
   </head>
   <body>
     <!--<div class="{{isReadme ? 'container' : 'container'}}">-->
-    <div id="container" class="">
+    <div id="file-container">
       <t-include file="include/header.html" />
       <nav aria-label="breadcrumb" class="position-relative">
         <ol class="breadcrumb">
@@ -161,7 +162,7 @@
     </div>
     <script>
       (function () {
-        var container = $("#container");
+        var container = $("#file-container");
         var content = $("#content");
         var fontZoom = 1;
         var zoom = 5;
@@ -206,7 +207,6 @@
       })();
     </script>
     <t-if on="!/^\.pdf$/i.test(ext)">
-      <script src="/static/scripts/file.js"></script>
       <script type="text/javascript">
         $(function () {
           loadFile(
@@ -233,6 +233,7 @@
       highlightCurrentFile("{{editUrl}}");
       highlightLastUpdatedFile();
       $("#sidebar").css("height", window.innerHeight + "px");
+      $("#container").css("min-height", window.innerHeight + "px");
     </script>
   </body>
 </html>

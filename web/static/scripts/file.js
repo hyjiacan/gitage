@@ -38,38 +38,17 @@ function isMarkdown(content) {
     return false;
   });
 }
-if (window.marked) {
-  var renderer = new marked.Renderer();
-  renderer.code = function (code, language) {
-    if (language !== "mermaid") {
-      return "<pre><code>" + code + "</code></pre>";
-    }
-    var id = Math.random().toString().split(".")[1];
-    return (
-      '<div class="mermaid"><template id="mermaid-' +
-      id +
-      '">' +
-      code +
-      "</template></div>"
-    );
-  };
-  var config = {
-    startOnLoad: true,
-    flowchart: { useMaxWidth: true, htmlLabels: true },
-  };
-  mermaid.initialize(config);
-}
 
 function loadFile(url, file) {
   var contentElement = $("#content").html("加载中...");
   $.get(url)
     .then(function (content, state, xhr) {
+      var contentType = xhr.getResponseHeader("content-type");
       if (Object.prototype.toString.call(content) === "[object XMLDocument]") {
         contentElement.empty().append(content.documentElement);
         return;
       }
 
-      var contentType = xhr.getResponseHeader("content-type");
       if (/text\/html/.test(contentType)) {
         contentElement.html(content);
         return;
@@ -92,7 +71,7 @@ function loadFile(url, file) {
               : "plaintext";
             return hljs.highlight(validLanguage, code).value;
           },
-          renderer: renderer,
+          renderer: window.mdrenderer,
         });
         var html = marked(content);
         contentElement.html(html).addClass("is-markdown");
@@ -280,7 +259,30 @@ function highlightLastUpdatedFile() {
   });
 }
 
-(function () {
+$(function () {
+  if (window.marked) {
+    var renderer = new marked.Renderer();
+    renderer.code = function (code, language) {
+      if (language !== "mermaid") {
+        return "<pre><code>" + code + "</code></pre>";
+      }
+      var id = Math.random().toString().split(".")[1];
+      return (
+        '<div class="mermaid"><template id="mermaid-' +
+        id +
+        '">' +
+        code +
+        "</template></div>"
+      );
+    };
+    window.mdrenderer = renderer;
+    var config = {
+      startOnLoad: true,
+      flowchart: { useMaxWidth: true, htmlLabels: true },
+    };
+    mermaid.initialize(config);
+  }
+
   // 调整大小支持
   var handle = $("#resize-handle");
   var sidebar = $("#sidebar");
@@ -288,7 +290,7 @@ function highlightLastUpdatedFile() {
 
   var mouseDown = false;
   var mouseDownPos = 0;
-  var HANDLE_LEFT = 377;
+  var HANDLE_LEFT = 357;
   var CONTENT_LEFT = 370;
   var SIDEBAR_WIDTH = 360;
   handle.on("mousedown", function (e) {
@@ -303,7 +305,7 @@ function highlightLastUpdatedFile() {
         if (!mouseDown) {
           return;
         }
-        if (e.pageX < 40) {
+        if (e.pageX < 20) {
           return;
         }
         if (e.pageX > window.innerWidth * 0.7) {
@@ -325,4 +327,4 @@ function highlightLastUpdatedFile() {
       mouseDown = false;
       $(document.body).removeClass("resize-mode");
     });
-})();
+});
