@@ -170,7 +170,7 @@ async function checkoutRepo(data) {
         // temp: /a/b/c
         // work: /aa/bb/c
         // 输出: /aa/bb/c/c
-        tempDir,
+        tempDir + '/',
         workingDir
       ]
       await util.runCommand(command.join(' '), tempDir)
