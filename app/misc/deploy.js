@@ -166,6 +166,10 @@ async function checkoutRepo(data) {
         '-ar',
         '--exclude-from',
         ignoreFile,
+        // 需要添加 / 作为路径结束符，否则复制目录会重复，如:
+        // temp: /a/b/c
+        // work: /aa/bb/c
+        // 输出: /aa/bb/c/c
         tempDir,
         workingDir
       ]
