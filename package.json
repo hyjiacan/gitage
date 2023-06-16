@@ -72,7 +72,7 @@
       ]
     },
     "mermaid": {
-      "js": "https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"
+      "js": "https://cdn.jsdelivr.net/npm/mermaid@9/dist/mermaid.min.js"
     }
   }
 }

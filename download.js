@@ -15,6 +15,11 @@ function download(link, paths, options) {
   const targetFile = path.join(targetPath, filename)
 
   console.log(`Downloading ${link} into ${targetFile}`)
+  
+  if (fs.existsSync(targetFile)) {
+    console.log('Exists.')
+    return
+  }
 
   if (!fs.existsSync(targetPath)) {
     fs.mkdirSync(targetPath, {recursive: true})
