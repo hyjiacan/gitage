@@ -9,7 +9,7 @@ async function handler(filename, { output }) {
   const tpl = await readFileContent(path.join(__dirname, "tpls/excel.html"));
   const names = [];
   const sheets = [];
-  const workbook = xlsx.readFile(filename);
+  const workbook = xlsx.readFile(filename, {dateNF: 'yyyy-MM-dd'});
   let i = 0;
   for (const sheetName of workbook.SheetNames) {
     const active = i ? "" : " active";
