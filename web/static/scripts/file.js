@@ -210,12 +210,13 @@ function highlightCurrentFile(editUrl) {
     // });
   });
   catalog.find("a[href]").each(function () {
-    var link = decodeURI($(this).attr("href"));
+    var item = this
+    var link = decodeURI($(item).attr("href"));
     if (link !== current) {
       return;
     }
-    $(this).removeAttr("href").parent().addClass("active");
-    var msg = $(this).next();
+    $(item).removeAttr("href").parent().addClass("active");
+    var msg = $(item).next();
     var user = msg.find("span[data-user]");
     $("#update-user").text(user.attr("data-user"));
     var date = user.next();
@@ -234,7 +235,8 @@ function highlightCurrentFile(editUrl) {
       //   }
       //   $("#update-user").text(info.name);
       // });
-    }, 0);
+      item.scrollIntoView();
+    }, 500);
     return false;
   });
 }
