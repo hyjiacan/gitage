@@ -43,7 +43,7 @@ async function handler(filename, { output }) {
     fs.writeFileSync(output, value)
   } catch (e) {
     logger.error(e)
-    fs.writeFileSync(output, '<div style="color: red;">无法打开，此文档可能包含密码<div>')
+    fs.writeFileSync(output, '<div style="color: red;">打开失败，此文档可能包含密码或者已损坏<div>')
   }
   return { ext: '.html', mime: 'text/html' }
 }
