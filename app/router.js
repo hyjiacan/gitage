@@ -38,7 +38,9 @@ function resolvePath(requestPath) {
     path: requestPath,
     isDynamic: true,
     match: val => {
-      return new RegExp(matchPath).exec(val)
+      const exp = new RegExp('^' + matchPath)
+      const match = exp.exec(val)
+      return match
     }
   }
 }

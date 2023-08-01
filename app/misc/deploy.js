@@ -6,7 +6,7 @@ const util = require('./util')
 const cache = require('./cache')
 const config = require('../config')
 const os = require('os')
-const options = require('../config')
+// const options = require('../config')
 
 const VERBOSE = '' // --verbose
 
