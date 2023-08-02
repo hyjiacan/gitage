@@ -199,7 +199,7 @@
         function showZoomTip() {
           clearTimeout(timer);
           var tip = Math.round(fontZoom * 100).toString() + "%";
-          $("#zoom-info").text(tip).show().addClass("visible");
+          $("#zoom-info").text(tip).addClass("visible");
           timer = setTimeout(function () {
             $("#zoom-info").removeClass("visible");
           }, 1000);

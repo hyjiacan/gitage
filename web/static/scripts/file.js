@@ -284,7 +284,7 @@ $(function () {
         const pathList = window.location.pathname.split('/')
         // 移除前置的 /projects
         // 前置变更为 /raw
-        pathList[0] = 'raw'
+        pathList[1] = 'raw'
         // 移除后面的文件名
         // 将图片添加到后面
         pathList[pathList.length-1] = encodeURI(href)
