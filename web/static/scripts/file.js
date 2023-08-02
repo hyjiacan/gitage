@@ -5,11 +5,11 @@
  * @return {boolean}
  */
 function isMarkdown(content) {
-  return content.split("\n").some(function (line) {
+  return content.split('\n').some(function (line) {
     // heading
     if (/^#+/.test(line)) {
       // console.log('is-markdown: heading')
-      return true;
+      return true
     }
     // // inline code
     // if (/`.+?`/.test(line)) {
@@ -18,180 +18,180 @@ function isMarkdown(content) {
     // block code
     if (/^```/.test(line)) {
       // console.log('is-markdown: block code')
-      return true;
+      return true
     }
     // quoteblock
     if (/^\s*>/.test(line)) {
       // console.log('is-markdown: quoteblock')
-      return true;
+      return true
     }
     // link/image
     if (/\[.+?]\(.+?\)/.test(line)) {
       // console.log('is-markdown: link/image')
-      return true;
+      return true
     }
     // table
     if (/^\|\s*:?-+:?\s*\|/.test(line)) {
       // console.log('is-markdown: table')
-      return true;
+      return true
     }
-    return false;
-  });
+    return false
+  })
 }
 
 function loadFile(url, file) {
-  var contentElement = $("#content").html("加载中...");
+  var contentElement = $('#content').html('加载中...')
   $.get(url)
     .then(function (content, state, xhr) {
-      var contentType = xhr.getResponseHeader("content-type");
-      if (Object.prototype.toString.call(content) === "[object XMLDocument]") {
-        contentElement.empty().append(content.documentElement);
-        return;
+      var contentType = xhr.getResponseHeader('content-type')
+      if (Object.prototype.toString.call(content) === '[object XMLDocument]') {
+        contentElement.empty().append(content.documentElement)
+        return
       }
 
       if (/text\/html/.test(contentType)) {
-        contentElement.html(content);
-        return;
+        contentElement.html(content)
+        return
       }
 
       if (/image\//.test(contentType)) {
-        contentElement.html(content);
-        return;
+        contentElement.html(content)
+        return
       }
 
       if (!isMarkdown(content)) {
-        contentElement.empty().append($("<pre>").text(content));
-        return;
+        contentElement.empty().append($('<pre>').text(content))
+        return
       }
       if (window.marked) {
         marked.setOptions({
           highlight: function (code, language) {
             const validLanguage = hljs.getLanguage(language)
               ? language
-              : "plaintext";
-            return hljs.highlight(validLanguage, code).value;
+              : 'plaintext'
+            return hljs.highlight(validLanguage, code).value
           },
-          renderer: window.mdrenderer,
-        });
-        var html = marked(content);
-        contentElement.html(html).addClass("is-markdown");
+          renderer: window.mdrenderer
+        })
+        var html = marked(content)
+        contentElement.html(html).addClass('is-markdown')
       }
 
-      $("div.mermaid").each(function () {
-        var el = $(this);
-        var tpl = el.find("template");
-        var id = tpl.attr("id");
+      $('div.mermaid').each(function () {
+        var el = $(this)
+        var tpl = el.find('template')
+        var id = tpl.attr('id')
         try {
           mermaid.mermaidAPI.render(
             id,
-            tpl.html().replace(/&gt;/g, ">").replace(/&lt;/g, "<"),
+            tpl.html().replace(/&gt;/g, '>').replace(/&lt;/g, '<'),
             function (svg) {
-              el.html(svg);
+              el.html(svg)
             }
-          );
+          )
         } catch (e) {
-          console.log(e);
+          console.log(e)
         }
-      });
+      })
     })
     .then(function () {
-      contentElement.find("table").addClass("table table-bordered table-sm");
+      contentElement.find('table').addClass('table table-bordered table-sm')
       // 目录
-      var headings = contentElement.find("h1, h2, h3, h4, h5, h6, h7");
+      var headings = contentElement.find('h1, h2, h3, h4, h5, h6, h7')
       if (!headings.length) {
-        return;
+        return
       }
-      var catalog = $("#file-catalog");
+      var catalog = $('#file-catalog')
       if (!catalog.length) {
-        catalog = $('<div id="file-catalog">');
+        catalog = $('<div id="file-catalog">')
         var catalogBar = $(
           '<div id="file-catalog--bar"><span class="catalog-title">::目录</span></div>'
-        );
-        catalog.append(catalogBar);
-        var btn = $('<a href="javascript:" class="btn"></a>');
-        btn.on("click", function () {
-          catalog.toggleClass("collapsed");
-        });
-        catalogBar.append(btn);
+        )
+        catalog.append(catalogBar)
+        var btn = $('<a href="javascript:" class="btn"></a>')
+        btn.on('click', function () {
+          catalog.toggleClass('collapsed')
+        })
+        catalogBar.append(btn)
       }
-      catalog.removeClass("collapsed");
-      $("div.item-content.active").parent().append(catalog);
+      catalog.removeClass('collapsed')
+      $('div.item-content.active').parent().append(catalog)
       headings.each(function (i, heading) {
-        var anchorId = "anchor-heading-" + i;
-        var anchor = $(heading).find("a");
+        var anchorId = 'anchor-heading-' + i
+        var anchor = $(heading).find('a')
         if (!anchor.length) {
-          anchor = $(`<a href="#${anchorId}" id="${anchorId}">#</a>`);
-          $(heading).prepend(anchor);
+          anchor = $(`<a href="#${anchorId}" id="${anchorId}">#</a>`)
+          $(heading).prepend(anchor)
         }
-        var indent = parseInt(heading.tagName[1]) - 1;
-        var headingText = $(heading).text().toLowerCase();
+        var indent = parseInt(heading.tagName[1]) - 1
+        var headingText = $(heading).text().toLowerCase()
         catalog.append(
           `<div class="heading-item heading-lv-${indent}" style="text-indent: ${indent}em"><a href="#${anchorId}" title="${headingText}">${headingText}</a></div>`
-        );
-      });
+        )
+      })
     })
     .then(function () {
-      var hash = window.location.hash.substring(1);
+      var hash = window.location.hash.substring(1)
       if (!hash) {
-        return;
+        return
       }
-      var heading = $("#" + hash).get(0);
+      var heading = $('#' + hash).get(0)
       if (!heading) {
-        return;
+        return
       }
-      heading.scrollIntoView();
+      heading.scrollIntoView()
     })
     .catch(function (e) {
       contentElement.html(
         `<div class="err text-muted m-5">File ${e.statusText}: <b>${decodeURI(
           file
         )}</b></div>`
-      );
-    });
+      )
+    })
 }
 
-var users = {};
-var userQueue = {};
+var users = {}
+var userQueue = {}
 
 /**
  * 加载用户名和头像
  */
 function getUserInfo(origin, user, callback) {
   if (users[user]) {
-    callback(users[user]);
-    return;
+    callback(users[user])
+    return
   }
   if (userQueue[user]) {
-    userQueue[user].push(callback);
-    return;
+    userQueue[user].push(callback)
+    return
   }
-  userQueue[user] = [callback];
-  $.get("/proxy/", {
-    target: origin + "/api/v1/users/" + user,
+  userQueue[user] = [callback]
+  $.get('/proxy/', {
+    target: origin + '/api/v1/users/' + user
   })
     .then(function (response) {
       users[user] = {
         avatar: response.avatar_url,
-        name: response.full_name || user,
-      };
-      var callbacks = userQueue[user];
-      delete userQueue[user];
+        name: response.full_name || user
+      }
+      var callbacks = userQueue[user]
+      delete userQueue[user]
       callbacks.forEach(function (callback) {
-        callback(users[user]);
-      });
+        callback(users[user])
+      })
     })
-    .catch(function () {});
+    .catch(function () {})
 }
 
 function highlightCurrentFile(editUrl) {
   // 高亮当前文件
-  var current = decodeURI(window.location.pathname);
-  var catalog = $("#catalog");
-  var origin = new URL(editUrl).origin;
-  catalog.find("span[data-user]").each(function () {
-    var el = $(this);
-    var user = el.attr("data-user");
-    el.text(user[0]).attr("title", "用户 " + user + " 最后更新");
+  var current = decodeURI(window.location.pathname)
+  var catalog = $('#catalog')
+  var origin = new URL(editUrl).origin
+  catalog.find('span[data-user]').each(function () {
+    var el = $(this)
+    var user = el.attr('data-user')
+    el.text(user[0]).attr('title', '用户 ' + user + ' 最后更新')
     // getUserInfo(origin, user, function (info) {
     //   var title = "用户 " + info.name + " 最后更新";
     //   if (info.avatar) {
@@ -208,22 +208,22 @@ function highlightCurrentFile(editUrl) {
     //   }
     //   el.text(info.name[0]).attr("title", title);
     // });
-  });
-  catalog.find("a[href]").each(function () {
+  })
+  catalog.find('a[href]').each(function () {
     var item = this
-    var link = decodeURI($(item).attr("href"));
+    var link = decodeURI($(item).attr('href'))
     if (link !== current) {
-      return;
+      return
     }
-    $(item).removeAttr("href").parent().addClass("active");
-    var msg = $(item).next();
-    var user = msg.find("span[data-user]");
-    $("#update-user").text(user.attr("data-user"));
-    var date = user.next();
-    $("#update-date")
+    $(item).removeAttr('href').parent().addClass('active')
+    var msg = $(item).next()
+    var user = msg.find('span[data-user]')
+    $('#update-user').text(user.attr('data-user'))
+    var date = user.next()
+    $('#update-date')
       .text(date.text())
-      .attr("datetime", date.attr("datetime"))
-      .attr("title", date.attr("datetime"));
+      .attr('datetime', date.attr('datetime'))
+      .attr('title', date.attr('datetime'))
     setTimeout(function () {
       // getUserInfo(origin, user.attr("data-user"), function (info) {
       //   if (info.avatar) {
@@ -235,98 +235,119 @@ function highlightCurrentFile(editUrl) {
       //   }
       //   $("#update-user").text(info.name);
       // });
-      item.scrollIntoView();
-    }, 500);
-    return false;
-  });
+      item.scrollIntoView()
+    }, 500)
+    return false
+  })
 }
 
 function highlightLastUpdatedFile() {
-  const items = $("#catalog").find(".item-content.is-file [datetime]");
+  const items = $('#catalog').find('.item-content.is-file [datetime]')
 
   items.sort(function (a, b) {
-    const timestampA = new Date($(a).attr("datetime"));
-    const timestampB = new Date($(b).attr("datetime"));
-    return timestampB - timestampA;
-  });
+    const timestampA = new Date($(a).attr('datetime'))
+    const timestampB = new Date($(b).attr('datetime'))
+    return timestampB - timestampA
+  })
 
-  const now = new Date();
-  const day = 12 * 60 * 60 * 1000;
+  const now = new Date()
+  const day = 12 * 60 * 60 * 1000
   items.each(function () {
-    const date = new Date($(this).attr("datetime"));
+    const date = new Date($(this).attr('datetime'))
     if (now - date > day) {
-      return;
+      return
     }
-    $(this).css("color", "red");
-  });
+    $(this).css('color', 'red')
+  })
 }
 
 $(function () {
   if (window.marked) {
-    var renderer = new marked.Renderer();
+    var renderer = new marked.Renderer()
     renderer.code = function (code, language) {
-      if (language !== "mermaid") {
-        return "<pre><code>" + code + "</code></pre>";
+      if (language !== 'mermaid') {
+        return '<pre><code>' + code + '</code></pre>'
       }
-      var id = Math.random().toString().split(".")[1];
+      var id = Math.random().toString().split('.')[1]
       return (
         '<div class="mermaid"><template id="mermaid-' +
         id +
         '">' +
         code +
-        "</template></div>"
-      );
-    };
-    window.mdrenderer = renderer;
+        '</template></div>'
+      )
+    }
+    renderer.image = function (href, title, alt) {
+      if (href.indexOf('https://') === 0 || href.indexOf('http://') === 0) {
+        // 对于指定了主机头的地址，不作处理
+      } else {
+        const pathList = window.location.pathname.split('/')
+        // 移除前置的 /projects
+        // 前置变更为 /raw
+        pathList[1] = 'raw'
+        // 移除后面的文件名
+        // 将图片添加到后面
+        pathList[pathList.length-1] = href
+        href = pathList.join('/')
+      }
+
+      title = title || ''
+      alt = alt || ''
+      const image =
+        '<img src="' + encodeURI(href) + '" title="' + title + '" alt="' + alt + '" />'
+      console.info(image)
+      return image
+    }
+    window.mdrenderer = renderer
     var config = {
       startOnLoad: true,
-      flowchart: { useMaxWidth: true, htmlLabels: true },
-    };
-    mermaid.initialize(config);
+      flowchart: { useMaxWidth: true, htmlLabels: true }
+    }
+    mermaid.initialize(config)
   }
 
   // 调整大小支持
-  var handle = $("#resize-handle");
-  var sidebar = $("#sidebar");
-  var content = $("#content");
+  var handle = $('#resize-handle')
+  var sidebar = $('#sidebar')
+  var content = $('#content')
 
-  var mouseDown = false;
-  var mouseDownPos = 0;
-  var HANDLE_LEFT = 357;
-  var CONTENT_LEFT = 370;
-  var SIDEBAR_WIDTH = 360;
-  handle.on("mousedown", function (e) {
-    mouseDown = true;
-    mouseDownPos = e.pageX;
-    $(document.body).addClass("resize-mode");
-  });
+  var mouseDown = false
+  var mouseDownPos = 0
+  var HANDLE_LEFT = 357
+  var CONTENT_LEFT = 370
+  var SIDEBAR_WIDTH = 360
+  handle.on('mousedown', function (e) {
+    mouseDown = true
+    mouseDownPos = e.pageX
+    $(document.body).addClass('resize-mode')
+  })
 
   $(document)
-    .on("mousemove", function (e) {
+    .on('mousemove', function (e) {
       requestAnimationFrame(function () {
         if (!mouseDown) {
-          return;
+          return
         }
         if (e.pageX < 20) {
-          return;
+          return
         }
         if (e.pageX > window.innerWidth * 0.7) {
-          return;
+          return
         }
-        var offset = e.pageX - mouseDownPos;
-        HANDLE_LEFT += offset;
-        SIDEBAR_WIDTH += offset;
-        CONTENT_LEFT += offset;
+        var offset = e.pageX - mouseDownPos
+        HANDLE_LEFT += offset
+        SIDEBAR_WIDTH += offset
+        CONTENT_LEFT += offset
 
-        mouseDownPos = e.pageX;
+        mouseDownPos = e.pageX
 
-        handle.css("left", `${HANDLE_LEFT + offset}px`);
-        sidebar.css("width", `${SIDEBAR_WIDTH + offset}px`);
-        content.css("margin-left", `${CONTENT_LEFT + offset}px`);
-      });
+        handle.css('left', `${HANDLE_LEFT + offset}px`)
+        sidebar.css('width', `${SIDEBAR_WIDTH + offset}px`)
+        content.css('margin-left', `${CONTENT_LEFT + offset}px`)
+      })
     })
-    .on("mouseup", function () {
-      mouseDown = false;
-      $(document.body).removeClass("resize-mode");
-    });
-});
+    .on('mouseup', function () {
+      mouseDown = false
+      $(document.body).removeClass('resize-mode')
+    })
+})
