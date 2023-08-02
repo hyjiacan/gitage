@@ -52,7 +52,7 @@ class HttpRequest {
   }
 
   get path() {
-    return decodeURIComponent(this._url.pathname)
+    return decodeURIComponent(decodeURIComponent(this._url.pathname))
   }
 
   get method() {
