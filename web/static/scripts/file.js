@@ -287,14 +287,14 @@ $(function () {
         pathList[0] = 'raw'
         // 移除后面的文件名
         // 将图片添加到后面
-        pathList[pathList.length-1] = href
+        pathList[pathList.length-1] = encodeURI(href)
         href = pathList.join('/')
       }
 
       title = title || ''
       alt = alt || ''
       const image =
-        '<img src="/' + encodeURI(href) + '" title="' + title + '" alt="' + alt + '" />'
+        '<img src="/' + href + '" title="' + title + '" alt="' + alt + '" />'
       console.info(image)
       return image
     }
