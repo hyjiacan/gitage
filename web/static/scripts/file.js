@@ -294,7 +294,7 @@ $(function () {
       title = title || ''
       alt = alt || ''
       const image =
-        '<img src="/' + href + '" title="' + title + '" alt="' + alt + '" />'
+        '<img src="' + href + '" title="' + title + '" alt="' + alt + '" />'
       console.info(image)
       return image
     }
