@@ -13,7 +13,7 @@ function resolveQuery(url) {
       return
     }
     const {groups} = /^(?<name>[^=]+)(?<eq>=)(?<value>.+)?$/.exec(item)
-    query[groups.name] = groups.value
+    query[groups.name] = decodeURIComponent(groups.value)
   })
 
   return query
@@ -52,7 +52,7 @@ class HttpRequest {
   }
 
   get path() {
-    return this._url.pathname
+    return decodeURIComponent(this._url.pathname)
   }
 
   get method() {

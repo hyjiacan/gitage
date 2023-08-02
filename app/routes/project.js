@@ -446,6 +446,7 @@ module.exports = {
 
     // 如果最后的绝对路径不是以 projectPath 开头，表示越权访问了
     if (!abs.startsWith(projectPath)) {
+      logger.debug(`The path requested dose not start with projectPath\nrequest: ${abs}\nproject: ${projectPath}`)
       res.notFound();
       await res.render("server/404.html", {
         userName,
@@ -460,6 +461,7 @@ module.exports = {
 
     // 文件是否存在
     if (!fs.existsSync(abs)) {
+      logger.debug(`The path requested dose not exists\nrequest: ${abs}`)
       res.notFound();
       await res.render("server/404.html", {
         userName,
