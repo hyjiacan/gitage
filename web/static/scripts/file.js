@@ -39,8 +39,21 @@ function isMarkdown(content) {
   })
 }
 
+function loadImage(url) {
+  var img = new Image()
+  img.src = url
+  contentElement.empty().append(img)
+}
+
 function loadFile(url, file) {
   var contentElement = $('#content').html('加载中...')
+
+  var ext = file.split('.').pop().toLowerCase()
+  if (['png', 'bmp', 'jpg', 'jpeg', 'gif'].indexOf(ext) > -1) {
+    loadImage(url)
+    return
+  }
+
   $.get(url)
     .then(function (content, state, xhr) {
       var contentType = xhr.getResponseHeader('content-type')
@@ -55,7 +68,7 @@ function loadFile(url, file) {
       }
 
       if (/image\//.test(contentType)) {
-        contentElement.html(content)
+        loadImage(url)
         return
       }
 
@@ -295,7 +308,6 @@ $(function () {
       alt = alt || ''
       const image =
         '<img src="' + href + '" title="' + title + '" alt="' + alt + '" />'
-      console.info(image)
       return image
     }
     window.mdrenderer = renderer
