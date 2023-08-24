@@ -4,6 +4,10 @@ module.exports = [
     url: "https://github.com/mwilliamson/mammoth.js",
   },
   {
+    name: "mammoth(添加样式解析支持)",
+    url: "https://github.com/Jioho/mammoth.js.git",
+  },
+  {
     name: "mermaid",
     url: "https://mermaid-js.github.io/mermaid/#/",
   },

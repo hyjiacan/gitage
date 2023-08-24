@@ -42,8 +42,61 @@ function isMarkdown(content) {
 function loadImage(url) {
   var img = new Image()
   img.src = url
-  contentElement.empty().append(img)
+  $('#content').empty().append(img)
 }
+
+function initMarked() {
+  var instance = new marked.Marked(
+    markedHighlight.markedHighlight({
+      langPrefix: 'hljs lang-',
+      highlight: function (code, language) {
+        if (language === 'mermaid') {
+          var id = Math.random().toString().split('.')[1]
+          return (
+            '<div class="mermaid"><template id="mermaid-' +
+            id +
+            '">' +
+            code +
+            '</template></div>'
+          )
+        }
+        const validLanguage = hljs.getLanguage(language)
+          ? language
+          : 'plaintext'
+        
+        return hljs.highlight(validLanguage, code).value
+      },
+    })
+  )
+  // 指定渲染器
+  instance.use({
+    renderer: {
+      image: function (href, title, alt) {
+        if (href.indexOf('https://') === 0 || href.indexOf('http://') === 0) {
+          // 对于指定了主机头的地址，不作处理
+        } else {
+          const pathList = window.location.pathname.split('/')
+          // 移除前置的 /projects
+          // 前置变更为 /raw
+          pathList[1] = 'raw'
+          // 移除后面的文件名
+          // 将图片添加到后面
+          pathList[pathList.length - 1] = encodeURI(href)
+          href = pathList.join('/')
+        }
+
+        title = title || ''
+        alt = alt || ''
+        const image =
+          '<img src="' + href + '" title="' + title + '" alt="' + alt + '" />'
+        return image
+      }
+    }
+  })
+  return instance
+}
+
+const markdownRender = initMarked()
 
 function loadFile(url, file) {
   var contentElement = $('#content').html('加载中...')
@@ -63,6 +116,8 @@ function loadFile(url, file) {
       }
 
       if (/text\/html/.test(contentType)) {
+        // 修正: 响应的 html 中空白字符不展示的问题
+        content = '<style>#content{white-space: pre;}</style>' + content
         contentElement.html(content)
         return
       }
@@ -76,19 +131,8 @@ function loadFile(url, file) {
         contentElement.empty().append($('<pre>').text(content))
         return
       }
-      if (window.marked) {
-        marked.setOptions({
-          highlight: function (code, language) {
-            const validLanguage = hljs.getLanguage(language)
-              ? language
-              : 'plaintext'
-            return hljs.highlight(validLanguage, code).value
-          },
-          renderer: window.mdrenderer
-        })
-        var html = marked(content)
-        contentElement.html(html).addClass('is-markdown')
-      }
+      var html = markdownRender.parse(content)
+      contentElement.html(html).addClass('is-markdown')
 
       $('div.mermaid').each(function () {
         var el = $(this)
@@ -193,7 +237,7 @@ function getUserInfo(origin, user, callback) {
         callback(users[user])
       })
     })
-    .catch(function () {})
+    .catch(function () { })
 }
 
 function highlightCurrentFile(editUrl) {
@@ -275,48 +319,11 @@ function highlightLastUpdatedFile() {
 }
 
 $(function () {
-  if (window.marked) {
-    var renderer = new marked.Renderer()
-    renderer.code = function (code, language) {
-      if (language !== 'mermaid') {
-        return '<pre><code>' + code + '</code></pre>'
-      }
-      var id = Math.random().toString().split('.')[1]
-      return (
-        '<div class="mermaid"><template id="mermaid-' +
-        id +
-        '">' +
-        code +
-        '</template></div>'
-      )
-    }
-    renderer.image = function (href, title, alt) {
-      if (href.indexOf('https://') === 0 || href.indexOf('http://') === 0) {
-        // 对于指定了主机头的地址，不作处理
-      } else {
-        const pathList = window.location.pathname.split('/')
-        // 移除前置的 /projects
-        // 前置变更为 /raw
-        pathList[1] = 'raw'
-        // 移除后面的文件名
-        // 将图片添加到后面
-        pathList[pathList.length-1] = encodeURI(href)
-        href = pathList.join('/')
-      }
-
-      title = title || ''
-      alt = alt || ''
-      const image =
-        '<img src="' + href + '" title="' + title + '" alt="' + alt + '" />'
-      return image
-    }
-    window.mdrenderer = renderer
-    var config = {
-      startOnLoad: true,
-      flowchart: { useMaxWidth: true, htmlLabels: true }
-    }
-    mermaid.initialize(config)
+  var config = {
+    startOnLoad: true,
+    flowchart: { useMaxWidth: true, htmlLabels: true }
   }
+  mermaid.initialize(config)
 
   // 调整大小支持
   var handle = $('#resize-handle')

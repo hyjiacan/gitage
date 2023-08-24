@@ -33,11 +33,16 @@ const handlers = [
     },
   },
   {
-    test: /\.(txt|sql|java|cs|cpp|mm|h|c|js|css|log)/i,
+    test: /\.(txt|sql|java|cs|cpp|mm|h|c|js|css|log|json)/i,
     handler(filename, { output }) {
       const extname = filename.split(".").pop();
       const content = fs.readFileSync(filename);
-      fs.writeFileSync(output, content, { encoding: "utf8" });
+      const lines = [
+        '```' + extname,
+        content,
+        '```'
+      ]
+      fs.writeFileSync(output, lines.join('\n'), { encoding: "utf8" });
       return { ext: extname, mime: "text/plain" };
     },
   },

@@ -1,6 +1,6 @@
 const fs = require('fs')
 const path = require('path')
-const mammoth = require('mammoth')
+const mammoth = require('../libs/mammoth')
 const util = require('../misc/util')
 const options = require('../config')
 const logger = require('../misc/logger')
@@ -8,6 +8,7 @@ const logger = require('../misc/logger')
 const ext = /\.docx$/i
 
 async function handler(filename, { output }) {
+  const styles = {}
   const otps = {
     convertImage: mammoth.images.imgElement(function (image) {
       return image.read('base64').then(function (imageBuffer) {

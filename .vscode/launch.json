@@ -11,7 +11,7 @@
             "skipFiles": [
                 "<node_internals>/**"
             ],
-            "program": "${workspaceFolder}\\app\\index.js",
+            "program": "${workspaceFolder}/app/index.js",
             "outFiles": [
                 "${workspaceFolder}/**/*.js"
             ]

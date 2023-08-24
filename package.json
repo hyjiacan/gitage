@@ -26,7 +26,7 @@
     "@hyjiacan/wet": "^0.5.2",
     "axios": "^1.3.4",
     "iconv-lite": "^0.6.2",
-    "mammoth": "^1.5.1",
+    "mammoth": "^1.6.0",
     "pdfobject": "^2.1.1",
     "xlsx": "^0.17.0"
   },
@@ -58,7 +58,7 @@
         "https://cdn.jsdelivr.net/npm/font-awesome@4/fonts/fontawesome-webfont.woff2"
       ]
     },
-    "marked": "https://cdn.jsdelivr.net/npm/marked@1/lib/marked.min.js",
+    "marked": "https://cdn.jsdelivr.net/npm/marked/marked.min.js",
     "jquery": "https://cdn.jsdelivr.net/npm/jquery@3/dist/jquery.min.js",
     "pdfobject": "https://cdn.jsdelivr.net/npm/pdfobject@2/pdfobject.min.js",
     "timeago.js": "https://cdn.jsdelivr.net/npm/timeago.js@4/dist/timeago.min.js",
@@ -68,11 +68,15 @@
         "https://cdn.jsdelivr.net/npm/highlightjs@9/styles/default.min.css",
         "https://cdn.jsdelivr.net/npm/highlightjs@9/styles/github.min.css",
         "https://cdn.jsdelivr.net/npm/highlightjs@9/styles/solarized-dark.min.css",
-        "https://cdn.jsdelivr.net/npm/highlightjs@9/styles/solarized-light.min.css"
+        "https://cdn.jsdelivr.net/npm/highlightjs@9/styles/solarized-light.min.css",
+        "https://cdn.jsdelivr.net/npm/highlightjs@9/styles/dracula.min.css"
       ]
     },
     "mermaid": {
       "js": "https://cdn.jsdelivr.net/npm/mermaid@9/dist/mermaid.min.js"
+    },
+    "marked-highlight": {
+      "js": "https://cdn.jsdelivr.net/npm/marked-highlight@2.0.4/lib/index.umd.min.js"
     }
   }
 }
