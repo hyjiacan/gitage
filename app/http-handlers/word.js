@@ -8,7 +8,6 @@ const logger = require('../misc/logger')
 const ext = /\.docx$/i
 
 async function handler(filename, { output }) {
-  const styles = {}
   const otps = {
     convertImage: mammoth.images.imgElement(function (image) {
       return image.read('base64').then(function (imageBuffer) {
@@ -44,7 +43,7 @@ async function handler(filename, { output }) {
     fs.writeFileSync(output, value)
   } catch (e) {
     logger.error(e)
-    fs.writeFileSync(output, '<div style="color: red;">打开失败，此文档可能包含密码或者已损坏<div>')
+    fs.writeFileSync(output, `<div style="color: red;">打开失败: ${e.message}</div>`)
   }
   return { ext: '.html', mime: 'text/html' }
 }
