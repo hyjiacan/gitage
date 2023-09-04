@@ -117,7 +117,9 @@ function loadFile(url, file) {
 
       if (/text\/html/.test(contentType)) {
         // 修正: 响应的 html 中空白字符不展示的问题
-        content = '<style>#content{white-space: pre;}</style>' + content
+        if (ext === 'docx') {
+          content = '<style>#content{white-space: pre;}</style>' + content
+        }
         contentElement.html(content)
         return
       }

@@ -62,7 +62,15 @@ module.exports = {
     const dirs = await util.promisify(fs.readdir)(targetPath);
     return dirs.filter((dirName) => {
       // 隐藏目录，不需要
-      return !dirName.startsWith(".");
+      if (dirName.startsWith(".")) {
+        return false
+      }
+      // markdown 的资源目录，不需要
+      if (dirName.endsWith(".assets")) {
+        return false
+      }
+
+      return true
     });
   },
 
