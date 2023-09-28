@@ -19,6 +19,17 @@
   box-sizing: border-box;
 }
 
+#sidebar-btns {
+  position: absolute;
+  left: 0;
+  top: -18px;
+}
+
+#sidebar-btns span:hover {
+  color: #015aba;
+  cursor: pointer;
+}
+
 #container {
   position: relative;
 }
@@ -154,6 +165,7 @@ span[data-date] {
   display: none;
 }
 
+.mode-focus #sidebar-btns,
 .mode-focus #sidebar {
   display: none;
 }
@@ -354,4 +366,16 @@ span[data-date] {
 
 .mode-focus #resize-handle {
   display: none;
+}
+
+.is-dir {
+  cursor: default;
+}
+
+.is-dir:hover {
+  text-decoration: underline;
+}
+
+.collapsed > ul {
+  display: none !important;
 }

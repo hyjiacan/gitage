@@ -11,7 +11,6 @@
   <script src="/static/lib/marked/marked.min.js"></script>
   <script src="/static/lib/marked-highlight/js/index.umd.min.js"></script>
   <script src="/static/lib/highlightjs/js/highlight.pack.min.js"></script>
-  <script src="/static/scripts/file.js"></script>
   <link href="/static/lib/highlightjs/styles/default.min.css" rel="stylesheet" />
   <t-if on="/^\.pdf$/i.test(ext)">
     <script src="/static/lib/pdfobject/pdfobject.min.js"></script>
@@ -81,12 +80,16 @@
     </div>
     <hr />
     <div id="container" class="{{isReadme ? 'is-readme' : ''}}">
+      <div id="sidebar-btns">
+        <span class="fa fa-plus-square" id="btn-expand-all" title="全部展开"></span>
+        <span class="fa fa-minus-square" id="btn-collapse-all" title="全部收起"></span>
+      </div>
       <t-if on="!isReadme">
         <div id="sidebar">
           <ul id="catalog">
             <t-tree on="catalog as item">
-              <li>
-                <div class="item-content d-inline-block {{item.type !== 'dir' ? 'is-file' : ''}}">
+              <li class="catalog-item collapsed">
+                <div class="item-content d-inline-block {{item.type !== 'dir' ? 'is-file' : 'is-dir'}}">
                   <t-if on="item.type === 'dir'">
                     <i class="fa fa-folder-o"></i>
                     <span class="text-wrap">{{item.name}}</span>
@@ -203,6 +206,7 @@
       });
     </script>
   </t-elif>
+  <script src="/static/scripts/file.js"></script>
   <script>
     highlightCurrentFile("{{editUrl}}");
     highlightLastUpdatedFile();

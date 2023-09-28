@@ -63,7 +63,7 @@ function initMarked() {
         const validLanguage = hljs.getLanguage(language)
           ? language
           : 'plaintext'
-        
+
         return hljs.highlight(validLanguage, code).value
       },
     })
@@ -176,7 +176,8 @@ function loadFile(url, file) {
       catalog.removeClass('collapsed')
       $('div.item-content.active').parent().append(catalog)
       headings.each(function (i, heading) {
-        var anchorId = 'anchor-heading-' + i
+        // var anchorId = 'anchor-heading-' + i
+        var anchorId = encodeURI($.trim($(heading).text()))
         var anchor = $(heading).find('a')
         if (!anchor.length) {
           anchor = $(`<a href="#${anchorId}" id="${anchorId}">#</a>`)
@@ -194,13 +195,14 @@ function loadFile(url, file) {
       if (!hash) {
         return
       }
-      var heading = $('#' + hash).get(0)
+      var heading = $('#' + decodeURI(hash)).get(0)
       if (!heading) {
         return
       }
       heading.scrollIntoView()
     })
     .catch(function (e) {
+      console.warn(e)
       contentElement.html(
         `<div class="err text-muted m-5">File ${e.statusText}: <b>${decodeURI(
           file
@@ -274,6 +276,13 @@ function highlightCurrentFile(editUrl) {
     if (link !== current) {
       return
     }
+
+    $(item).parentsUntil('#catalog').each(function name() {
+      const node = $(this)
+      if (node.hasClass('collapsed')) {
+        node.removeClass('collapsed')
+      }
+    })
     $(item).removeAttr('href').parent().addClass('active')
     var msg = $(item).next()
     var user = msg.find('span[data-user]')
@@ -371,4 +380,14 @@ $(function () {
       mouseDown = false
       $(document.body).removeClass('resize-mode')
     })
+  $('#catalog').on('click', 'div.item-content.is-dir', function name() {
+    $(this).parent().toggleClass('collapsed')
+  })
+
+  $('#btn-expand-all').click(function () {
+    $('#catalog').find('li.catalog-item.collapsed').removeClass('collapsed')
+  })
+  $('#btn-collapse-all').click(function () {
+    $('#catalog').find('li.catalog-item').addClass('collapsed')
+  })
 })

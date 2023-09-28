@@ -6,8 +6,6 @@ const { readFileContent } = require("../misc/util");
 
 const ext = /\.xlsx?$/i;
 
-const uppercaseRange = [65, 90]
-
 function getSheetRef(sheet) {
   const min = []
   const max = []
