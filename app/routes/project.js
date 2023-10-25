@@ -206,7 +206,9 @@ async function renderMarkdown(res, option) {
     isReadme,
     editUrl: [
       project.repository.html_url.replace(/\/$/g, ""),
-      project.ref.replace("refs/heads", "src/branch"),
+      '_edit',
+      project.ref.split('/').pop(),
+      // project.ref.replace("refs/heads", "src/branch"),
       isReadme ? "" : docRoot.replace(/^\/(.+?)?\/?$/g, "$1"),
       requestName.replace(/^\//, ""),
     ]

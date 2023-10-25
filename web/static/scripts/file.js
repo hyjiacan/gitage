@@ -195,7 +195,7 @@ function loadFile(url, file) {
       if (!hash) {
         return
       }
-      var heading = $('#' + decodeURI(hash)).get(0)
+      var heading = document.getElementById(hash)
       if (!heading) {
         return
       }
