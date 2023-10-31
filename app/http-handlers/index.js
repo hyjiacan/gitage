@@ -1,10 +1,12 @@
 const fs = require("fs");
 const word = require('./word');
 const excel = require('./excel');
+const xmind = require('./xmind');
 
 const handlers = [
   word,
   excel,
+  xmind,
   {
     test: /\.pdf$/i,
     handler(filename, { output }) {
