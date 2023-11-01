@@ -270,7 +270,7 @@ module.exports = {
     const conf = await getPageConfig(userName, projectName, branchName);
 
     // 查看项目的 readme
-    if (/^\/readme/i.test(requestPath)) {
+    if (/^\/readme\.(md|markdown|txt|text)$/i.test(requestPath)) {
       if (!util.checkPath(res, path.join(projectPath, requestPath))) {
         return;
       }
@@ -440,7 +440,7 @@ module.exports = {
     }
     const conf = await getPageConfig(userName, projectName, branchName);
 
-    const filename = /^\/readme/i.test(requestPath)
+    const filename = /^\/readme\.(md|markdown|txt|text)/i.test(requestPath)
       ? path.join(projectPath, requestPath)
       : path.join(conf.root, requestPath);
 

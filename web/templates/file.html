@@ -15,6 +15,11 @@
   <t-if on="/^\.pdf$/i.test(ext)">
     <script src="/static/lib/pdfobject/pdfobject.min.js"></script>
   </t-if>
+  <t-if on="/^\.xmind$/i.test(ext)">
+    <script src="/static/lib/jszip/jszip.min.js"></script>
+    <script src="/static/lib/xmind-viewer/xmind-viewer.umd.js"></script>
+    <script src="/static/lib/@antv/g6/js/g6.min.js"></script>
+  </t-if>
   <link rel="stylesheet" type="text/css" href="/static/styles/markdown.css" />
   <link rel="stylesheet" type="text/css" href="/static/styles/file.css" />
 </head>
@@ -213,6 +218,9 @@
     $("#sidebar").css("height", window.innerHeight + "px");
     $("#container").css("min-height", window.innerHeight + "px");
   </script>
+  <t-if on="/^\.xmind$/i.test(ext)">
+    <script src="/static/scripts/xmind.js"></script>
+  </t-if>
 </body>
 
 </html>

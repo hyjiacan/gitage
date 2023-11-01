@@ -78,6 +78,10 @@
     },
     "marked-highlight": {
       "js": "https://cdn.jsdelivr.net/npm/marked-highlight@2.0.4/lib/index.umd.min.js"
-    }
+    },
+    "@antv/g6": {
+      "js": "https://cdn.jsdelivr.net/npm/@antv/g6@4/dist/g6.min.js"
+    },
+    "jszip": "https://cdn.jsdelivr.net/npm/jszip@3/dist/jszip.min.js"
   }
 }

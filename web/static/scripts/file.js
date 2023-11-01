@@ -107,6 +107,11 @@ function loadFile(url, file) {
     return
   }
 
+  if (ext === 'xmind') {
+    xmind.render(url);
+    return;
+  }
+
   $.get(url)
     .then(function (content, state, xhr) {
       var contentType = xhr.getResponseHeader('content-type')
