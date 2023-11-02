@@ -1,7 +1,7 @@
 {
   "name": "gitage",
   "description": "Static web server based on git-scm",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "scripts": {
     "dev": "supervisor -w app -e js app/index.js",
     "serve": "node app/index.js",
@@ -82,6 +82,7 @@
     "@antv/g6": {
       "js": "https://cdn.jsdelivr.net/npm/@antv/g6@4/dist/g6.min.js"
     },
-    "jszip": "https://cdn.jsdelivr.net/npm/jszip@3/dist/jszip.min.js"
+    "jszip": "https://cdn.jsdelivr.net/npm/jszip@3/dist/jszip.min.js",
+    "xmind-viewer": "https://cdn.jsdelivr.net/npm/@hyjiacan/xmind-viewer/dist/xmind-viewer.umd.js"
   }
 }
