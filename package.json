@@ -83,6 +83,9 @@
       "js": "https://cdn.jsdelivr.net/npm/@antv/g6@4/dist/g6.min.js"
     },
     "jszip": "https://cdn.jsdelivr.net/npm/jszip@3/dist/jszip.min.js",
-    "xmind-viewer": "https://cdn.jsdelivr.net/npm/@hyjiacan/xmind-viewer/dist/xmind-viewer.umd.js"
+    "xmind-viewer": [
+      "https://cdn.jsdelivr.net/npm/@hyjiacan/xmind-viewer/dist/xmind-viewer.umd.js",
+      "https://cdn.jsdelivr.net/npm/@hyjiacan/xmind-viewer/dist/style.css"
+    ]
   }
 }
