@@ -17,7 +17,7 @@ const OPTIONS = {
   // 是否要从仓库加载文件的元信息
   // 启用后，会导致文件多的页面加载速度变慢，甚至可能出现卡顿
   ENABLE_FILE_INFO: false,
-  KK_FILE_VIEW: 'http://172.16.3.13:8012'
+  KK_FILE_VIEW: 'http://172.16.51.186:8012'
 }
 
 function readConfigFile() {

@@ -97,10 +97,16 @@ function initMarked() {
 }
 
 function useKkFileView(url, contentElement) {
+  var loading = $('<span>正在处理文档 ...</span>')
+  window.addEventListener('message', function (e) {
+    if (e.data && e.data.type === 'ready') {
+      loading.remove()
+    }
+  })
   var iframe = document.createElement('iframe')
   iframe.name = 'preview'
   iframe.id = "iframe-preview"
-  contentElement.empty().append(iframe)
+  contentElement.empty().append(loading).append(iframe)
   url = `${window.location.origin}${url}`
   window.open(window.kkfileview + '/onlinePreview?url=' + encodeURIComponent(Base64.encode(decodeURI(url))), 'preview');
 }
