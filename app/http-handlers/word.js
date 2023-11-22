@@ -11,30 +11,33 @@ async function handler(filename, { output }) {
   const otps = {
     convertImage: mammoth.images.imgElement(function (image) {
       return image.read('base64').then(function (imageBuffer) {
-        if (image.contentType !== 'image/x-emf') {
-          return {
-            src: 'data:' + image.contentType + ';base64,' + imageBuffer
-          }
+        return {
+          src: 'data:' + image.contentType + ';base64,' + imageBuffer
         }
-        const buffer = Buffer.from(imageBuffer, 'base64')
-        const workingDir = path.join(output + '.temp')
-        if (!fs.existsSync(workingDir)) {
-          fs.mkdirSync(workingDir, { recursive: true })
-        }
-        const filename = path.join(workingDir, `${new Date().getTime()}.emf`)
-        fs.writeFileSync(filename, buffer)
-        util.runCommandSync(
-          path.join(options.root, `tools/emf2png.exe "${filename}"`)
-        )
-        try {
-          const convertedBuffer = fs.readFileSync(filename + '.png')
-          fs.rmSync(workingDir, { recursive: true, force: true })
-          return {
-            src: 'data:image/png;base64,' + convertedBuffer.toString('base64')
-          }
-        } catch (e) {
-          console.log(e)
-        }
+        // if (image.contentType !== 'image/x-emf') {
+        //   return {
+        //     src: 'data:' + image.contentType + ';base64,' + imageBuffer
+        //   }
+        // }
+        // const buffer = Buffer.from(imageBuffer, 'base64')
+        // const workingDir = path.join(output + '.temp')
+        // if (!fs.existsSync(workingDir)) {
+        //   fs.mkdirSync(workingDir, { recursive: true })
+        // }
+        // const filename = path.join(workingDir, `${new Date().getTime()}.emf`)
+        // fs.writeFileSync(filename, buffer)
+        // util.runCommandSync(
+        //   path.join(options.root, `tools/emf2png.exe "${filename}"`)
+        // )
+        // try {
+        //   const convertedBuffer = fs.readFileSync(filename + '.png')
+        //   fs.rmSync(workingDir, { recursive: true, force: true })
+        //   return {
+        //     src: 'data:image/png;base64,' + convertedBuffer.toString('base64')
+        //   }
+        // } catch (e) {
+        //   console.log(e)
+        // }
       })
     })
   }

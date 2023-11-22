@@ -177,3 +177,5 @@ var base64 = (function () {
     element.parentElement.appendChild(svg)
   }
 })();
+
+// 另可以参考 https://tbluemel.github.io/rtf.js

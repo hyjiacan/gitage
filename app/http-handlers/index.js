@@ -1,18 +1,66 @@
 const fs = require("fs");
-const word = require('./word');
-const excel = require('./excel');
-const xmind = require('./xmind');
+// const word = require('./word');
+// const excel = require('./excel');
+// const xmind = require('./xmind');
 
 const handlers = [
-  word,
-  excel,
-  xmind,
+  // word,
+  // excel,
+  // xmind,
+  {
+    test: /\.xls$/i,
+    handler(filename, { output }) {
+      const content = fs.readFileSync(filename);
+      fs.writeFileSync(output, content);
+      return { ext: ".xls", mime: "application/ms.excel" };
+    },
+  },
+  {
+    test: /\.xlsx$/i,
+    handler(filename, { output }) {
+      const content = fs.readFileSync(filename);
+      fs.writeFileSync(output, content);
+      return { ext: ".xlsx", mime: "application/ms.excel" };
+    },
+  },
+  {
+    test: /\.doc$/i,
+    handler(filename, { output }) {
+      const content = fs.readFileSync(filename);
+      fs.writeFileSync(output, content);
+      return { ext: ".doc", mime: "application/ms.word" };
+    },
+  },
+  {
+    test: /\.docx$/i,
+    handler(filename, { output }) {
+      const content = fs.readFileSync(filename);
+      fs.writeFileSync(output, content);
+      return { ext: ".docx", mime: "application/ms.word" };
+    },
+  },
+  {
+    test: /\.xmind$/i,
+    handler(filename, { output }) {
+      const content = fs.readFileSync(filename);
+      fs.writeFileSync(output, content);
+      return { ext: ".xmind", mime: "application/xmind" };
+    },
+  },
   {
     test: /\.pdf$/i,
     handler(filename, { output }) {
       const content = fs.readFileSync(filename);
       fs.writeFileSync(output, content);
       return { ext: ".pdf", mime: "application/pdf" };
+    },
+  },
+  {
+    test: /\.vsdx$/i,
+    handler(filename, { output }) {
+      const content = fs.readFileSync(filename);
+      fs.writeFileSync(output, content);
+      return { ext: ".vsdx", mime: "application/vnd.visio" };
     },
   },
   {

@@ -30,7 +30,7 @@ async function checkoutRepo(data) {
    * @type {{owner: object, ref_type: string}} repository
    * @type {string} ref 操作名称（branch名称/tag名称）
    */
-  const {repository, ref} = data
+  const { repository, ref } = data
   const name = repository.name
   const branch = ref.split('/')[2]
 
@@ -63,7 +63,7 @@ async function checkoutRepo(data) {
 
     // .git 目录是否存在
     if (dirExists && !fs.existsSync(path.join(tempDir, '.git'))) {
-      fs.rmSync(tempDir, {recursive: true})
+      fs.rmSync(tempDir, { recursive: true })
       dirExists = false
     }
 
@@ -92,7 +92,7 @@ async function checkoutRepo(data) {
       await util.runCommand(`git pull origin ${branch} ${VERBOSE}`, tempDir)
     } else {
       logger.info(`mkdir: ${tempDir}`)
-      fs.mkdirSync(tempDir, {recursive: true, mode: '777'})
+      fs.mkdirSync(tempDir, { recursive: true, mode: '777' })
 
       // 克隆代码
       // await util.runComman(`git clone -b ${branch} ${VERBOSE} --depth=1 ${url} "${tempDir}"`, tempDir)
@@ -125,14 +125,14 @@ async function checkoutRepo(data) {
     // 移动目录
     const workingDir = path.join(config.projectRoot, repository.owner.username, name, branch)
     if (fs.existsSync(workingDir)) {
-      fs.rmSync(workingDir, {recursive: true})
+      fs.rmSync(workingDir, { recursive: true })
     }
     try {
-      fs.mkdirSync(workingDir, {recursive: true})
+      fs.mkdirSync(workingDir, { recursive: true })
     } catch (e) {
       logger.warn(`mkdir failed: ${e.message}, Will retry in 500ms`)
       await util.sleep(500)
-      fs.mkdirSync(workingDir, {recursive: true})
+      fs.mkdirSync(workingDir, { recursive: true })
     }
 
     const ignore = pageConfig && pageConfig.ignore ? pageConfig.ignore : []
@@ -140,7 +140,7 @@ async function checkoutRepo(data) {
 
     const ignoreFile = path.join(config.repoRoot, '.ignore', `${repository.owner.username}/${name}.txt`)
     if (!fs.existsSync(path.dirname(ignoreFile))) {
-      fs.mkdirSync(path.dirname(ignoreFile), {recursive: true})
+      fs.mkdirSync(path.dirname(ignoreFile), { recursive: true })
     }
 
     // // renameSync 无法跨分区工作，所以弃之不用
@@ -151,7 +151,7 @@ async function checkoutRepo(data) {
       // 忽略的文件/目录
       // gitage.config.js ->
       // ignore: []
-      fs.writeFileSync(ignoreFile, ignore.map(item => path.join(tempDir, item)).join(os.EOL), {encoding: 'utf8'})
+      fs.writeFileSync(ignoreFile, ignore.map(item => path.join(tempDir, item)).join(os.EOL), { encoding: 'utf8' })
 
       await util.runCommand(`xcopy "${tempDir}" "${workingDir}" /S /I${VERBOSE ? '' : ' /Q'} /EXCLUDE:${ignoreFile}`, tempDir)
     } else {
@@ -160,7 +160,7 @@ async function checkoutRepo(data) {
       // 忽略的文件/目录
       // gitage.config.js ->
       // ignore: []
-      fs.appendFileSync(ignoreFile, ignore.join(os.EOL), {encoding: 'utf8'})
+      fs.appendFileSync(ignoreFile, ignore.join(os.EOL), { encoding: 'utf8' })
       const command = [
         'rsync',
         '-ar',
@@ -175,7 +175,7 @@ async function checkoutRepo(data) {
       ]
       await util.runCommand(command.join(' '), tempDir)
     }
-    
+
     // 移除此仓库相关的缓存
     cache.remove('index', 'meta')
     cache.remove('catalog', fullName)
@@ -198,7 +198,7 @@ module.exports = {
    */
   clearFlag() {
     if (fs.existsSync(FLAG_DIR)) {
-      fs.rmSync(FLAG_DIR, {recursive: true})
+      fs.rmSync(FLAG_DIR, { recursive: true })
     }
   },
   /**
@@ -229,7 +229,7 @@ module.exports = {
 
     const tempDir = path.join(config.repoRoot, fullName)
     try {
-      const {stdout} = await util.runCommand(`git log -1 --format=fuller -- "${filePath}"`, tempDir)
+      const { stdout } = await util.runCommand(`git log -1 --format=fuller -- "${filePath}"`, tempDir)
 
       // commit 8e7b9877f68ccd08c770f891a28d887e2810c627
       // Merge: e07453c fd210c2 这行在有合并时会出现
@@ -253,8 +253,8 @@ module.exports = {
         authorLine = lines[1]
         authorDate = lines[2]
       }
-      const {user} = /^Author:\s*(?<user>[\S]+)/.exec(authorLine).groups
-      const {date, timezone} = /^AuthorDate:\s*(?<date>.+)(?<timezone>\+\d{4})$/.exec(authorDate).groups
+      const { user } = /^Author:\s*(?<user>[\S]+)/.exec(authorLine).groups
+      const { date, timezone } = /^AuthorDate:\s*(?<date>.+)(?<timezone>\+\d{4})$/.exec(authorDate).groups
       // 从第6/7行开始为消息内容
       // 移除首尾的空白字符
       const message = lines.slice(hasMerge ? 7 : 6).join('\n').trim()
@@ -264,7 +264,7 @@ module.exports = {
       const offset = parseInt(timezone.substr(0, 1) + '1') *
         (parseInt(timezone.substr(1, 2)) * 60 + parseInt(timezone.substr(3, 2)))
       localDate.setMinutes(localDate.getMinutes() + offset)
-      
+
       const info = {
         user,
         date: localDate.toJSON()
@@ -276,13 +276,19 @@ module.exports = {
       cache.set('file-vcs-info', cacheName, info)
 
       return info
-    }catch(e) {
+    } catch (e) {
       logger.error(e)
       return {}
     }
   },
   async getRepoUrl(fullName) {
     const tempDir = path.join(config.repoRoot, fullName)
-    return (await util.runCommand(`git remote get-url origin`, tempDir)).stdout
+    return util.runCommand(`git remote get-url origin`, tempDir).then(res => res.stdout).catch(() => {
+      return util.runCommand(`git remote -v`, tempDir).then(res => {
+        // origin\thttp://172.16.51.90:3000/hyjiacan/wa-ui-static (fetch)
+        const fetchLine = res.stdout.split('\n').filter(line => line.endsWith('(fetch)'))[0]
+        return fetchLine.split(/\s+/)[1]
+      })
+    })
   }
 }

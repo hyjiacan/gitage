@@ -16,7 +16,8 @@ const OPTIONS = {
   GIT_PASSWORD: '123asd',
   // 是否要从仓库加载文件的元信息
   // 启用后，会导致文件多的页面加载速度变慢，甚至可能出现卡顿
-  ENABLE_FILE_INFO: false
+  ENABLE_FILE_INFO: false,
+  KK_FILE_VIEW: 'http://172.16.3.13:8012'
 }
 
 function readConfigFile() {
@@ -71,8 +72,9 @@ function getGitAuthString() {
 
 const options = {
   name: 'Gitage',
-  description: '基于GIT的静态WEB服务',
+  description: 'GitPages',
   configFile: 'gitage.config.json',
+  kkFileView: OPTIONS.KK_FILE_VIEW,
   pushFile: 'gitage.push.json',
   cachePath: path.join(root, '.cache'),
   root: root,

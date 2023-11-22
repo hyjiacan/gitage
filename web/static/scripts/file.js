@@ -96,6 +96,15 @@ function initMarked() {
   return instance
 }
 
+function useKkFileView(url, contentElement) {
+  var iframe = document.createElement('iframe')
+  iframe.name = 'preview'
+  iframe.id = "iframe-preview"
+  contentElement.empty().append(iframe)
+  url = `${window.location.origin}${url}`
+  window.open(window.kkfileview + '/onlinePreview?url=' + encodeURIComponent(Base64.encode(decodeURI(url))), 'preview');
+}
+
 const markdownRender = initMarked()
 
 function loadFile(url, file) {
@@ -107,9 +116,9 @@ function loadFile(url, file) {
     return
   }
 
-  if (ext === 'xmind') {
-    xmind.render(url);
-    return;
+  if (['xmind', 'vsdx', 'xls', 'xlsx', 'doc', 'docx'].indexOf(ext) !== -1) {
+    useKkFileView(url, contentElement);
+    return
   }
 
   $.get(url)

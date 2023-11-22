@@ -126,6 +126,12 @@ class HttpResponse {
   }
 
   flush() {
+    // 对 headers 中的数据进行编码
+    if (this._headers) {
+      Object.keys(this._headers).forEach(k => {
+        this._headers[k] = encodeURI(this._headers[k])
+      })
+    }
     this._res.writeHead(this._code, this._headers)
     if (this._content) {
       this._headers['Content-Length'] = this._content.length

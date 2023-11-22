@@ -196,6 +196,7 @@ async function renderMarkdown(res, option) {
 
   await res.render("file.html", {
     $project: project,
+    kkfileview: config.kkFileView,
     userName,
     projectName,
     branchName,

@@ -12,21 +12,18 @@
   <script src="/static/lib/marked-highlight/js/index.umd.min.js"></script>
   <script src="/static/lib/highlightjs/js/highlight.pack.min.js"></script>
   <link href="/static/lib/highlightjs/styles/default.min.css" rel="stylesheet" />
+  <script src="/static/lib/base64/base64.min.js"></script>
   <t-if on="/^\.pdf$/i.test(ext)">
     <script src="/static/lib/pdfobject/pdfobject.min.js"></script>
   </t-if>
-  <t-if on="/^\.xmind$/i.test(ext)">
-    <script src="/static/lib/@antv/g6/js/g6.min.js"></script>
-    <script src="/static/lib/jszip/jszip.min.js"></script>
-    <script src="/static/lib/xmind-viewer/xmind-viewer.umd.js"></script>
-    <link rel="stylesheet" type="text/css" href="/static/lib/xmind-viewer/style.css" />
-  </t-if>
   <link rel="stylesheet" type="text/css" href="/static/styles/markdown.css" />
   <link rel="stylesheet" type="text/css" href="/static/styles/file.css" />
+  <script>
+    window.kkfileview = '{{kkfileview}}';
+  </script>
 </head>
 
 <body>
-  <!--<div class="{{isReadme ? 'container' : 'container'}}">-->
   <div id="file-container">
     <t-include file="include/header.html" />
     <nav aria-label="breadcrumb" class="position-relative">
@@ -42,10 +39,17 @@
         <li class="breadcrumb-item">
           <a href="/projects/{{userName}}/">{{userName}}</a>
         </li>
-        <li class="breadcrumb-item active" aria-current="page">
-          {{projectName}}({{branchName}})
+        <li class="breadcrumb-item">
+          <a href="/projects/{{userName}}/{{projectName}}/">{{projectName}}</a>
         </li>
-        <li class="breadcrumb-item">{{decodeURI(file).split('/').pop()}}</li>
+        <li class="breadcrumb-item">
+          <a href="/projects/{{userName}}/{{projectName}}/{{branchName}}/">{{branchName}}</a>
+        </li>
+        <t-with pl="decodeURI(file).split('/')">
+          <t-for on="item,i of pl">
+              <li class="breadcrumb-item">{{item}}</li>
+          </t-for>
+        </t-with>
       </ol>
       <div class="position-absolute" style="right: 10px; top: 12px">
         <a href="{{editUrl}}" target="_blank" class="mr-2">
@@ -219,9 +223,6 @@
     $("#sidebar").css("height", window.innerHeight + "px");
     $("#container").css("min-height", window.innerHeight + "px");
   </script>
-  <t-if on="/^\.xmind$/i.test(ext)">
-    <script src="/static/scripts/xmind.js"></script>
-  </t-if>
 </body>
 
 </html>
