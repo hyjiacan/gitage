@@ -318,6 +318,27 @@ span[data-date] {
 #content > img {
   margin-left: 2em;
 }
+
+.img-only {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+body.image-full {
+  overflow: hidden;
+}
+
+body.image-full #content>.img-only {
+  position: fixed;
+  width: 100vw;
+  height: 100vh;
+  left: 0;
+  top: 0;
+  background: #000000cc;
+  z-index: 1;
+}
+
 #content > table {
   margin-left: 2em;
 }

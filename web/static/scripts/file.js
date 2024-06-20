@@ -40,9 +40,16 @@ function isMarkdown(content) {
 }
 
 function loadImage(url) {
+  var imgContainer = $('<div class="img-only">')
+  imgContainer.on('dblclick', function () {
+    $(document.body).toggleClass('image-full')
+  })
+
   var img = new Image()
   img.src = url
-  $('#content').empty().append(img)
+  imgContainer.append(img)
+
+  $('#content').empty().append(imgContainer)
 }
 
 function initMarked() {
