@@ -59,12 +59,17 @@ function initMarked() {
       highlight: function (code, language) {
         if (language === 'mermaid') {
           var id = Math.random().toString().split('.')[1]
+          // return (
+          //   '<div class="mermaid"><template id="mermaid-' +
+          //   id +
+          //   '">' +
+          //   code +
+          //   '</template></div>'
+          // )
           return (
-            '<div class="mermaid"><template id="mermaid-' +
-            id +
-            '">' +
+            '<pre class="mermaid">' +
             code +
-            '</template></div>'
+            '</pre>'
           )
         }
         const validLanguage = hljs.getLanguage(language)
