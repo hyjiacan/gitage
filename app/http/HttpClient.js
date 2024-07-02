@@ -53,6 +53,8 @@ class HttpClient {
         res.on('error', err => {
           reject(err)
         })
+      }, err => {
+        reject(err)
       })
     })
   }
