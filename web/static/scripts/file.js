@@ -124,6 +124,7 @@ function useKkFileView(url, contentElement) {
 }
 
 const markdownRender = initMarked()
+mermaid.initialize({ startOnLoad: false });
 
 function loadFile(url, file) {
   var contentElement = $('#content').html('加载中...')
@@ -173,11 +174,11 @@ function loadFile(url, file) {
         var tpl = el.find('template')
         var id = tpl.attr('id')
         try {
-          mermaid.mermaidAPI.render(
+          mermaid.render(
             id,
             tpl.html().replace(/&gt;/g, '>').replace(/&lt;/g, '<'),
-            function (svg) {
-              el.html(svg)
+            function (data) {
+              el.html(data.svg)
             }
           )
         } catch (e) {
