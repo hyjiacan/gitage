@@ -6,6 +6,12 @@ const HttpClient = require('./app/http/HttpClient')
 
 const pkg = require('./package.json')
 
+const args = process.argv.slice(2)
+const forceMode = args[0] === '-f'
+if (forceMode) {
+  args.shift()
+}
+
 function download(link, paths, options) {
   const temp = link.split('->')
   link = temp[0]
@@ -15,8 +21,8 @@ function download(link, paths, options) {
   const targetFile = path.join(targetPath, filename)
 
   console.log(`Downloading ${link} into ${targetFile}`)
-  
-  if (fs.existsSync(targetFile)) {
+
+  if (!forceMode && fs.existsSync(targetFile)) {
     console.log('Exists.')
     return
   }
@@ -61,7 +67,7 @@ function getAssets(assets, paths) {
 function start() {
   const assetsRoot = path.resolve(path.join(__dirname, 'web', 'static', 'lib'))
 
-  const packName = process.argv[2]
+  const packName = args[0]
   if (packName) {
     if (!pkg.assets.hasOwnProperty(packName)) {
       console.error(`\nPackage ${chalk.red(packName)} not found in package.assets\n`)
