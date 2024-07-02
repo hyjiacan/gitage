@@ -7,7 +7,7 @@ const HttpClient = require('./app/http/HttpClient')
 const pkg = require('./package.json')
 
 const args = process.argv.slice(2)
-const forceMode = args[0] === '-F'
+const forceMode = args[0] === ':force'
 if (forceMode) {
   console.log(chalk.blue('Force mode, the downloaded files will be override.'))
   args.shift()

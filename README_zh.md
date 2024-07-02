@@ -22,7 +22,7 @@ gitage 提供 markdown 文件渲染，以及 [一些类型](#type-markdown) 文�
 
 ## 用法
 
-> 首次运行，需要执行命令 `npm run download` 下载依赖的第三方包，通过 `npm run download -F` 覆盖已经下载过的包。
+> 首次运行，需要执行命令 `npm run download` 下载依赖的第三方包，通过 `npm run download :force` 覆盖已经下载过的包。
 
 ```shell script
 npm run build
