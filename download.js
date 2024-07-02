@@ -9,6 +9,7 @@ const pkg = require('./package.json')
 const args = process.argv.slice(2)
 const forceMode = args[0] === '-f'
 if (forceMode) {
+  console.log(chalk.blue('Force mode, the downloaded files will be override.'))
   args.shift()
 }
 
@@ -35,7 +36,7 @@ function download(link, paths, options) {
     fs.writeFileSync(targetFile, content)
     console.log(`${filename} download complete`)
   }).catch(e => {
-    console.warn(`${filename} download failed: ${e.message}`)
+    console.warn(chalk.red(`${filename} download failed: ${e.message}`))
   })
 }
 
@@ -70,7 +71,7 @@ function start() {
   const packName = args[0]
   if (packName) {
     if (!pkg.assets.hasOwnProperty(packName)) {
-      console.error(`\nPackage ${chalk.red(packName)} not found in package.assets\n`)
+      console.error(chalk.red(`\nPackage ${chalk.red(packName)} not found in package.assets\n`))
       process.exit(1)
     }
 
