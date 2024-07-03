@@ -60,9 +60,9 @@ function initMarked() {
         if (language === 'mermaid') {
           var id = Math.random().toString().split('.')[1]
           return (
-            '<div class="mermaid" id="mermaid-' +
+            '<div class="mermaid"><div class="mermaid-target" id="mermaid-' +
             id +
-            '"><template>' +
+            '"></div><template>' +
             code +
             '</template></div>'
           )
@@ -72,7 +72,7 @@ function initMarked() {
           : 'plaintext'
 
         return hljs.highlight(validLanguage, code).value
-      },
+      }
     })
   )
   // 指定渲染器
@@ -112,10 +112,10 @@ function useKkFileView(url, contentElement) {
   })
   var iframe = document.createElement('iframe')
   iframe.name = 'preview'
-  iframe.id = "iframe-preview"
+  iframe.id = 'iframe-preview'
   contentElement.empty().append(loading).append(iframe)
   url = `${window.location.origin}${url}`
-  window.open(window.kkfileview + '/onlinePreview?url=' + encodeURIComponent(Base64.encode(decodeURI(url))), 'preview');
+  window.open(window.kkfileview + '/onlinePreview?url=' + encodeURIComponent(Base64.encode(decodeURI(url))), 'preview')
 }
 
 const markdownRender = initMarked()
@@ -130,7 +130,7 @@ function loadFile(url, file) {
   }
 
   if (['xmind', 'vsdx', 'xls', 'xlsx', 'doc', 'docx'].indexOf(ext) !== -1) {
-    useKkFileView(url, contentElement);
+    useKkFileView(url, contentElement)
     return
   }
 
@@ -166,15 +166,14 @@ function loadFile(url, file) {
       $('div.mermaid').each(function () {
         var el = $(this)
         var tpl = el.find('template')
-        var id = el.attr('id')
+        var id = el.find('.mermaid-target').attr('id')
         try {
           mermaid.render(
             id,
-            tpl.html().replace(/&gt;/g, '>').replace(/&lt;/g, '<'),
-            function (data) {
-              el.html(data.svg)
-            }
-          )
+            tpl.html().replace(/&gt;/g, '>').replace(/&lt;/g, '<')
+          ).then(function (data) {
+            el.html(data.svg)
+          })
         } catch (e) {
           console.log(e)
         }
@@ -268,7 +267,8 @@ function getUserInfo(origin, user, callback) {
         callback(users[user])
       })
     })
-    .catch(function () { })
+    .catch(function () {
+    })
 }
 
 function highlightCurrentFile(editUrl) {
@@ -359,7 +359,7 @@ function highlightLastUpdatedFile() {
 $(function () {
   var config = {
     startOnLoad: false,
-    flowchart: { useMaxWidth: true, htmlLabels: true }
+    flowchart: {useMaxWidth: true, htmlLabels: true}
   }
   mermaid.initialize(config)
 
