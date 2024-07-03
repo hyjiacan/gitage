@@ -60,9 +60,9 @@ function initMarked() {
         if (language === 'mermaid') {
           var id = Math.random().toString().split('.')[1]
           return (
-            '<div class="mermaid"><template id="mermaid-' +
+            '<div class="mermaid" id="mermaid-' +
             id +
-            '">' +
+            '"><template>' +
             code +
             '</template></div>'
           )
@@ -167,7 +167,7 @@ function loadFile(url, file) {
       $('div.mermaid').each(function () {
         var el = $(this)
         var tpl = el.find('template')
-        var id = tpl.attr('id')
+        var id = el.attr('id')
         try {
           mermaid.render(
             id,
