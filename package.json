@@ -1,7 +1,7 @@
 {
   "name": "gitage",
   "description": "Static web server based on git-scm",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "scripts": {
     "dev": "supervisor -w app -e js app/index.js",
     "serve": "node app/index.js",
@@ -74,7 +74,7 @@
       ]
     },
     "mermaid": {
-      "js": "https://cdn.jsdmirror.com/npm/mermaid@10/dist/mermaid.js"
+      "js": "https://cdn.jsdmirror.com/npm/mermaid@10/dist/mermaid.min.js"
     },
     "marked-highlight": {
       "js": "https://cdn.jsdmirror.com/npm/marked-highlight@2.0.4/lib/index.umd.min.js"
