@@ -169,7 +169,7 @@ function loadFile(url, file) {
       var html = markdownRender.parse(content)
       contentElement.html(html).addClass('is-markdown')
 
-      $('div.mermaid').each(function () {
+      $('pre.mermaid').each(function () {
         var el = $(this)
         var tpl = el.find('template')
         var id = tpl.attr('id')
