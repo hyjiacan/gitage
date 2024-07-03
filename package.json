@@ -74,7 +74,7 @@
       ]
     },
     "mermaid": {
-      "js": "https://cdn.jsdmirror.com/npm/mermaid@10/dist/mermaid.min.js"
+      "js": "https://cdn.jsdmirror.com/npm/mermaid@10/dist/mermaid.js"
     },
     "marked-highlight": {
       "js": "https://cdn.jsdmirror.com/npm/marked-highlight@2.0.4/lib/index.umd.min.js"
