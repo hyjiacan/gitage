@@ -59,17 +59,12 @@ function initMarked() {
       highlight: function (code, language) {
         if (language === 'mermaid') {
           var id = Math.random().toString().split('.')[1]
-          // return (
-          //   '<div class="mermaid"><template id="mermaid-' +
-          //   id +
-          //   '">' +
-          //   code +
-          //   '</template></div>'
-          // )
           return (
-            '<pre class="mermaid">' +
+            '<div class="mermaid"><template id="mermaid-' +
+            id +
+            '">' +
             code +
-            '</pre>'
+            '</template></div>'
           )
         }
         const validLanguage = hljs.getLanguage(language)
@@ -169,7 +164,7 @@ function loadFile(url, file) {
       var html = markdownRender.parse(content)
       contentElement.html(html).addClass('is-markdown')
 
-      $('pre.mermaid').each(function () {
+      $('div.mermaid').each(function () {
         var el = $(this)
         var tpl = el.find('template')
         var id = tpl.attr('id')
