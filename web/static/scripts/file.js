@@ -119,7 +119,6 @@ function useKkFileView(url, contentElement) {
 }
 
 const markdownRender = initMarked()
-mermaid.initialize({ startOnLoad: false });
 
 function loadFile(url, file) {
   var contentElement = $('#content').html('加载中...')
@@ -359,7 +358,7 @@ function highlightLastUpdatedFile() {
 
 $(function () {
   var config = {
-    startOnLoad: true,
+    startOnLoad: false,
     flowchart: { useMaxWidth: true, htmlLabels: true }
   }
   mermaid.initialize(config)
