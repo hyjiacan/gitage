@@ -53,6 +53,7 @@ function loadImage(url) {
 }
 
 function initMarked() {
+  hljs
   var instance = new marked.Marked(
     markedHighlight.markedHighlight({
       langPrefix: 'hljs lang-',
@@ -75,6 +76,7 @@ function initMarked() {
       }
     })
   )
+
   // 指定渲染器
   instance.use({
     renderer: {
@@ -275,7 +277,7 @@ function highlightCurrentFile(editUrl) {
   // 高亮当前文件
   var current = decodeURI(window.location.pathname)
   var catalog = $('#catalog')
-  var origin = new URL(editUrl).origin
+  // var origin = new URL(editUrl).origin
   catalog.find('span[data-user]').each(function () {
     var el = $(this)
     var user = el.attr('data-user')

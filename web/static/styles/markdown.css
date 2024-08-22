@@ -19,6 +19,14 @@
 
 }
 
+.is-markdown {
+  line-height: 2;
+}
+
+.is-markdown li {
+  color: navy;
+}
+
 #content.is-markdown table {
     max-width: 100%;
     min-width: 40%;
@@ -42,9 +50,10 @@
 
 #content.is-markdown blockquote {
     padding: 10px 5px;
-    border-left: 4px solid #c0c0c0;
-    color: #555555;
-    background-color: #fafafa;
+    margin-left: 25px;
+    border-left: 4px solid #1cab41;
+    color: #025e41;
+    background-color: #ecf3f0;
 }
 
 #content.is-markdown blockquote p:last-child {
