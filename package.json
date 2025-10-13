@@ -86,6 +86,9 @@
     "xmind-viewer": [
       "https://cdn.jsdmirror.com/npm/@hyjiacan/xmind-viewer/dist/xmind-viewer.umd.js",
       "https://cdn.jsdmirror.com/npm/@hyjiacan/xmind-viewer/dist/style.css"
+    ],
+    "polyfill": [
+      
     ]
   }
 }

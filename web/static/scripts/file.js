@@ -419,4 +419,18 @@ $(function () {
   $('#btn-collapse-all').click(function () {
     $('#catalog').find('li.catalog-item').addClass('collapsed')
   })
+
+  $('#btn-locate-file').click(function () {
+    var currentFile = $('div.item-content.active')
+    if (!currentFile.length) {
+      return
+    }
+    currentFile.parentsUntil('#catalog').each(function () {
+      if (this.tagName !== 'LI') {
+        return
+      }
+      $(this).removeClass('collapsed')
+    })
+    currentFile.get(0).scrollIntoView()
+  })
 })
