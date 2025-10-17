@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+  <title>管理 - {{$config.name}}</title>
+  <t-include file="../include/assets.html" />
+</head>
+
+<body>
+  <div class="container-fluid">
+    <t-include file="../include/header.html" />
+    <nav aria-label="breadcrumb">
+      <ol class="breadcrumb">
+        <li class="breadcrumb-item">
+          <a href="/">
+            <i class="fa fa-home"></i>
+          </a>
+        </li>
+        <li class="breadcrumb-item active" aria-current="page">管理</li>
+      </ol>
+    </nav>
+
+    <div class="row">
+      <div class="col-md-12">
+        <h3 class="mb-4">管理面板</h3>
+
+        <div class="row">
+          <div class="col-md-6 col-lg-4 mb-4">
+            <div class="card h-100">
+              <div class="card-body">
+                <h5 class="card-title">
+                  <i class="fa fa-key text-primary"></i> Token 管理
+                </h5>
+                <p class="card-text">管理仓库访问 Token，包括添加、编辑、启用/禁用和删除操作。</p>
+                <a href="/manage/tokens" class="btn btn-primary">进入管理</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+
+</html>

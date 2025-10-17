@@ -25,6 +25,7 @@
   "dependencies": {
     "@hyjiacan/wet": "^0.5.2",
     "axios": "^1.6.0",
+    "htmlparser2": "^10.0.0",
     "iconv-lite": "^0.6.2",
     "jszip": "^3.10.1",
     "mammoth": "^1.6.0",
@@ -87,8 +88,9 @@
       "https://cdn.jsdmirror.com/npm/@hyjiacan/xmind-viewer/dist/xmind-viewer.umd.js",
       "https://cdn.jsdmirror.com/npm/@hyjiacan/xmind-viewer/dist/style.css"
     ],
-    "polyfill": [
-      
-    ]
+    "polyfill": []
+  },
+  "volta": {
+    "node": "24.10.0"
   }
 }

@@ -19,15 +19,49 @@
   box-sizing: border-box;
 }
 
-#sidebar-btns {
+#sidebar-header {
   position: absolute;
   left: 0;
   top: -18px;
+  width: 350px;
+  height: 22px;
+  display: flex;
+  justify-content: space-between;
 }
 
 #sidebar-btns span:hover {
   color: #015aba;
   cursor: pointer;
+}
+
+#input-search {
+  display: flex;
+  align-items: center;
+}
+
+#search-keyword {
+  border: none;
+  border-bottom: 1px solid #ccc;
+  outline: none;
+  height: 20px;
+  line-height: 20px;
+  font-size: 12px;
+}
+
+#search-button {
+  border: 1px solid #ccc;
+  outline: none;
+  height: 20px;
+  line-height: 20px;
+  font-size: 12px;
+}
+
+#search-button:hover {
+  color: #0a6cd6;
+}
+
+#search-button:active {
+  background-color: #CCCCCC;
 }
 
 #container {
@@ -315,6 +349,7 @@ span[data-date] {
 #content > p {
   margin-left: 2em;
 }
+
 #content > img {
   margin-left: 2em;
 }
@@ -329,7 +364,7 @@ body.image-full {
   overflow: hidden;
 }
 
-body.image-full #content>.img-only {
+body.image-full #content > .img-only {
   position: fixed;
   width: 100vw;
   height: 100vh;
@@ -377,6 +412,7 @@ body.image-full #content>.img-only {
 .resize-mode #sidebar {
   overflow: hidden;
 }
+
 .pdfobject-container {
   height: 100vh;
 }

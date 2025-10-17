@@ -39,3 +39,10 @@ table tr:hover td {
     background-color:rgba(30, 30, 30, 0.05);
     color: blue;
 }
+
+.app-toolbar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 14px;
+}
