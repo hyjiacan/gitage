@@ -24,8 +24,8 @@ for (const name in config) {
 // console.info(splitter)
 
 // 初始化
-deploy.clearFlag()
-cache.clear()
+// deploy.clearFlag()
+// cache.clear()
 
 pathmap.map(router)
 

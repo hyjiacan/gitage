@@ -129,10 +129,18 @@ function put(path, handler) {
   }
 }
 
+function del(path, handler) {
+  routes[`DELETE#${path}`] = {
+    ...resolvePath(path),
+    handler
+  }
+}
+
 module.exports = {
   route,
   request,
   get,
   post,
-  put
+  put,
+  del
 }

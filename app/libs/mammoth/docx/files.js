@@ -20,7 +20,7 @@ function Files(base) {
             });
         });
     }
-    
+
     function resolveUri(uri) {
         var path = uriToPath(uri);
         if (isAbsolutePath(path)) {
@@ -31,7 +31,7 @@ function Files(base) {
             return promises.reject(new Error("could not find external image '" + uri + "', path of input document is unknown"));
         }
     }
-    
+
     return {
         read: read
     };
@@ -44,7 +44,7 @@ function uriToPath(uriString, platform) {
     if (!platform) {
         platform = os.platform();
     }
-    
+
     var uri = url.parse(uriString);
     if (isLocalFileUri(uri) || isRelativeUri(uri)) {
         var path = decodeURIComponent(uri.path);

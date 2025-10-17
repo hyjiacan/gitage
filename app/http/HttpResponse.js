@@ -2,7 +2,8 @@ const path = require('path')
 const fs = require('fs')
 
 const logger = require('../misc/logger')
-const wet = require('@hyjiacan/wet')
+// const wet = require('@hyjiacan/wet')
+const wet = require('../wet')
 const enginePkg = require('@hyjiacan/wet/package.json')
 const config = require('../config')
 

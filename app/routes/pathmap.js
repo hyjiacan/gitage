@@ -4,15 +4,26 @@ const project = require('./project')
 const staticRender = require('./static')
 const hook = require('./hook')
 const misc = require('./misc')
+const manage = require('./manage')
 const proxy = require('./proxy')
+const api = require('./api')
 
 module.exports = {
   map(router) {
     // 首页
     router.get('/', index.render)
     router.post('/proxy', proxy.handle)
-    // 内置页面
+    // 关于页面
     router.get('/misc/about/', misc.about)
+    // 管理页面
+    router.get('/manage/', manage.index)
+    router.get('/manage/tokens/', manage.tokens)
+    // API 路由
+    router.get('/api/tokens/', api)
+    router.post('/api/tokens/', api)
+    router.put('/api/tokens/:id', api)
+    router.del('/api/tokens/:id', api)
+    router.post('/api/tokens/:id/toggle', api)
     // 静态资源
     router.get('/static/', staticRender.render)
     // GIT HOOKS
