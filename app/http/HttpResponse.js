@@ -71,7 +71,8 @@ class HttpResponse {
         $config: config,
         ...context
       }, {
-        cache: !config.debug
+        cache: !config.debug,
+        debug: config.debug
       })
 
       this.write(html, 'text/html')

@@ -9,6 +9,7 @@ const runner = require('./coderunner')
 const TAGS = require('./tags')
 const { raiseTemplateError } = require('./parse-error')
 const scope = require('./scope')
+const TemplateNode = require('./TemplateNode')
 
 class Engine {
   // htmlparser 解析出的树缓存
@@ -33,6 +34,8 @@ class Engine {
       cache: false,
       ...options
     }
+    // 用于记录已处理的错误，防止重复显示
+    this.errorCache = new Set();
   }
 
   async render() {
@@ -79,11 +82,32 @@ ${children}
 
   /**
    * 获取节点类型
-   * @param {Object} node htmlparser2节点
+   * @param {Object} node htmlparser2节点或TemplateNode
    * @return {number} 节点类型
    */
   getNodeType(node) {
-    if (!node || !node.nodeName) {
+    if (!node) {
+      return 0; // UNKNOWN
+    }
+
+    // 处理TemplateNode实例
+    if (node instanceof TemplateNode) {
+      switch (node.type) {
+        case 'text':
+          return 3; // TEXT_NODE
+        case 'comment':
+          return 8; // COMMENT_NODE
+        case 'doctype':
+          return 10; // DOCUMENT_TYPE_NODE
+        case 'element':
+          return 1; // ELEMENT_NODE
+        default:
+          return 0; // UNKNOWN
+      }
+    }
+
+    // 处理传统的htmlparser2节点
+    if (!node.nodeName) {
       return 0; // UNKNOWN
     }
 
@@ -103,11 +127,16 @@ ${children}
 
   /**
    * 获取节点的子节点
-   * @param {Object} node htmlparser2节点
+   * @param {Object} node htmlparser2节点或TemplateNode
    * @return {Array} 子节点数组
    */
   getChildNodes(node) {
     if (!node) return [];
+
+    // 对于TemplateNode实例
+    if (node instanceof TemplateNode) {
+      return node.childNodes || [];
+    }
 
     // 对于所有元素节点，子节点都在childNodes中（htmlparser2的行为）
     if (node.childNodes) {
@@ -119,16 +148,28 @@ ${children}
 
   /**
    * 检查节点是否为自闭合标签
-   * @param {Object} node htmlparser2节点
+   * @param {Object} node htmlparser2节点或TemplateNode
    * @return {boolean} 是否为自闭合标签
    */
   isSelfClosingTag(node) {
     // 检查节点是否存在
-    if (!node || !node.tagName) {
+    if (!node) {
       return false;
     }
 
-    const tagName = node.tagName.toLowerCase();
+    // 获取标签名，兼容TemplateNode和htmlparser2节点
+    let tagName;
+    if (node instanceof TemplateNode) {
+      tagName = node.tagName;
+    } else {
+      tagName = node.tagName;
+    }
+
+    if (!tagName) {
+      return false;
+    }
+
+    tagName = tagName.toLowerCase();
 
     // HTML规范中的自闭合标签列表
     const selfClosingTags = [
@@ -146,21 +187,33 @@ ${children}
 
   /**
    * 检查节点是否为元素节点
-   * @param {Object} node htmlparser2节点
+   * @param {Object} node htmlparser2节点或TemplateNode
    * @return {boolean} 是否为元素节点
    */
   isElementNode(node) {
     if (!node) return false;
+
+    // 对于TemplateNode实例
+    if (node instanceof TemplateNode) {
+      return node.type === 'element';
+    }
+
     return this.getNodeType(node) === 1; // ELEMENT_NODE
   }
 
   /**
    * 检查节点是否为文本节点
-   * @param {Object} node htmlparser2节点
+   * @param {Object} node htmlparser2节点或TemplateNode
    * @return {boolean} 是否为文本节点
    */
   isTextNode(node) {
     if (!node) return false;
+
+    // 对于TemplateNode实例
+    if (node instanceof TemplateNode) {
+      return node.type === 'text';
+    }
+
     return this.getNodeType(node) === 3; // TEXT_NODE
   }
 
@@ -372,7 +425,19 @@ ${children}
         ? `<${lowerTagName} ${attrsString}>${childrenElements.join('')}</${lowerTagName}>`
         : `<${lowerTagName}>${childrenElements.join('')}</${lowerTagName}>`;
     } catch (e) {
-      raiseTemplateError(this.options, node, e)
+      // 创建错误标识以防止重复显示
+      const errorKey = `${e.message}-${node.startIndex || 0}-${node.endIndex || 0}`;
+
+      // 如果错误已处理过，则添加标记但仍抛出
+      if (this.errorCache.has(errorKey)) {
+        // 为错误添加已处理标记，但仍然抛出以便上层处理
+        e.alreadyProcessed = true;
+        raiseTemplateError(this.options, node, e);
+      }
+
+      // 记录新错误并抛出
+      this.errorCache.add(errorKey);
+      raiseTemplateError(this.options, node, e);
     }
   }
 
@@ -460,10 +525,16 @@ ${children}
     // 用于处理文本节点的辅助函数
     const flushText = () => {
       if (textNodeBuffer) {
-        // 重用对象以减少内存分配
-        const textNode = Object.create(textNodePrototype);
-        textNode.value = textNodeBuffer;
-        textNode.parentNode = currentNode;
+        const textNode = new TemplateNode('text', {
+          value: textNodeBuffer,
+          parentNode: currentNode,
+          startIndex: lastTextStartIndex,
+          endIndex: lastTextEndIndex,
+          sourceCodeLocation: {
+            startOffset: lastTextStartIndex,
+            endOffset: lastTextEndIndex
+          }
+        });
 
         if (currentNode) {
           currentNode.childNodes.push(textNode);
@@ -473,6 +544,11 @@ ${children}
         textNodeBuffer = '';
       }
     };
+
+    // 用于存储文本位置信息
+    const textPositions = [];
+    let lastTextStartIndex = 0;
+    let lastTextEndIndex = 0;
 
     const parser = new Parser({
       onopentag(name, attribs) {
@@ -490,13 +566,19 @@ ${children}
           }
         }
 
-        const node = {
+        const node = new TemplateNode('element', {
           nodeName: name,
           tagName: name,
           attrs: attrs,
           childNodes: [],
-          parentNode: currentNode
-        };
+          parentNode: currentNode,
+          startIndex: parser.startIndex,
+          endIndex: parser.endIndex,
+          sourceCodeLocation: {
+            startOffset: parser.startIndex,
+            endOffset: parser.endIndex
+          }
+        });
 
         // 不需要特殊处理 template 标签，htmlparser2 会正常处理所有标签
 
@@ -513,6 +595,15 @@ ${children}
       ontext(text) {
         // 累积文本内容而不是立即创建节点
         textNodeBuffer += text;
+
+        // 为文本节点也保存位置信息
+        if (parser) {
+          textPositions.push({
+            text: text,
+            startIndex: parser.startIndex,
+            endIndex: parser.endIndex
+          });
+        }
       },
 
       onclosetag(name) {
@@ -532,11 +623,17 @@ ${children}
         // 在处理注释前，先刷新文本缓冲区
         flushText();
 
-        const node = {
+        const node = new TemplateNode('comment', {
           nodeName: '#comment',
           data: data,
-          parentNode: currentNode
-        };
+          parentNode: currentNode,
+          startIndex: parser.startIndex,
+          endIndex: parser.endIndex,
+          sourceCodeLocation: {
+            startOffset: parser.startIndex,
+            endOffset: parser.endIndex
+          }
+        });
 
         if (currentNode) {
           currentNode.childNodes.push(node);
@@ -550,11 +647,17 @@ ${children}
       },
 
       ondoctype(data) {
-        const node = {
+        const node = new TemplateNode('doctype', {
           nodeName: '#documentType',
           data: data,
-          raw: '<!DOCTYPE ' + data + '>'
-        };
+          raw: '<!DOCTYPE ' + data + '>',
+          startIndex: parser.startIndex,
+          endIndex: parser.endIndex,
+          sourceCodeLocation: {
+            startOffset: parser.startIndex,
+            endOffset: parser.endIndex
+          }
+        });
         nodes.push(node);
       }
     }, {
@@ -835,11 +938,20 @@ ${children}
 
   /**
    * 查找节点的指定属性
-   * @param {Node} node - 节点
+   * @param {Node} node - 节点（htmlparser2节点或TemplateNode）
    * @param {string} attrName - 属性名
    * @return {Object|null} 属性对象或null
    */
   findAttribute(node, attrName) {
+    // 对于TemplateNode实例
+    if (node instanceof TemplateNode) {
+      if (!node.attrs || !Array.isArray(node.attrs)) {
+        return null;
+      }
+      return node.attrs.find(attr => attr.name === attrName) || null;
+    }
+
+    // 对于传统的htmlparser2节点
     if (!node.attrs || !Array.isArray(node.attrs)) {
       return null;
     }
@@ -848,7 +960,7 @@ ${children}
 
   /**
    * 获取节点的指定属性值
-   * @param {Node} node - 节点
+   * @param {Node} node - 节点（htmlparser2节点或TemplateNode）
    * @param {string} attrName - 属性名
    * @param {string} defaultValue - 默认值
    * @return {string} 属性值或默认值
@@ -881,8 +993,9 @@ ${children}
     try {
       result = runner.getExpressionValue(context, expression)
     } catch (e) {
-      // 如果表达式执行失败，默认为false
-      result = false;
+      // 无论debug模式如何，都应抛出异常以确保错误的一致性处理
+      // 这些异常最终会被HttpResponse.serverError捕获并根据debug模式决定显示方式
+      throw e;
     }
 
     // console.log(`Processing condition for ${node.tagName} with expression "${expression}", result: ${result}`);
@@ -1371,8 +1484,8 @@ async function render(filename, context, options) {
 
   const engine = new Engine(buffer.toString('utf-8'), context, {
     filename: filename,
-    debug: false,
     cache: true,
+    debug: false,
     ...options
   })
   return await engine.render()
