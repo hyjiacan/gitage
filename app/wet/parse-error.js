@@ -23,26 +23,6 @@ function getPositionFromOffset(content, offset) {
   column = offset - lastNewline;
   return { line, column };
 }
-
-/**
- * 获取指定行的内容
- * @param {string} content - 源代码内容
- * @param {number} lineNumber - 行号（从1开始）
- * @return {string} 指定行的内容
- */
-function getLineContent(content, lineNumber) {
-  if (!content || lineNumber < 1) {
-    return '';
-  }
-
-  const lines = content.split('\n');
-  if (lineNumber > lines.length) {
-    return '';
-  }
-
-  return lines[lineNumber - 1];
-}
-
 /**
  * 获取围绕指定行的代码内容
  * @param {string} content - 源代码内容
@@ -87,7 +67,7 @@ function raiseTemplateError(options, node, e) {
   const location = node.sourceCodeLocation || {};
   // 如果没有位置信息，尝试从其他属性获取
   const startOffset = location.startOffset || node.startIndex || node.startOffset || 0;
-  const endOffset = location.endOffset || node.endIndex || node.endOffset || 0;
+  // const endOffset = location.endOffset || node.endIndex || node.endOffset || 0;
   const raw = node.raw || node.nodeName || node.tagName || '';
   const filename = (options && options.filename) || 'unknown';
 

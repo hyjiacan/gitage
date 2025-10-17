@@ -38,10 +38,11 @@
           <li class="list-group-item">
             <span class="badge badge-pill badge-primary" datetime="{{project.repository.updated_at}}"></span>
             <span class="badge badge-light">
-              <img src="{{project.pusher.avatar_url}}" alt="{{project.pusher.username}}" width="20" />
+              <img src="{{project.pusher.avatar_url}}" alt="{{project.pusher.username}}" width="20"/>
               <span>{{project.pusher.full_name}}</span>
             </span>
-            <a href="/projects/{{project.repository.full_name}}/{{project.branch}}/">{{project.repository.full_name}} ({{project.branch}})</a>
+            <a href="/projects/{{project.repository.full_name}}/{{project.branch}}/">{{project.repository.full_name}}
+              ({{project.branch}})</a>
             <span class="text-muted">{{project.repository.description}}</span>
             <t-if on="project.commits.length">
               <ul>
@@ -50,13 +51,13 @@
                     <span class="text-black-50">{{item.committer.name}}</span>
                     <span datetime="{{item.timestamp}}" class="commit-datetime text-muted"></span>
                     <span class="commit-message" title="{{item.message.length > 80 ? item.message : ''}}">
-					  <t-if on="item.message.length > 80">
-					    {{item.message.substr(0, 100)}}...
-					  </t-if>
-					  <t-else>
-					    {{item.message}}
-					  </t-else>
-					</span>
+                    <t-if on="item.message.length > 80">
+                      {{item.message.substr(0, 100)}}...
+                    </t-if>
+                    <t-else>
+                      {{item.message}}
+                    </t-else>
+                  </span>
                   </li>
                 </t-for>
               </ul>

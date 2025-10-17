@@ -12,7 +12,7 @@ module.exports = {
    *
    * @param fileName
    * @param decodeAsJson
-   * @return {String}
+   * @return {Promise<String>}
    */
   async readFileContent(fileName, decodeAsJson) {
     const buffer = await util.promisify(fs.readFile)(fileName, {
@@ -28,6 +28,11 @@ module.exports = {
     return content;
   },
 
+  /**
+   *
+   * @param fileName
+   * @return {Promise<Buffer>}
+   */
   async readFile(fileName) {
     return util.promisify(fs.readFile)(fileName, {
       flag: "r",
@@ -38,7 +43,7 @@ module.exports = {
    * 读取目录
    * @param targetPath
    * @param isFile
-   * @return {[]}
+   * @return {Promise<[]>}
    */
   async readDir(targetPath, isFile = false) {
     const dirs = await this.readEntities(targetPath);
@@ -56,7 +61,7 @@ module.exports = {
   /**
    * 读取目录
    * @param targetPath
-   * @return {[]}
+   * @return {Promise<[]>}
    */
   async readEntities(targetPath) {
     const dirs = await util.promisify(fs.readdir)(targetPath);
@@ -74,6 +79,12 @@ module.exports = {
     });
   },
 
+  /**
+   *
+   * @param filename
+   * @param content
+   * @return {Promise<unknown>}
+   */
   async writeFile(filename, content) {
     const dir = path.dirname(filename);
     if (!fs.existsSync(dir)) {
@@ -87,6 +98,12 @@ module.exports = {
     });
   },
 
+  /**
+   *
+   * @param res
+   * @param pathName
+   * @return {boolean}
+   */
   checkPath(res, pathName) {
     if (fs.existsSync(pathName)) {
       return true;
@@ -95,6 +112,12 @@ module.exports = {
     res.notFound();
     return false;
   },
+  /**
+   *
+   * @param cmd
+   * @param workingDir
+   * @return {Promise<{stdout: *, stderr: *}>}
+   */
   async runCommandSync(cmd, workingDir) {
     logger.info(`[exec] Start: ${cmd}\n #>WorkingDIR= ${workingDir}`);
     const { stdout, stderr } = child_process.execSync(cmd, {
@@ -114,6 +137,12 @@ module.exports = {
     logger.info(`[exec] End: ${cmd}`);
     return output;
   },
+  /**
+   * 
+   * @param cmd
+   * @param workingDir
+   * @return {Promise<{stdout: *, stderr: *}>}
+   */
   async runCommand(cmd, workingDir) {
     logger.info(`[exec] Start: ${cmd}\n #>WorkingDIR= ${workingDir}`);
     const { stdout, stderr } = await util.promisify(child_process.exec)(cmd, {

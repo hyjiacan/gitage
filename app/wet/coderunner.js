@@ -149,24 +149,28 @@ module.exports = {
          "${value}": ${value}
         })
       }
-      return ${resultVarName}`;
+      return ${resultVarName}`
 
       try {
-        const result = this.runCode(code, finalContext);
-        return result;
+        const result = this.runCode(code, finalContext)
+        return result
       } catch (e) {
         // 提供更清晰的错误信息
         throw new Error(`Failed to execute for-of loop: ${e.message}\nCode: ${code}`)
       }
     } else {
       // 检查数据是否存在（仅在非范围模式下检查）
-      if (!context.hasOwnProperty(data)) {
+      // 变量名可能包含多级调用，如 a.b.c，此处只需要判定第一级
+      const varName = data.split('.')[0]
+      if (!context.hasOwnProperty(varName)) {
         // 数据不存在，抛出错误
-        throw new Error(`Variable "${data}" is not defined`)
+        throw new Error(`Variable "${varName}" is not defined`)
       }
 
+      const targetData = this.runCode(`return ${data}`, context)
+
       // 检查数据是否为数组
-      if (!Array.isArray(context[data])) {
+      if (!Array.isArray(targetData)) {
         throw new Error(`Variable "${data}" is not an array`)
       }
     }
@@ -200,11 +204,10 @@ module.exports = {
        "${value}": ${value}
       })
     }
-    return ${resultVarName}`;
+    return ${resultVarName}`
 
     try {
-      const result = this.runCode(code, context);
-      return result;
+      return this.runCode(code, context)
     } catch (e) {
       // 提供更清晰的错误信息
       throw new Error(`Failed to execute for-of loop: ${e.message}\nCode: ${code}`)
@@ -231,13 +234,16 @@ module.exports = {
     }
 
     // 检查数据是否存在
-    if (!context.hasOwnProperty(data)) {
+    // 变量名可能包含多级调用，如 a.b.c，此处只需要判定第一级
+    const varName = data.split('.')[0]
+    if (!context.hasOwnProperty(varName)) {
       // 数据不存在，抛出错误
-      throw new Error(`Variable "${data}" is not defined`)
+      throw new Error(`Variable "${varName}" is not defined`)
     }
 
     // 检查数据是否为对象
-    if (typeof context[data] !== 'object' || context[data] === null || Array.isArray(context[data])) {
+    const targetData = this.runCode(`return ${data}`, context)
+    if (typeof targetData !== 'object' || targetData === null || Array.isArray(targetData)) {
       throw new Error(`Variable "${data}" is not an object`)
     }
 
@@ -269,15 +275,16 @@ module.exports = {
       ${getContinueStatement(continueOn)}
       ${getBreakStatement(breakOn)}
       ${resultVarName}.push({
-        "${key}": ${key},
-        "${value}": ${value}
+        "__loop_key__": ${key},
+        "__loop_value__": ${value},
+        "${value}": ${value}${key ? `, "${key}": ${key}` : ''}
       })
     }
-    return ${resultVarName}`;
+    return ${resultVarName}`
 
     try {
-      const result = this.runCode(code, context);
-      return result;
+      const result = this.runCode(code, context)
+      return result
     } catch (e) {
       // 提供更清晰的错误信息
       throw new Error(`Failed to execute for-in loop: ${e.message}\nCode: ${code}`)
@@ -322,11 +329,11 @@ module.exports = {
 
     // 检查内容是否存在
     if (content === undefined || content === null) {
-      return '';
+      return ''
     }
 
     if (/^\s*$/.test(content)) {
-      return content;
+      return content
     }
 
     try {
@@ -346,7 +353,7 @@ module.exports = {
             }
             // 保持原数据，用于 t-html 的渲染
             // 使用Scope的get方法获取__useRawHTML
-            const useRawHTML = context.__useRawHTML;
+            const useRawHTML = context.__useRawHTML
             if (useRawHTML) {
               return strValue
             }

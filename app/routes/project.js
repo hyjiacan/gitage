@@ -234,6 +234,12 @@ module.exports = {
           true
         );
         project.branch = branch;
+
+        // 确保 commits 字段存在且为数组
+        if (!project.hasOwnProperty('commits') || !Array.isArray(project.commits)) {
+          project.commits = [];
+        }
+
         // 追加 readme 文件信息
         const readmeFile = await getReadmeFile(path.join(projectPath, branch));
         if (readmeFile) {

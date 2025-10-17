@@ -17,7 +17,9 @@ $(function () {
     items.forEach(function (node) {
       node.title = node.getAttribute('datetime')
     })
-    window.timeago.render(items, 'zh_CN')
+    if (items.length) {
+      window.timeago.render(items, 'zh_CN')
+    }
   }
 })
 </script>
