@@ -207,6 +207,159 @@ class TemplateNode {
         return `Unknown: ${this.nodeName}`;
     }
   }
+
+  /**
+   * 检查节点是否为纯空白文本节点
+   * @return {boolean} 是否为纯空白文本节点
+   */
+  isWhitespaceTextNode() {
+    // 只有文本节点才可能是空白节点
+    if (this.type !== 'text') {
+      return false;
+    }
+
+    // 获取文本内容
+    const textContent = this.value || this.data || '';
+
+    // 检查是否只包含空白字符（空格、制表符、换行符等）
+    return /^\s*$/.test(textContent);
+  }
+
+  /**
+   * 获取下一个元素兄弟节点（跳过空白文本节点）
+   * @return {TemplateNode|null} 下一个元素兄弟节点或null
+   */
+  getNextElementSibling() {
+    if (!this.parentNode || !this.parentNode.childNodes) {
+      return null;
+    }
+
+    const siblings = this.parentNode.childNodes;
+    const currentIndex = siblings.indexOf(this);
+
+    if (currentIndex === -1 || currentIndex >= siblings.length - 1) {
+      return null;
+    }
+
+    // 查找下一个非空白的元素节点
+    for (let i = currentIndex + 1; i < siblings.length; i++) {
+      const sibling = siblings[i];
+
+      // 如果是TemplateNode实例
+      if (sibling instanceof TemplateNode) {
+        // 跳过空白文本节点
+        if (sibling.type === 'text' && sibling.isWhitespaceTextNode()) {
+          continue;
+        }
+
+        // 返回元素节点
+        if (sibling.type === 'element') {
+          return sibling;
+        }
+
+        // 对于非空白文本节点或其他类型的节点，停止查找
+        if (sibling.type === 'text' || sibling.type === 'comment') {
+          // 如果是非空白文本节点，也认为是有效的兄弟节点
+          if (sibling.type === 'text' && !sibling.isWhitespaceTextNode()) {
+            return sibling;
+          }
+          // 注释节点和其他类型的节点也停止查找
+          break;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * 获取上一个元素兄弟节点（跳过空白文本节点）
+   * @return {TemplateNode|null} 上一个元素兄弟节点或null
+   */
+  getPreviousElementSibling() {
+    if (!this.parentNode || !this.parentNode.childNodes) {
+      return null;
+    }
+
+    const siblings = this.parentNode.childNodes;
+    const currentIndex = siblings.indexOf(this);
+
+    if (currentIndex <= 0) {
+      return null;
+    }
+
+    // 查找上一个非空白的元素节点
+    for (let i = currentIndex - 1; i >= 0; i--) {
+      const sibling = siblings[i];
+
+      // 如果是TemplateNode实例
+      if (sibling instanceof TemplateNode) {
+        // 跳过空白文本节点
+        if (sibling.type === 'text' && sibling.isWhitespaceTextNode()) {
+          continue;
+        }
+
+        // 返回元素节点
+        if (sibling.type === 'element') {
+          return sibling;
+        }
+
+        // 对于非空白文本节点或其他类型的节点，停止查找
+        if (sibling.type === 'text' || sibling.type === 'comment') {
+          // 如果是非空白文本节点，也认为是有效的兄弟节点
+          if (sibling.type === 'text' && !sibling.isWhitespaceTextNode()) {
+            return sibling;
+          }
+          // 注释节点和其他类型的节点也停止查找
+          break;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * 查找下一个具有指定标签名的兄弟节点（跳过空白文本节点）
+   * @param {Array<string>} targetTags - 目标标签名数组
+   * @return {TemplateNode|null} 找到的节点或null
+   */
+  findNextSiblingWithTag(targetTags) {
+    let nextSibling = this.getNextElementSibling();
+
+    while (nextSibling) {
+      // 检查标签名是否匹配
+      if (nextSibling.tagName && targetTags.includes(nextSibling.tagName)) {
+        return nextSibling;
+      }
+
+      // 继续查找下一个兄弟节点
+      nextSibling = nextSibling.getNextElementSibling();
+    }
+
+    return null;
+  }
+
+  /**
+   * 查找上一个具有指定标签名的兄弟节点（跳过空白文本节点）
+   * @param {Array<string>} targetTags - 目标标签名数组
+   * @return {TemplateNode|null} 找到的节点或null
+   */
+  findPreviousSiblingWithTag(targetTags) {
+    let prevSibling = this.getPreviousElementSibling();
+
+    while (prevSibling) {
+      // 检查标签名是否匹配
+      if (prevSibling.tagName && targetTags.includes(prevSibling.tagName)) {
+        return prevSibling;
+      }
+
+      // 继续查找上一个兄弟节点
+      prevSibling = prevSibling.getPreviousElementSibling();
+    }
+
+    return null;
+  }
 }
 
 module.exports = TemplateNode;

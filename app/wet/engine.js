@@ -854,63 +854,6 @@ ${children}
     return result.join('')
   }
 
-  /**
-   * 查找下一个条件语句节点
-   * @param {Node} node - 当前节点
-   * @param {Array<string>} targetTags - 目标标签名数组
-   * @return {Node|null} 找到的节点或null
-   */
-  findNextSiblingWithTag(node, targetTags) {
-    const parentNode = node.parentNode
-    if (parentNode && parentNode.childNodes) {
-      const currentIndex = parentNode.childNodes.indexOf(node)
-      // console.log(`Finding next sibling for ${node.tagName} at index ${currentIndex} among ${parentNode.childNodes.length} siblings`);
-      if (currentIndex !== -1 && currentIndex < parentNode.childNodes.length - 1) {
-        const nextNode = parentNode.childNodes[currentIndex + 1]
-        // console.log(`Next sibling is ${nextNode.tagName}`);
-        // 由于节点已经被标准化，我们只需要检查标签名
-        if (nextNode && nextNode.tagName && targetTags.includes(nextNode.tagName)) {
-          // console.log(`Found target tag ${nextNode.tagName}`);
-          return nextNode
-        } else {
-          // console.log(`Next sibling ${nextNode.tagName} is not in target tags [${targetTags.join(', ')}]`);
-        }
-      } else {
-        // console.log(`No next sibling found, currentIndex: ${currentIndex}, length: ${parentNode.childNodes.length}`);
-      }
-    } else {
-      // console.log(`No parent node or childNodes found`);
-    }
-    return null
-  }
-
-  /**
-   * 查找前面的条件语句节点
-   * @param {Node} node - 当前节点
-   * @param {Array<string>} targetTags - 目标标签名数组
-   * @return {Node|null} 找到的节点或null
-   */
-  findPrevSiblingWithTag(node, targetTags) {
-    const parentNode = node.parentNode
-    if (parentNode && parentNode.childNodes) {
-      const currentIndex = parentNode.childNodes.indexOf(node)
-      if (currentIndex > 0) {
-        // 查找前面的兄弟节点
-        for (let i = currentIndex - 1; i >= 0; i--) {
-          const prevNode = parentNode.childNodes[i]
-          // 由于节点已经被标准化，我们只需要检查标签名
-          if (prevNode && prevNode.tagName && targetTags.includes(prevNode.tagName)) {
-            return prevNode
-          }
-          // 如果遇到不是条件语句的元素节点，则停止检查
-          if (prevNode && prevNode.tagName && !targetTags.includes(prevNode.tagName)) {
-            break
-          }
-        }
-      }
-    }
-    return null
-  }
 
   /**
    * 查找节点的指定属性
@@ -968,15 +911,14 @@ ${children}
     // 在发生异常时，最终会被HttpResponse.serverError捕获并根据debug模式决定显示方式
     let result = runner.getExpressionValue(context, expression)
 
-    // console.log(`Processing condition for ${node.tagName} with expression "${expression}", result: ${result}`);
-
     // 给否则条件设置值
-    const nextNode = this.findNextSiblingWithTag(node, [TAGS.ELSE, TAGS.ELIF])
+    const nextNode = node.findNextSiblingWithTag([TAGS.ELSE, TAGS.ELIF])
     if (nextNode) {
-      // console.log(`Setting __prev_condition_result__ on ${nextNode.tagName} to ${result}`);
-      nextNode.__prev_condition_result__ = node.__prev_condition_result__ || result
-    } else {
-      // console.log(`No next sibling condition node found for ${node.tagName}`);
+      // 如果当前条件为true，设置当前节点的__prev_condition_result__为true，这样else块就不会被渲染
+      // 如果当前条件为false，保持当前节点的__prev_condition_result__不变
+      if (result) {
+        node.__prev_condition_result__ = true;
+      }
     }
 
     if (!result) {
@@ -1002,7 +944,7 @@ ${children}
     }
 
     // 检查前面是否有条件语句
-    const prevNode = this.findPrevSiblingWithTag(node, [TAGS.IF, TAGS.ELIF])
+    const prevNode = node.findPreviousSiblingWithTag([TAGS.IF, TAGS.ELIF])
     const hasPrevCondition = !!prevNode
 
     if (!hasPrevCondition) {
@@ -1014,7 +956,7 @@ ${children}
 
   async renderElse(node, context) {
     // 检查前面是否有条件语句
-    const prevNode = this.findPrevSiblingWithTag(node, [TAGS.IF, TAGS.ELIF])
+    const prevNode = node.findPreviousSiblingWithTag([TAGS.IF, TAGS.ELIF])
     const hasPrevCondition = !!prevNode
 
     if (!hasPrevCondition) {
@@ -1029,8 +971,7 @@ ${children}
       prevConditionResult = prevNode.__prev_condition_result__ || false
     }
 
-    // console.log(`Processing ELSE, prevConditionResult: ${prevConditionResult}`);
-
+    // 如果前面的条件为真，则不渲染else块
     if (prevConditionResult) {
       return this.options.debug ? '<!-- FALSE -->' : ''
     }

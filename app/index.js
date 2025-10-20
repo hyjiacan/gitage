@@ -34,6 +34,6 @@ handlers.forEach(handler => {
   console.info(handler.test)
   customHandlers.register(handler)
 })
-console.info('done')
+console.info('Handlers are loaded')
 
 server.start()

@@ -164,22 +164,23 @@ function loadFile(url, file) {
       }
       var html = markdownRender.parse(content)
       contentElement.html(html).addClass('is-markdown')
-
-      $('div.mermaid').each(function () {
-        var el = $(this)
-        var tpl = el.find('template')
-        var id = el.find('.mermaid-target').attr('id')
-        try {
-          mermaid.render(
-            id,
-            tpl.html().replace(/&gt;/g, '>').replace(/&lt;/g, '<')
-          ).then(function (data) {
-            el.html(data.svg)
-          })
-        } catch (e) {
-          console.log(e)
-        }
-      })
+      if (window.mermaid) {
+        $('div.mermaid').each(function () {
+          var el = $(this)
+          var tpl = el.find('template')
+          var id = el.find('.mermaid-target').attr('id')
+          try {
+            mermaid.render(
+              id,
+              tpl.html().replace(/&gt;/g, '>').replace(/&lt;/g, '<')
+            ).then(function (data) {
+              el.html(data.svg)
+            })
+          } catch (e) {
+            console.log(e)
+          }
+        })
+      }
     })
     .then(function () {
       contentElement.find('table').addClass('table table-bordered table-sm')
@@ -359,11 +360,13 @@ function highlightLastUpdatedFile() {
 }
 
 $(function () {
-  var config = {
-    startOnLoad: false,
-    flowchart: {useMaxWidth: true, htmlLabels: true}
+  if (window.mermaid) {
+    var config = {
+      startOnLoad: false,
+      flowchart: {useMaxWidth: true, htmlLabels: true}
+    }
+    mermaid.initialize(config)
   }
-  mermaid.initialize(config)
 
   // 调整大小支持
   var handle = $('#resize-handle')
