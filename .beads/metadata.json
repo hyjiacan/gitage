@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "server",
+  "dolt_database": "gitage",
+  "project_id": "b6d51a22-ac79-42d0-bdbe-e03a792914de"
+}
