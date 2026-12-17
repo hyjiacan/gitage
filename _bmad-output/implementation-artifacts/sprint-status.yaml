@@ -1,0 +1,55 @@
+# Sprint 计划 / 状态（BMAD）
+generated: 2026-12-17
+project: gitage
+branch: rewrite-go-vue
+sprints:
+  - id: sprint-1
+    goal: 后端基础：配置、SQLite、加密、文件安全、内容服务、认证
+    stories: [E1-S1, E1-S2, E1-S3, E1-S4, E2-S1, E2-S2, E2-S3, E2-S4, E2-S5, E3-S1, E3-S2]
+  - id: sprint-2
+    goal: 平台凭据/Hook、Webhook 与部署流水线、元信息索引、迁移工具
+    stories: [E3-S3, E4-S1, E4-S2, E4-S3, E5-S1, E5-S2, E5-S3, E5-S4]
+  - id: sprint-3
+    goal: 前端公开入口与管理入口、构建嵌入
+    stories: [E6-S1, E6-S2, E6-S3, E6-S4, E7-S1, E7-S2, E7-S3]
+  - id: sprint-4
+    goal: 运维包络、单元/集成/E2E 测试与最终验证
+    stories: [E8-S1, E8-S2, E8-S3, E8-S4]
+status:
+  E1-S1: done
+  E1-S2: done
+  E1-S3: done
+  E1-S4: done
+  E2-S1: done
+  E2-S2: done
+  E2-S3: done
+  E2-S4: done
+  E2-S5: done
+  E3-S1: done
+  E3-S2: done
+  E3-S3: done
+  E4-S1: done
+  E4-S2: done
+  E4-S3: done
+  E5-S1: done
+  E5-S2: done
+  E5-S3: done
+  E5-S4: done
+  E6-S1: done
+  E6-S2: done
+  E6-S3: done
+  E6-S4: done
+  E7-S1: done
+  E7-S2: done
+  E7-S3: done
+  E8-S1: done
+  E8-S2: done
+  E8-S3: done
+  E8-S4: done
+
+summary:
+  total: 29
+  done: 29
+  notes: >-
+    全部故事已在 rewrite-go-vue 分支实现并通过单元/集成/E2E 回归；
+    实现对齐与设计偏差见 implementation-artifacts/deviations.md，审查与修复见 reviews/code-review*.md。

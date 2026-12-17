@@ -1,0 +1,404 @@
+import { test, expect, type Page } from '@playwright/test'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const BASE = 'http://127.0.0.1:18197'
+const KK = 'http://127.0.0.1:18199'
+
+function trackErrors(page: Page, allow: RegExp[] = []) {
+  const errors: string[] = []
+  page.on('pageerror', (err) => errors.push('pageerror: ' + err.message))
+  page.on('console', (msg) => {
+    if (msg.type() !== 'error') return
+    const text = msg.text()
+    if (allow.some((re) => re.test(text))) return
+    errors.push('console: ' + text)
+  })
+  return errors
+}
+
+async function loginAdmin(page: Page, username = 'admin', password = 'admin12345') {
+  await page.goto('/manage/login')
+  await page.getByPlaceholder('请输入用户名').fill(username)
+  await page.getByPlaceholder('请输入密码').fill(password)
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await expect(page).toHaveURL(/\/manage\/profile$/)
+}
+
+test.describe.configure({ mode: 'serial' })
+
+test('1. 公开站点：首页、项目列表、用户页与文档渲染', async ({ page }) => {
+  // 有意访问不存在用户页，预期 API 404 会在控制台产生一条资源加载失败日志
+  const errors = trackErrors(page, [/Failed to load resource: the server responded with a status of 404/])
+
+  await page.goto('/')
+  await expect(page).toHaveTitle(/首页 · Gitage/)
+  await expect(page.locator('h1.page-title')).toHaveText('Gitage E2E')
+  await expect(page.getByRole('heading', { name: '最近项目' })).toBeVisible()
+  await expect(page.locator('a.repo-link', { hasText: 'teamcity/docs' }).first()).toBeVisible()
+  await expect(page.getByText('团队文档站点（E2E 测试数据）').first()).toBeVisible()
+  // 最近更新聚合（lazy 模式从 worktree git log 计算）
+  await expect(page.getByRole('heading', { name: '最近更新' })).toBeVisible({ timeout: 15000 })
+  await expect(page.locator('.update-item').first()).toContainText(/guide\.md|index\.md/)
+  await expect(page.locator('.update-item').first()).toContainText(/fix typo in guide|initial docs import/)
+
+  // 项目列表 + 筛选
+  await page.getByRole('link', { name: '项目', exact: true }).click()
+  await expect(page).toHaveURL(/\/projects\/$/)
+  await expect(page.locator('h1.page-title')).toHaveText('项目列表')
+  await expect(page.locator('table.simple-table tbody tr')).toHaveCount(2)
+  await expect(page.locator('table.simple-table')).toContainText('feature/x')
+  await page.getByPlaceholder(/按用户/).fill('teamcity')
+  await page.getByRole('button', { name: '筛选' }).click()
+  await expect(page.locator('table.simple-table tbody tr')).toHaveCount(2)
+  await page.getByPlaceholder(/按用户/).fill('nobody')
+  await page.getByRole('button', { name: '筛选' }).click()
+  await expect(page.getByText('没有匹配的项目')).toBeVisible()
+
+  // 用户页
+  await page.goto('/projects/teamcity')
+  await expect(page.locator('h1.page-title')).toHaveText('用户：teamcity')
+  await expect(page.locator('table.simple-table tbody tr')).toHaveCount(2)
+  await page.goto('/projects/nobody-x')
+  await expect(page.getByText('用户不存在')).toBeVisible()
+
+  // 文档页
+  await page.goto('/projects/teamcity/docs/master/')
+  await expect(page.locator('.branch-ident')).toContainText('teamcity')
+  await expect(page.locator('.branch-ident')).toContainText('master')
+  await expect(page.locator('.branch-meta')).toContainText('fix typo in guide')
+  const md = page.locator('.markdown-body')
+  await expect(md.locator('h1')).toHaveText('项目文档')
+  await expect(md).toContainText('欢迎使用 Gitage 文档站点')
+  await expect(md.locator('table')).toContainText('自动部署')
+  await expect(md.locator('pre.hljs code').first()).toContainText('const hello')
+  // 图片相对路径被改写为 /raw/... 且可加载
+  const img = md.locator('img').first()
+  await expect(img).toHaveAttribute('src', '/raw/teamcity/docs/master/image.png')
+  await expect.poll(async () => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0)
+  // Mermaid 渲染为 SVG
+  await expect(page.locator('.mermaid-block svg')).toBeVisible({ timeout: 20000 })
+
+  // TOC
+  await expect(page.locator('.toc-pane')).toContainText('快速开始')
+  await expect(page.locator('.toc-pane')).toContainText('功能特性')
+
+  // 目录树导航
+  await expect(page.locator('.catalog-pane')).toContainText('guide.md')
+  await page.locator('.catalog-file', { hasText: 'guide.md' }).click()
+  await expect(page).toHaveURL(/\/guide\.md$/)
+  await expect(md.locator('h1')).toHaveText('使用指南')
+  await expect(md).toContainText('这是使用指南正文，已修正拼写错误')
+  // 编辑链接
+  const editLink = page.getByRole('link', { name: '在 Git 平台编辑' })
+  await expect(editLink).toHaveAttribute('href', 'https://git.example.com/teamcity/docs/_edit/master/docs/guide.md')
+  // 下载链接
+  await expect(page.getByRole('link', { name: '下载', exact: true })).toHaveAttribute('href', '/raw/teamcity/docs/master/guide.md?download=1')
+
+  // 多级分支 feature/x
+  await page.goto('/projects/teamcity/docs/feature~x/')
+  await expect(page.locator('.branch-ident')).toContainText('feature/x')
+  await expect(page.locator('.markdown-body h1')).toHaveText('特性分支文档')
+  await expect(page.locator('.markdown-body')).toContainText('feature/x 分支的首页')
+
+  expect(errors).toEqual([])
+})
+
+test('2. 目录浏览、文件元信息与预览分流', async ({ page }) => {
+  const errors = trackErrors(page)
+
+  await page.goto('/projects/teamcity/docs/master/')
+  // 从文档页进入目录浏览
+  await page.getByRole('link', { name: '目录浏览' }).click()
+  await expect(page).toHaveURL(/\/projects\/teamcity\/docs\/master\/\?view=dir$/)
+  const rows = page.locator('.explorer-table tbody tr')
+  await expect(rows.filter({ hasText: 'guide.md' })).toBeVisible({ timeout: 15000 })
+  await expect(rows.filter({ hasText: 'index.md' })).toBeVisible()
+  await expect(rows.filter({ hasText: 'ignored.tmp' })).toHaveCount(0)
+  await expect(rows.filter({ hasText: 'gitage.config.json' })).toHaveCount(0)
+  await expect(rows.filter({ hasText: '中文 文件.md' })).toBeVisible()
+  // 子目录在前
+  await expect(rows.first()).toContainText('sub')
+
+  // 可见行自动批量加载元信息：guide.md 为 3 小时前提交，显示相对时间 + 提交信息 + 24h 徽标
+  const guideRow = rows.filter({ hasText: 'guide.md' })
+  await expect(guideRow.locator('.commit-inline, .msg-text').first()).toContainText('fix typo in guide', { timeout: 15000 })
+  await expect(guideRow).toContainText('24h 内')
+  await expect(guideRow.locator('time.rel-time')).toBeVisible()
+  const indexRow = rows.filter({ hasText: 'index.md' })
+  await expect(indexRow.locator('.msg-text')).toContainText('initial docs import', { timeout: 15000 })
+  await expect(indexRow).not.toContainText('24h 内')
+
+  // 按更新时间筛选：24 小时内只保留最近提交的文件（目录始终保留）
+  await page.locator('select.filter-select').selectOption('24h')
+  await expect(rows.filter({ hasText: 'guide.md' })).toBeVisible()
+  await expect(rows.filter({ hasText: 'index.md' })).toHaveCount(0)
+  await expect(rows.filter({ hasText: 'sub' })).toBeVisible()
+  await page.locator('select.filter-select').selectOption('all')
+  await expect(rows.filter({ hasText: 'index.md' })).toBeVisible()
+  // 排序切换
+  await page.getByRole('button', { name: '按更新时间' }).click()
+  await page.getByRole('button', { name: '切换为降序' }).click()
+  await expect(rows.filter({ hasText: 'guide.md' })).toBeVisible()
+  // 网格视图
+  await page.getByRole('button', { name: '网格' }).click()
+  await expect(page.locator('.grid-card').filter({ hasText: 'guide.md' })).toBeVisible()
+  await page.getByRole('button', { name: '列表' }).click()
+
+  // 图片预览
+  await rows.filter({ hasText: 'image.png' }).getByRole('button', { name: 'image.png' }).click()
+  await expect(page).toHaveURL(/\/image\.png$/)
+  const previewImg = page.locator('img.preview-image')
+  await expect(previewImg).toBeVisible()
+  await expect.poll(async () => previewImg.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0)
+
+  // Office 文档 → kkFileView sandbox iframe（标准 Base64 + encodeURIComponent）
+  await page.goto('/projects/teamcity/docs/master/spec.docx')
+  await expect(page.locator('h1.page-title')).toHaveText('spec.docx')
+  const iframe = page.locator('iframe.kk-frame')
+  await expect(iframe).toBeVisible()
+  const src = await iframe.getAttribute('src')
+  expect(src).not.toBeNull()
+  expect(src!.startsWith(`${KK}/onlinePreview?url=`)).toBeTruthy()
+  const sandbox = await iframe.getAttribute('sandbox')
+  expect(sandbox).toContain('allow-scripts')
+  expect(sandbox).not.toContain('allow-same-origin')
+  // 校验 url 参数为标准 Base64 的绝对 raw 地址
+  const encoded = src!.slice(`${KK}/onlinePreview?url=`.length)
+  const b64 = decodeURIComponent(encoded)
+  expect(/^[A-Za-z0-9+/]+=*$/.test(b64)).toBeTruthy()
+  const decoded = Buffer.from(b64, 'base64').toString('utf8')
+  expect(decoded).toBe(`${BASE}/raw/teamcity/docs/master/spec.docx`)
+
+  // xlsx 同样走 kkFileView
+  await page.goto('/projects/teamcity/docs/master/data.xlsx')
+  await expect(page.locator('iframe.kk-frame')).toBeVisible()
+
+  // PDF → pdfjs canvas 渲染
+  await page.goto('/projects/teamcity/docs/master/report.pdf')
+  await expect(page.locator('.pdf-viewer')).toBeVisible()
+  await expect(page.locator('.pdf-viewer .empty-state')).toHaveCount(0)
+  await expect(page.locator('.pdf-toolbar')).toContainText('第 1 / 1 页', { timeout: 20000 })
+  const canvas = page.locator('.pdf-viewer canvas')
+  await expect(canvas).toBeVisible()
+  await expect.poll(async () => canvas.evaluate((el: HTMLCanvasElement) => el.width)).toBeGreaterThan(100)
+
+  // 代码文件高亮
+  await page.goto('/projects/teamcity/docs/master/code.js')
+  await expect(page.locator('.code-view pre code.hljs')).toBeVisible()
+  await expect(page.locator('.code-view pre code.hljs')).toContainText('function add')
+  await expect(page.locator('.code-view pre code.hljs .hljs-keyword').first()).toBeVisible()
+
+  // 纯文本
+  await page.goto('/projects/teamcity/docs/master/notes.txt')
+  await expect(page.locator('pre.file-text')).toContainText('这是一段纯文本说明')
+
+  // HTML 源文件以代码视图展示（不内联渲染）
+  await page.goto('/projects/teamcity/docs/master/page.html')
+  await expect(page.locator('.code-view')).toBeVisible()
+  await expect(page.locator('iframe')).toHaveCount(0)
+
+  expect(errors).toEqual([])
+})
+
+test('3. 管理后台：登录、凭据、仓库 Hook、手动部署与发布验证', async ({ page }) => {
+  const errors = trackErrors(page, [/Failed to load resource: the server responded with a status of 401/])
+
+  // 未登录访问管理入口 -> 跳转登录
+  await page.goto('/manage')
+  await expect(page).toHaveURL(/\/manage\/login\?redirect=/)
+  await expect(page.locator('.login-brand')).toHaveText('Gitage')
+
+  // 错误密码
+  await page.getByPlaceholder('请输入用户名').fill('admin')
+  await page.getByPlaceholder('请输入密码').fill('wrong-password')
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await expect(page.locator('.error-alert')).toContainText('用户名或密码错误')
+
+  // 正确登录
+  await page.getByPlaceholder('请输入密码').fill('admin12345')
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await expect(page).toHaveURL(/\/manage\/profile$/)
+  await expect(page.locator('.side-user')).toContainText('admin')
+  await expect(page.locator('.side-user')).toContainText('管理员')
+  await expect(page.locator('.side-nav')).toContainText('系统管理')
+
+  // 我的凭据：平台凭据（mock 平台）
+  await page.getByRole('link', { name: '我的凭据' }).click()
+  await expect(page.locator('h1.page-title')).toHaveText('我的凭据')
+  await page.getByRole('button', { name: '新增凭据' }).first().click()
+  let dialog = page.locator('.el-dialog')
+  await expect(dialog).toContainText('新增凭据')
+  await dialog.getByPlaceholder('例如 https://git.example.com').fill('http://127.0.0.1:18198')
+  await dialog.getByPlaceholder('便于识别的名称，如 gitea-prod').fill('e2e-platform')
+  await dialog.getByPlaceholder('请输入 Token 或密码').fill('mock-pat-token')
+  await dialog.getByRole('button', { name: '保存' }).click()
+  await expect(page.getByText('凭据已创建')).toBeVisible()
+  let credRow = page.locator('.el-table__row', { hasText: 'e2e-platform' })
+  await expect(credRow).toBeVisible()
+  await expect(credRow).toContainText('••••••••')
+  await credRow.getByRole('button', { name: '测试' }).click()
+  await expect(page.getByText('连接成功（账号 mockuser）')).toBeVisible()
+  await expect(credRow).toContainText('••••••••oken')
+
+  // 本地镜像凭据（file:// 地址，用于真实克隆部署）
+  await page.getByRole('button', { name: '新增凭据' }).first().click()
+  dialog = page.locator('.el-dialog')
+  const mirrorURL = pathToFileURL(path.join(process.cwd(), '.run', 'mirror')).href
+  await dialog.getByPlaceholder('例如 https://git.example.com').fill(mirrorURL)
+  await dialog.getByPlaceholder('便于识别的名称，如 gitea-prod').fill('local-mirror')
+  await dialog.getByPlaceholder('请输入 Token 或密码').fill('unused-token')
+  await dialog.getByRole('button', { name: '保存' }).click()
+  await expect(page.getByText('凭据已创建')).toBeVisible()
+  credRow = page.locator('.el-table__row', { hasText: 'local-mirror' })
+  await expect(credRow).toBeVisible()
+
+  // 我的仓库：带 Hook 注册
+  await page.getByRole('link', { name: '我的仓库' }).click()
+  await expect(page.locator('h1.page-title')).toHaveText('我的仓库')
+  await page.getByRole('button', { name: '新增仓库绑定' }).first().click()
+  dialog = page.locator('.el-dialog')
+  await dialog.locator('.el-select').first().click()
+  await page.locator('.el-select-dropdown__item', { hasText: 'e2e-platform' }).click()
+  await dialog.getByPlaceholder('例如 teamcity').fill('mockorg')
+  await dialog.getByPlaceholder('例如 docs').fill('mockrepo')
+  await dialog.getByRole('button', { name: '保存' }).click()
+  // 一次性 Secret 对话框
+  const secretDialog = page.locator('.el-dialog', { hasText: 'Webhook Secret' })
+  await expect(secretDialog).toBeVisible()
+  const secretText = (await secretDialog.locator('code').first().textContent())?.trim() || ''
+  expect(secretText).toMatch(/^[0-9a-f]{64}$/)
+  await expect(secretDialog).toContainText('http://127.0.0.1:18197/hook/')
+  await secretDialog.getByRole('button', { name: '我已保存' }).click()
+  let repoRow = page.locator('.el-table__row', { hasText: 'mockorg/mockrepo' })
+  await expect(repoRow).toBeVisible()
+  await expect(repoRow).toContainText('已注册')
+  await expect(repoRow).toContainText('ID: 101')
+  // 查看配置（来自 mock 平台 API）
+  await repoRow.getByRole('button', { name: '查看配置' }).click()
+  const configDialog = page.locator('.el-dialog', { hasText: 'gitage.config.json（只读）' })
+  await expect(configDialog).toContainText('"type": "markdown"')
+  await expect(configDialog).toContainText('Git 平台 API')
+  await configDialog.getByRole('button', { name: '关闭', exact: true }).click()
+
+  // 我的仓库：本地镜像绑定（手动部署用）
+  await page.getByRole('button', { name: '新增仓库绑定' }).first().click()
+  dialog = page.locator('.el-dialog')
+  await dialog.locator('.el-select').first().click()
+  await page.locator('.el-select-dropdown__item', { hasText: 'local-mirror' }).click()
+  await dialog.getByPlaceholder('例如 teamcity').fill('demo')
+  await dialog.getByPlaceholder('例如 docs').fill('app')
+  await dialog.locator('.el-checkbox', { hasText: '保存后立即在平台幂等注册 Webhook' }).click()
+  await dialog.getByRole('button', { name: '保存' }).click()
+  await expect(page.getByText('仓库绑定已创建')).toBeVisible()
+  repoRow = page.locator('.el-table__row', { hasText: 'demo/app' })
+  await expect(repoRow).toBeVisible()
+  await expect(repoRow).toContainText('未注册')
+
+  // 手动部署
+  await repoRow.getByRole('button', { name: '手动部署' }).click()
+  await expect(page.getByText(/已创建手动部署任务/)).toBeVisible()
+
+  // 我的部署任务：等待成功
+  await page.getByRole('link', { name: '我的部署任务' }).click()
+  await expect(page.locator('h1.page-title')).toHaveText('我的部署任务')
+  const deployRow = page.locator('.el-table__row', { hasText: 'demo/app' })
+  await expect(deployRow).toBeVisible()
+  await expect(async () => {
+    await page.getByRole('button', { name: '刷新' }).click()
+    await expect(deployRow).toContainText('成功', { timeout: 2000 })
+  }).toPass({ timeout: 30000 })
+  await expect(deployRow).toContainText('手动')
+
+  // 公开站点验证发布结果
+  await page.goto('/projects/demo/app/master/')
+  await expect(page.locator('.markdown-body h1')).toHaveText('演示应用')
+  await expect(page.locator('.markdown-body')).toContainText('来自本地镜像仓库')
+  // 首页也出现新项目
+  await page.goto('/')
+  await expect(page.locator('a.repo-link', { hasText: 'demo/app' })).toBeVisible()
+
+  expect(errors).toEqual([])
+})
+
+test('4. 系统管理、审计、响应式与错误页', async ({ page }) => {
+  const errors = trackErrors(page)
+  await loginAdmin(page)
+
+  // 用户管理：创建与编辑
+  await page.getByRole('link', { name: '用户管理' }).click()
+  await expect(page.locator('h1.page-title')).toHaveText('用户管理')
+  await page.getByRole('button', { name: '新增用户' }).click()
+  let dialog = page.locator('.el-dialog:visible')
+  await dialog.getByPlaceholder('2-64 位字母数字及 . _ - @').fill('e2euser')
+  await dialog.getByPlaceholder('至少 8 位').fill('password1')
+  const formItems = dialog.locator('.el-form-item')
+  await formItems.filter({ hasText: '显示名称' }).locator('input').fill('E2E User')
+  await formItems.filter({ hasText: '邮箱' }).locator('input').fill('e2e@example.com')
+  await dialog.getByRole('button', { name: '创建' }).click()
+  await expect(page.getByText('用户已创建')).toBeVisible()
+  const userRow = page.locator('.el-table__row', { hasText: 'e2euser' })
+  await expect(userRow).toBeVisible()
+  await expect(userRow).toContainText('普通用户')
+  // 编辑显示名
+  await userRow.getByRole('button', { name: '编辑' }).click()
+  dialog = page.locator('.el-dialog:visible')
+  await dialog.locator('.el-form-item', { hasText: '显示名称' }).locator('input').fill('E2E User Edited')
+  await dialog.getByRole('button', { name: '保存' }).click()
+  await expect(page.getByText('用户已更新')).toBeVisible()
+  await expect(page.locator('.el-table__row', { hasText: 'e2euser' })).toContainText('E2E User Edited')
+
+  // 系统配置：主密钥状态、健康、运行期配置与缓存重建
+  await page.getByRole('link', { name: '系统配置' }).click()
+  await expect(page.locator('h1.page-title')).toHaveText('系统配置')
+  await expect(page.locator('.admin-section', { hasText: '安全与认证' })).toContainText('已配置')
+  await expect(page.locator('.admin-section', { hasText: '健康状态' })).toContainText('ok')
+  const siteNameInput = page.locator('.el-form-item', { hasText: '站点名称' }).locator('input')
+  await siteNameInput.fill('Gitage E2E 站点')
+  await page.getByRole('button', { name: '保存运行期配置' }).click()
+  await expect(page.getByText('运行期配置已保存')).toBeVisible()
+  await page.getByRole('button', { name: '重建缓存与元信息索引' }).click()
+  await expect(page.getByText(/缓存已重建/)).toBeVisible({ timeout: 15000 })
+  // 站点名称生效
+  await page.goto('/')
+  await expect(page.locator('h1.page-title')).toHaveText('Gitage E2E 站点')
+
+  // 返回管理：审计日志
+  await page.goto('/manage/system/audit-logs')
+  await expect(page.locator('h1.page-title')).toHaveText('审计日志')
+  const auditTable = page.locator('.el-table')
+  await expect(auditTable).toContainText('auth.login')
+  await expect(auditTable).toContainText('user.create')
+  await expect(auditTable).toContainText('deploy.success')
+  await expect(auditTable).toContainText('credential.create')
+  // 按操作筛选
+  await page.locator('.inline-form .el-select').first().click()
+  await page.locator('.el-select-dropdown__item', { hasText: 'auth.login' }).click()
+  await expect(page.locator('.el-table__row').first()).toContainText('auth.login')
+
+  // 退出登录
+  await page.getByRole('button', { name: '退出登录' }).click()
+  await expect(page).toHaveURL(/\/manage\/login$/)
+
+  // 移动端响应式与公开 404
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/projects/teamcity/docs/master/')
+  await expect(page.locator('.markdown-body h1')).toHaveText('项目文档')
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+  expect(overflow).toBeLessThanOrEqual(1)
+  await expect(page.locator('.menu-toggle')).toBeVisible()
+  await page.locator('.menu-toggle').click()
+  await expect(page.locator('#primary-nav a', { hasText: '项目' })).toBeVisible()
+
+  await page.goto('/no-such-page-here')
+  await expect(page.locator('h1.page-title')).toHaveText('页面不存在')
+  await expect(page.getByRole('link', { name: '返回首页' })).toBeVisible()
+
+  // 旧 API 退役返回 JSON 404
+  const legacy = await page.request.get(`${BASE}/api/tokens/`)
+  expect(legacy.status()).toBe(404)
+  const legacyBody = await legacy.json()
+  expect(legacyBody.error.code).toBe('NOT_FOUND')
+
+  expect(errors).toEqual([])
+})

@@ -1,0 +1,2 @@
+go build ./...: OK
+go vet ./...: OK

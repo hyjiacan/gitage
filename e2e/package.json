@@ -1,0 +1,12 @@
+{
+  "name": "gitage-e2e",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "pretest": "node support/prepare.mjs",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0"
+  }
+}

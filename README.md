@@ -1,0 +1,186 @@
+# Gitage（Go + Gin / Vue 3 重写版）
+
+Gitage 是基于 Git 的内网静态站点与文档站点服务：通过 Webhook 自动检出仓库并部署静态内容，提供文档阅读、目录浏览、文件预览、Git 平台凭据/仓库绑定/Webhook 管理与部署任务观测。
+
+本分支（`rewrite-go-vue`）为完整重写实现：
+
+- 后端：Go + Gin + SQLite（`modernc.org/sqlite`，纯 Go 单文件），系统 `git` CLI 执行部署
+- 前端：Vue 3 + Vite + TypeScript + Pinia + Vue Router + Element Plus，Vite 多页应用（`index.html` 公开入口 + `admin.html` 管理入口），构建产物经 `web/embed.go` 嵌入二进制
+- 旧 Node.js 实现（WET 模板引擎等）已整体移入 `legacy/` 保留参考，不再参与运行
+
+设计与过程产物见 `_bmad-output/`：
+
+- 需求：`_bmad-output/planning-artifacts/requirements-spec.md`
+- 架构：`_bmad-output/planning-artifacts/architecture/architecture-gitage-2026-12-17/ARCHITECTURE-SPINE.md`、`DESIGN.md`
+- 详细设计：`_bmad-output/planning-artifacts/design/`
+- UX：`_bmad-output/planning-artifacts/ux/ux-gitage-2026-12-17/DESIGN.md`、`EXPERIENCE.md`
+- Epics/Stories：`_bmad-output/planning-artifacts/epics.md`
+- 各阶段评审与测试方案：`_bmad-output/planning-artifacts/**/reviews/`、`_bmad-output/implementation-artifacts/`
+
+## 功能特性
+
+- **URL 兼容**：保留 `/projects/<owner>/<repo>/<branchKey>/...` 页面路径、`/raw/<owner>/<repo>/<branchKey>/*` 文件端点、`/hook/` Webhook 入口；新 API 位于 `/api/v1`；旧 `/api/tokens/*` 返回 JSON 404
+- **内容格式兼容**：`projects/<owner>/<repo>/<branchKey>/` + `gitage.push.json`（Gitea 兼容结构）+ `gitage.config.json`（`type/path/index/branch/tag/ignore`）
+- **多级分支**：`branchKey` 可逆转义（`~`→`~~`、`/`→`~`，如 `feature/x` → `feature~x`）；API 同时返回 `branch` 与 `branchKey`
+- **部署流水线**：Webhook 强验签（每仓库自动生成 Secret，支持 Gitea/Gogs/GitLab/GitHub）→ SQLite 持久化队列（同 `owner/repo` 串行、跨仓并发、重启恢复）→ staging 构建 + per-fullName 读写锁原子发布（失败保留旧版）
+- **认证与权限**：本地账密（argon2id 哈希，`gitage init-admin` 创建管理员，无默认密码）+ 可插拔 OIDC/OAuth2/LDAP；管理两层角色 `admin`/`user`；HttpOnly Session Cookie + CSRF（`X-Requested-With` + `Origin/Referer`）；无管理员 Bearer Token；全部管理写操作写入审计日志
+- **Git 平台凭据**：多平台/多实例 PAT（`token`，默认）或显式 `basic`；AES-256-GCM（`v1:<key_id>:<nonce>:<ciphertext>` + AAD）加密存储，接口脱敏，日志脱敏；凭据仅经 `GIT_ASKPASS` 环境变量注入 git，不出现在 argv/URL/`.git/config`/日志；克隆地址由凭据 `base_url` 推导，不信任载荷 `clone_url`
+- **Hook 自动管理**：按凭据自动幂等创建/更新/删除平台 Webhook
+- **内容服务**：首页/项目/用户列表、文档页（markdown-it + highlight.js + mermaid + TOC + 目录树）、目录浏览（排序/筛选/更新高亮）、文件预览分流（Office/Visio/XMind/PPT → kkFileView；PDF → pdfjs-dist；图片/SVG/文本/代码前端原生）
+- **文件元信息**：`file_info.mode: off | lazy | indexed`（默认 `indexed`）；部署后用单次 `git log --name-status` 增量更新 SQLite 派生索引，首次后台限量初始化，未覆盖回退 lazy；界面展示最近修改相对/绝对时间与提交摘要，24h/7d 高亮
+- **迁移工具**：`gitage migrate` 导入旧 `config`、`storage/tokens.json`（加密、不打印明文）、校验 `projects/` 并报告异常，忽略旧 `.cache/`
+- **运维**：结构化日志（stdout + 轮转文件）、`/healthz`、优雅退出、Dockerfile / docker-compose（含可选 kkFileView sidecar）
+
+## 目录结构
+
+```text
+.
+├── cmd/gitage/              # 入口：serve / init-admin / migrate / version / __askpass
+├── internal/
+│   ├── handler/             # Gin 路由、中间件（CSRF/鉴权/日志）、/raw、/hook/、REST API、SPA fallback
+│   ├── service/             # auth、platform、webhook、deploy、content、preview、admin
+│   ├── store/               # SQLite 迁移与仓储、带 generation 的 LRU 缓存
+│   ├── platform/            # config、日志、加密信封、文件系统安全、编码、git CLI、平台 API 客户端
+│   └── model/               # 实体、DTO、错误码、branchKey（仅依赖标准库）
+├── web/                     # Vue 3 + Vite 前端（index.html / admin.html 两入口）
+│   ├── src/entries/         # public.ts、admin.ts
+│   ├── src/views/public|admin, components, api, router, stores, utils, styles
+│   ├── dist/                # 前端构建产物（go:embed 嵌入；可用 yarn build 重新生成）
+│   └── embed.go             # //go:embed all:dist
+├── config.example.yaml
+├── Dockerfile / docker-compose.yml
+├── legacy/                  # 旧 Node.js 实现（仅参考，不参与运行）
+└── _bmad-output/            # BMAD 各阶段产物、评审记录、测试方案与结果
+```
+
+## 构建与运行
+
+### 前置要求
+
+- Go 1.24+（本地验证 1.26.3）
+- Node.js 22+、yarn 1.22+
+- 系统 `git`（运行时依赖，>=2.30）
+
+### 1. 构建前端
+
+```bash
+cd web
+yarn install
+yarn type-check
+yarn build
+```
+
+产物输出到 `web/dist/`（已随仓库提供构建结果，可跳过此步直接构建 Go）。
+
+### 2. 构建二进制
+
+```bash
+go build -o gitage ./cmd/gitage
+# 或使用钉入前端产物的完整构建
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o gitage-linux ./cmd/gitage
+```
+
+### 3. 初始化配置与管理员
+
+```bash
+cp config.example.yaml config.yaml
+# 编辑 config.yaml：设置 server.public_url、security.master_key（或环境变量 GITAGE_MASTER_KEY）等
+
+./gitage init-admin --config config.yaml --username admin --password '<至少 8 位密码>'
+# 也可用环境变量 GITAGE_ADMIN_PASSWORD 避免密码进入 shell 历史
+```
+
+### 4. 启动服务
+
+```bash
+./gitage --config config.yaml
+# 可选参数: --host / --port；环境变量: GITAGE_CONFIG、GITAGE_WEB_DIR（外置前端目录）、GITAGE_MASTER_KEY 等
+```
+
+访问：
+
+- 公开站点：`http://localhost:1997/`
+- 管理后台：`http://localhost:1997/manage`（使用 `init-admin` 创建的账号登录；普通用户可管理自己的凭据/仓库绑定/Hook/部署任务，管理员可访问「系统管理」）
+
+健康检查：`GET /healthz`。
+
+### Docker
+
+```bash
+# 构建并启动 gitage（另可 --profile preview 启动 kkFileView sidecar）
+docker compose up -d --build
+# 首次创建管理员
+docker compose exec gitage gitage init-admin --config /app/config/config.yaml --username admin
+```
+
+> 运行时需挂载或提供 `config.yaml`（compose 默认使用 `config.example.yaml` 同结构的内置默认 + 环境变量覆盖；生产请挂载配置文件并设置主密钥与 `public_url`）。
+
+## 开发
+
+```bash
+# 后端热重启由你惯用的方式执行；直接运行：
+go run ./cmd/gitage --config config.yaml
+
+# 前端开发服务器（代理 /api、/raw、/hook、/healthz 到 127.0.0.1:1997）
+cd web && yarn dev
+```
+
+> 注意：同一时间只运行一个开发服务器实例。
+
+### 测试
+
+```bash
+# Go 单元测试 + 集成测试（httptest + 真实 SQLite + 本地 git 仓库）
+go test ./... -count=1
+
+# 前端类型检查与构建
+cd web && yarn type-check && yarn build
+
+# E2E（Playwright，使用系统已安装的 Chrome/Edge）
+cd e2e && yarn install && yarn test
+```
+
+测试方案、用例清单与执行结果见 `_bmad-output/implementation-artifacts/`。
+
+## API 摘要
+
+- 公开只读：`GET /api/v1/meta`、`/api/v1/projects`、`/api/v1/users/:user/projects`、`/api/v1/projects/:user/:project/:branchKey`（概览）、`/tree`、`/catalog`、`/file`、`/file-meta`、`/deploy-status`、`/recent-updates`
+- 认证：`GET /api/v1/auth/providers`、`POST /auth/login`、`POST /auth/logout`、`GET /auth/me`、`/auth/login/:provider`、`/auth/callback/:provider`
+- 我的管理（需登录）：`/api/v1/me/profile`、`/me/password`、`/me/sessions`、`/me/credentials`、`/me/repositories`（含 `/hook`、`/deploy`、`/config`）、`/me/deploy-tasks`
+- 系统管理（需 admin）：`/api/v1/admin/users`、`/admin/credentials`、`/admin/repositories`、`/admin/deploy-tasks`、`/admin/config`、`/admin/audit-logs`、`/admin/health`、`/admin/cache/rebuild`
+- 兼容端点：`POST /hook/`、`GET|HEAD /raw/:user/:project/:branchKey/*`（`?download`、`Range`、`ETag`、目录 302）
+
+完整契约与错误码见 `_bmad-output/planning-artifacts/design/api-contract.md`。
+
+## 迁移（从旧 Node.js 版本）
+
+```bash
+./gitage migrate --legacy-root /path/to/old-gitage --config config.yaml --dry-run
+./gitage migrate --legacy-root /path/to/old-gitage --config config.yaml
+# 可选: --platform gitea|gogs|gitlab|github 强制指定旧 token 平台；--json 输出 JSON 报告
+```
+
+迁移工具会：
+
+- 把旧 `config` 映射为 YAML 配置建议（丢弃 `GIT_USERNAME`/`GIT_PASSWORD`/`PROJECT_ROOT_URL`，`--import-git-basic` 仅生成待确认草案）
+- 把旧 `storage/tokens.json` 中的 Token 加密导入为平台凭据（幂等，不打印明文）
+- 校验 `projects/` 并报告 `#pending#`、内嵌 `.git`、多级分支等异常
+- 忽略旧 `.cache/`
+
+迁移完成后请清理旧 `storage/tokens.json` 明文文件；新实现直接读取 `projects/` 目录内容（可通过 `paths.project_root` 指向旧目录，或迁移后复制/移动）。
+
+## 与旧 Node.js 实现的差异
+
+- 完全废弃 WET 模板引擎与服务端页面渲染，全部页面由 Vue 3 渲染
+- 旧 `/manage/`、`/api/tokens/*`、`/proxy`、`/static/*`、`/misc/about/` 不再保留旧实现：管理页面由 `/manage/**` 新前端接管，`/api/tokens/*` 返回 JSON 404，`/proxy` 因 SSRF 风险移除
+- 全局固定 Git 账密改为按仓库凭据（AES-256-GCM 加密）；Webhook 从可选变为强制验签
+- 旧 `#pending#` 标记文件不再创建，改用 `deploy_task` 队列与部署状态 API；部署中 `/raw` 返回 503
+- `/raw` 不再对文本转码或包装代码围栏，直接输出磁盘原始字节（仅 `Content-Type` charset 反映探测编码）；Office 等文档不再由后端转换（mammoth/xlsx/emf2png 移除），统一走 kkFileView 或下载
+- 文件元信息由 `ENABLE_FILE_INFO` 布尔项升级为 `file_info.mode: off | lazy | indexed`（SQLite 派生索引）
+- 目录树/目录浏览/文件路径相对**内容根**（`gitage.config.json` 的 `path`，默认 `docs`）；`/raw` 路径同理（`/readme.*` 特例仍从分支根解析）
+- `/projects/...` 旧式无尾斜杠 301 规则仅对 `/projects` 路径保留，并保留查询串；`/manage/**`、`/about` 等新路径直接渲染
+- 缓存不再读写 `.cache/`，改为带 generation 的内存缓存 + SQLite 派生索引
+
+## License
+
+见 `LICENSE`。

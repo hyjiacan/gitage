@@ -1,0 +1,7 @@
+ok  	gitage/cmd/gitage	2.399s
+ok  	gitage/internal/handler	8.942s
+ok  	gitage/internal/model	0.202s
+ok  	gitage/internal/platform	1.632s
+ok  	gitage/internal/service	77.000s
+ok  	gitage/internal/store	2.589s
+?   	gitage/web	[no test files]

@@ -1,0 +1,210 @@
+export interface User {
+  id: string
+  username: string
+  displayName: string
+  email: string
+  role: 'admin' | 'user'
+  enabled: boolean
+  createdAt: string
+  updatedAt: string
+  identities?: AuthIdentity[]
+}
+
+export interface AuthIdentity {
+  id: string
+  provider: string
+  subject: string
+  email: string
+  displayName: string
+  createdAt: string
+}
+
+export interface MetaInfo {
+  name: string
+  description: string
+  kkFileViewUrl: string
+  enableFileInfo: boolean
+  fileInfoMode: 'off' | 'lazy' | 'indexed'
+  features: Record<string, unknown>
+  version: string
+}
+
+export interface FileMeta {
+  user: string
+  date: string
+  message: string
+}
+
+export interface ProjectItem {
+  owner: string
+  repo: string
+  branch: string
+  branchKey: string
+  push: Record<string, any>
+  readme: string
+  updatedAt: string
+}
+
+export interface BranchConfig {
+  type?: string
+  path?: string
+  index?: string
+  branch?: string
+  tag?: boolean
+  ignore?: string[]
+}
+
+export interface PageConfig {
+  type: string
+  path: string
+  index: string
+  branch: string
+  tag: boolean
+  ignore: string[]
+  contentRoot: string
+  hasIndex: boolean
+}
+
+export interface BranchOverview {
+  owner: string
+  repo: string
+  branch: string
+  branchKey: string
+  config: BranchConfig
+  push: Record<string, any>
+  pageConfig: PageConfig
+  readme: string
+  repoUrl: string
+  editUrlBase: string
+  updatedAt: string
+}
+
+export type PreviewType = 'office' | 'pdf' | 'image' | 'svg' | 'markdown' | 'text' | 'code' | 'download'
+
+export interface TreeNode {
+  name: string
+  path: string
+  type: 'dir' | 'file'
+  ext: string
+  size: number
+  isImage: boolean
+  isSvg: boolean
+  previewType: PreviewType
+  meta: FileMeta
+}
+
+export interface CatalogNode {
+  type: 'dir' | 'file'
+  name: string
+  children?: CatalogNode[]
+  ext?: string
+  file?: string
+  meta: FileMeta
+}
+
+export interface FileContentResponse {
+  path: string
+  name: string
+  ext: string
+  size: number
+  previewType: PreviewType
+  meta: FileMeta
+  encoding?: string
+  content?: string
+  rawUrl?: string
+}
+
+export interface MetaItem {
+  path: string
+  meta: FileMeta
+}
+
+export interface RecentItem {
+  path: string
+  name: string
+  meta: FileMeta
+}
+
+export interface DeployTask {
+  id: string
+  bindingId: string
+  owner?: string
+  repo?: string
+  branchKey?: string
+  deliveryId: string
+  event: string
+  ref: string
+  branch: string
+  commitBefore: string
+  commitAfter: string
+  status: 'queued' | 'running' | 'success' | 'failed'
+  error: string
+  attempt: number
+  createdAt: string
+  startedAt: string
+  finishedAt: string
+}
+
+export interface DeployStatus {
+  state: 'idle' | 'queued' | 'running'
+  task?: DeployTask
+}
+
+export interface Credential {
+  id: string
+  platform: 'gitea' | 'gogs' | 'gitlab' | 'github'
+  baseUrl: string
+  authType: 'token' | 'basic'
+  username: string
+  name: string
+  secretMasked: string
+  secretLast4: string
+  ownerUserId: string
+  ownerUsername?: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface Binding {
+  id: string
+  credentialId: string
+  credentialName?: string
+  platform?: string
+  owner: string
+  ownerUserId: string
+  repo: string
+  branch: string
+  branchKey: string
+  hookUrl: string
+  webhookId: string
+  enabled: boolean
+  createdAt: string
+  updatedAt: string
+  webhookSecret?: string
+}
+
+export interface ListResponse<T> {
+  items: T[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+export interface AuditLog {
+  id: string
+  actorUserId: string
+  actorUsername: string
+  action: string
+  target: string
+  result: string
+  ip: string
+  detail?: string
+  createdAt: string
+}
+
+export interface ProviderInfo {
+  name: string
+  enabled: boolean
+  kind?: string
+  loginUrl?: string
+}

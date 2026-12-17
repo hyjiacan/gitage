@@ -9,3 +9,28 @@
 # Dolt database files (added by bd init)
 .dolt/
 *.db
+
+# Go + Vue rewrite
+/data
+/smoke
+.smoke/
+web/node_modules/
+e2e/node_modules/
+e2e/.auth/
+e2e/test-results/
+e2e/playwright-report/
+*.exe
+
+e2e/.run/
+
+# legacy local artifacts (pre-existing, not source)
+/legacy/*.tar
+/legacy/simple-test.*
+/legacy/test-nested-if*
+/legacy/wet.md
+
+# bmad tooling / local agent tooling (pre-existing, not part of deliverable)
+/.claude/
+/.op-work/
+
+/_bmad/

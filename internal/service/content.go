@@ -1,0 +1,954 @@
+package service
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"gitage/internal/model"
+	"gitage/internal/platform"
+	"gitage/internal/store"
+)
+
+// PublishLocks provides per-fullName read-write locks shared between content reads and deploys.
+type PublishLocks struct {
+	mu    sync.Mutex
+	locks map[string]*sync.RWMutex
+}
+
+func NewPublishLocks() *PublishLocks {
+	return &PublishLocks{locks: map[string]*sync.RWMutex{}}
+}
+
+func (p *PublishLocks) get(name string) *sync.RWMutex {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	l, ok := p.locks[name]
+	if !ok {
+		l = &sync.RWMutex{}
+		p.locks[name] = l
+	}
+	return l
+}
+
+// Lock acquires the write lock for fullName and returns the unlock function.
+func (p *PublishLocks) Lock(name string) func() {
+	l := p.get(name)
+	l.Lock()
+	return l.Unlock
+}
+
+// RLock acquires the read lock for fullName and returns the unlock function.
+func (p *PublishLocks) RLock(name string) func() {
+	l := p.get(name)
+	l.RLock()
+	return l.RUnlock
+}
+
+// ContentService derives all content views from projects/ and serves them.
+type ContentService struct {
+	Store    *store.Store
+	Cfg      *platform.Config
+	Log      *platform.Logger
+	Locks    *PublishLocks
+	Cache    *store.Cache
+	Git      *platform.GitRunner
+	indexSem chan struct{}
+}
+
+func NewContentService(st *store.Store, cfg *platform.Config, log *platform.Logger, locks *PublishLocks, cache *store.Cache, git *platform.GitRunner) *ContentService {
+	return &ContentService{
+		Store:    st,
+		Cfg:      cfg,
+		Log:      log,
+		Locks:    locks,
+		Cache:    cache,
+		Git:      git,
+		indexSem: make(chan struct{}, 4),
+	}
+}
+
+// BranchFullName returns the canonical full name owner/repo/branchKey.
+func BranchFullName(owner, repo, branchKey string) string {
+	return owner + "/" + repo + "/" + branchKey
+}
+
+// BranchDir returns the on-disk branch artifact directory.
+func (c *ContentService) BranchDir(owner, repo, branchKey string) string {
+	return filepath.Join(c.Cfg.Paths.ProjectRoot, owner, repo, branchKey)
+}
+
+// ValidateBranchParams validates owner/repo/branchKey path params.
+func ValidateBranchParams(owner, repo, branchKey string) error {
+	if !model.IsValidOwnerOrRepo(owner) {
+		return model.ValidationField("user", "非法的用户名")
+	}
+	if !model.IsValidOwnerOrRepo(repo) {
+		return model.ValidationField("project", "非法的项目名")
+	}
+	if err := model.ValidateBranchKey(branchKey); err != nil {
+		return err
+	}
+	return nil
+}
+
+// BumpBranch invalidates caches for one branch and the global listing.
+func (c *ContentService) BumpBranch(owner, repo, branchKey string) {
+	full := BranchFullName(owner, repo, branchKey)
+	c.Cache.Bump("global", "branch:"+full, "meta:"+full)
+}
+
+// BumpGlobal invalidates the global listing and all branch caches.
+func (c *ContentService) BumpGlobal() {
+	c.Cache.Bump("global")
+}
+
+// ParseBranchConfig parses gitage.config.json bytes with legacy-compatible defaults.
+func ParseBranchConfig(raw []byte) (model.BranchConfig, error) {
+	var cfg model.BranchConfig
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return cfg, nil
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return cfg, err
+	}
+	return cfg, nil
+}
+
+func normalizeConfigPath(p string) string {
+	p = strings.TrimSpace(strings.ReplaceAll(p, "\\", "/"))
+	p = strings.Trim(p, "/")
+	if p == "." {
+		return ""
+	}
+	return p
+}
+
+// buildPageConfig computes the resolved page config for a branch.
+func buildPageConfig(branchDir string, cfg model.BranchConfig) model.PageConfig {
+	dirName := "docs"
+	if strings.TrimSpace(cfg.Path) != "" {
+		dirName = normalizeConfigPath(cfg.Path)
+	}
+	pc := model.PageConfig{
+		Type:        cfg.Type,
+		Path:        dirName,
+		Branch:      cfg.Branch,
+		Tag:         cfg.Tag,
+		Ignore:      cfg.Ignore,
+		ContentRoot: dirName,
+	}
+	if pc.Ignore == nil {
+		pc.Ignore = []string{}
+	}
+	contentAbs := branchDir
+	if dirName != "" {
+		contentAbs = filepath.Join(branchDir, filepath.FromSlash(dirName))
+	}
+	if strings.TrimSpace(cfg.Index) != "" {
+		pc.Index = normalizeConfigPath(cfg.Index)
+		pc.HasIndex = platform.FileExists(filepath.Join(contentAbs, filepath.FromSlash(pc.Index)))
+	} else if cfg.Type == "markdown" {
+		if platform.FileExists(filepath.Join(contentAbs, "index.md")) {
+			pc.Index = "index.md"
+			pc.HasIndex = true
+		} else if platform.FileExists(filepath.Join(contentAbs, "readme.md")) {
+			pc.Index = "readme.md"
+			pc.HasIndex = true
+		} else {
+			pc.Index = "index.md"
+			pc.HasIndex = false
+		}
+	} else {
+		pc.Index = "index.html"
+		pc.HasIndex = platform.FileExists(filepath.Join(contentAbs, "index.html"))
+	}
+	return pc
+}
+
+type branchInfo struct {
+	Owner       string
+	Repo        string
+	BranchKey   string
+	Branch      string
+	PurgeKey    string
+	Dir         string
+	ContentRoot string // branch-relative slash path ("" = branch root)
+	ContentAbs  string
+	Config      model.BranchConfig
+	Page        model.PageConfig
+	Push        map[string]any
+	UpdatedAt   time.Time
+	Readme      string
+}
+
+func (bi *branchInfo) fullName() string {
+	return BranchFullName(bi.Owner, bi.Repo, bi.BranchKey)
+}
+
+func readPushPayload(dir string) (map[string]any, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "gitage.push.json"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, errors.New("gitage.push.json 不存在")
+		}
+		return nil, err
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(data, &obj); err != nil {
+		return nil, err
+	}
+	if obj == nil {
+		return nil, errors.New("gitage.push.json 内容为空")
+	}
+	return obj, nil
+}
+
+func findReadme(dir string) string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		names = append(names, e.Name())
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if strings.HasPrefix(strings.ToLower(name), "readme") {
+			return name
+		}
+	}
+	return ""
+}
+
+func updatedAtFromPush(push map[string]any, fallback time.Time) time.Time {
+	if repo, ok := push["repository"].(map[string]any); ok {
+		for _, key := range []string{"updated_at", "pushed_at", "created_at"} {
+			if s, ok := repo[key].(string); ok {
+				if t := model.ParseTime(s); !t.IsZero() {
+					return t
+				}
+			}
+		}
+	}
+	if s, ok := push["head_commit"].(map[string]any); ok {
+		if ts, ok := s["timestamp"].(string); ok {
+			if t := model.ParseTime(ts); !t.IsZero() {
+				return t
+			}
+		}
+	}
+	return fallback
+}
+
+func repoURLFromPush(push map[string]any) string {
+	if repo, ok := push["repository"].(map[string]any); ok {
+		if s, ok := repo["html_url"].(string); ok {
+			return strings.TrimRight(s, "/")
+		}
+		if s, ok := repo["url"].(string); ok {
+			return strings.TrimRight(s, "/")
+		}
+	}
+	return ""
+}
+
+// loadBranch loads branch info from disk (no cache).
+func (c *ContentService) loadBranch(owner, repo, branchKey string) (*branchInfo, error) {
+	if err := ValidateBranchParams(owner, repo, branchKey); err != nil {
+		return nil, err
+	}
+	dir := c.BranchDir(owner, repo, branchKey)
+	st, err := os.Stat(dir)
+	if err != nil || !st.IsDir() {
+		return nil, model.ErrNotFound("项目分支不存在")
+	}
+	branch, ok := model.DecodeBranchKey(branchKey)
+	if !ok {
+		return nil, model.ErrNotFound("项目分支不存在")
+	}
+	push, err := readPushPayload(dir)
+	if err != nil {
+		return nil, model.ErrNotFound("项目分支尚未完成部署")
+	}
+	var cfg model.BranchConfig
+	if raw, err := os.ReadFile(filepath.Join(dir, "gitage.config.json")); err == nil {
+		if parsed, perr := ParseBranchConfig(raw); perr == nil {
+			cfg = parsed
+		} else if c.Log != nil {
+			c.Log.Warn("gitage.config.json 解析失败，使用默认配置", "branch", owner+"/"+repo+"/"+branchKey, "error", perr)
+		}
+	}
+	page := buildPageConfig(dir, cfg)
+	contentAbs := dir
+	if page.ContentRoot != "" {
+		contentAbs = filepath.Join(dir, filepath.FromSlash(page.ContentRoot))
+	}
+	updated := updatedAtFromPush(push, st.ModTime().UTC())
+	return &branchInfo{
+		Owner:       owner,
+		Repo:        repo,
+		BranchKey:   branchKey,
+		Branch:      branch,
+		Dir:         dir,
+		ContentRoot: page.ContentRoot,
+		ContentAbs:  contentAbs,
+		Config:      cfg,
+		Page:        page,
+		Push:        push,
+		UpdatedAt:   updated,
+		Readme:      findReadme(dir),
+	}, nil
+}
+
+// Overview returns the branch overview DTO.
+func (c *ContentService) Overview(owner, repo, branchKey string) (*model.BranchOverview, error) {
+	bi, err := c.loadBranch(owner, repo, branchKey)
+	if err != nil {
+		return nil, err
+	}
+	return c.overviewFromInfo(bi), nil
+}
+
+func (c *ContentService) overviewFromInfo(bi *branchInfo) *model.BranchOverview {
+	repoURL := repoURLFromPush(bi.Push)
+	editBase := ""
+	if repoURL != "" {
+		editBase = repoURL + "/_edit/" + bi.Branch + "/"
+		if bi.ContentRoot != "" {
+			editBase += bi.ContentRoot + "/"
+		}
+	}
+	return &model.BranchOverview{
+		Owner:       bi.Owner,
+		Repo:        bi.Repo,
+		Branch:      bi.Branch,
+		BranchKey:   bi.BranchKey,
+		Config:      bi.Config,
+		Push:        bi.Push,
+		PageConfig:  bi.Page,
+		Readme:      bi.Readme,
+		RepoURL:     repoURL,
+		EditURLBase: editBase,
+		UpdatedAt:   bi.UpdatedAt,
+	}
+}
+
+// ---- Listing / snapshot ----
+
+type listingSnapshot struct {
+	Projects []model.ProjectItem
+	Users    map[string]bool
+}
+
+func isInternalName(name string) bool {
+	if name == "" {
+		return true
+	}
+	if strings.HasPrefix(name, ".") {
+		return true
+	}
+	switch name {
+	case "#pending#", ".staging", "data", "repos":
+		return true
+	}
+	return false
+}
+
+func (c *ContentService) buildSnapshot() *listingSnapshot {
+	snap := &listingSnapshot{Users: map[string]bool{}}
+	root := c.Cfg.Paths.ProjectRoot
+	owners, err := os.ReadDir(root)
+	if err != nil {
+		if c.Log != nil {
+			c.Log.Warn("扫描项目目录失败", "root", root, "error", err)
+		}
+		return snap
+	}
+	for _, oe := range owners {
+		if !oe.IsDir() || isInternalName(oe.Name()) {
+			continue
+		}
+		owner := oe.Name()
+		ownerDir := filepath.Join(root, owner)
+		repos, err := os.ReadDir(ownerDir)
+		if err != nil {
+			continue
+		}
+		anyBranch := false
+		for _, re := range repos {
+			if !re.IsDir() || isInternalName(re.Name()) {
+				continue
+			}
+			repo := re.Name()
+			repoDir := filepath.Join(ownerDir, repo)
+			branches, err := os.ReadDir(repoDir)
+			if err != nil {
+				continue
+			}
+			for _, be := range branches {
+				if !be.IsDir() || isInternalName(be.Name()) {
+					continue
+				}
+				branchKey := be.Name()
+				if err := model.ValidateBranchKey(branchKey); err != nil {
+					continue
+				}
+				branch, ok := model.DecodeBranchKey(branchKey)
+				if !ok {
+					continue
+				}
+				dir := filepath.Join(repoDir, branchKey)
+				push, err := readPushPayload(dir)
+				if err != nil {
+					if c.Log != nil {
+						c.Log.Warn("跳过无法读取 gitage.push.json 的分支", "path", dir, "error", err)
+					}
+					continue
+				}
+				st, err := os.Stat(dir)
+				if err != nil {
+					continue
+				}
+				item := model.ProjectItem{
+					Owner:     owner,
+					Repo:      repo,
+					Branch:    branch,
+					BranchKey: branchKey,
+					Push:      push,
+					Readme:    findReadme(dir),
+					UpdatedAt: updatedAtFromPush(push, st.ModTime().UTC()),
+				}
+				snap.Projects = append(snap.Projects, item)
+				anyBranch = true
+			}
+		}
+		if anyBranch {
+			snap.Users[owner] = true
+		}
+	}
+	return snap
+}
+
+func (c *ContentService) snapshot() *listingSnapshot {
+	if v, ok := c.Cache.Get("listing"); ok {
+		if s, ok := v.(*listingSnapshot); ok {
+			return s
+		}
+	}
+	snap := c.buildSnapshot()
+	c.Cache.Set("listing", snap, "global")
+	return snap
+}
+
+// RebuildIndex clears derived caches and re-scans.
+func (c *ContentService) RebuildIndex() (projects, branches int, err error) {
+	c.Cache.Clear()
+	c.Cache.Bump("global")
+	snap := c.snapshot()
+	projectsSet := map[string]bool{}
+	for _, p := range snap.Projects {
+		projectsSet[p.Owner+"/"+p.Repo] = true
+	}
+	return len(projectsSet), len(snap.Projects), nil
+}
+
+// ListProjects returns paginated project branch items.
+func (c *ContentService) ListProjects(user, sortBy string, page, pageSize int) ([]model.ProjectItem, int, error) {
+	snap := c.snapshot()
+	items := make([]model.ProjectItem, 0, len(snap.Projects))
+	for _, p := range snap.Projects {
+		if user != "" && p.Owner != user {
+			continue
+		}
+		items = append(items, p)
+	}
+	switch sortBy {
+	case "name":
+		sort.SliceStable(items, func(i, j int) bool {
+			a := strings.ToLower(items[i].Owner + "/" + items[i].Repo + "/" + items[i].Branch)
+			b := strings.ToLower(items[j].Owner + "/" + items[j].Repo + "/" + items[j].Branch)
+			return a < b
+		})
+	default: // updatedAt
+		sort.SliceStable(items, func(i, j int) bool {
+			if !items[i].UpdatedAt.Equal(items[j].UpdatedAt) {
+				return items[i].UpdatedAt.After(items[j].UpdatedAt)
+			}
+			return strings.ToLower(items[i].Owner+"/"+items[i].Repo) < strings.ToLower(items[j].Owner+"/"+items[j].Repo)
+		})
+	}
+	return paginate(items, page, pageSize)
+}
+
+func paginate[T any](items []T, page, pageSize int) ([]T, int, error) {
+	total := len(items)
+	if page < 1 {
+		page = 1
+	}
+	if pageSize <= 0 {
+		pageSize = 20
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	start := (page - 1) * pageSize
+	if start >= total {
+		return []T{}, total, nil
+	}
+	end := start + pageSize
+	if end > total {
+		end = total
+	}
+	return items[start:end], total, nil
+}
+
+// UserProjects returns project branch items for a user (404 if user has no projects).
+func (c *ContentService) UserProjects(user string, page, pageSize int) ([]model.ProjectItem, int, error) {
+	snap := c.snapshot()
+	if !snap.Users[user] {
+		return nil, 0, model.ErrNotFound("用户不存在")
+	}
+	items := make([]model.ProjectItem, 0)
+	for _, p := range snap.Projects {
+		if p.Owner == user {
+			items = append(items, p)
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if !items[i].UpdatedAt.Equal(items[j].UpdatedAt) {
+			return items[i].UpdatedAt.After(items[j].UpdatedAt)
+		}
+		return strings.ToLower(items[i].Repo+"/"+items[i].Branch) < strings.ToLower(items[j].Repo+"/"+items[j].Branch)
+	})
+	return paginate(items, page, pageSize)
+}
+
+// ---- Path validation helpers ----
+
+var reservedArtifactNames = map[string]bool{"gitage.config.json": true, "gitage.push.json": true}
+
+// ValidateContentRelPath validates a path relative to the content root.
+func ValidateContentRelPath(p string, allowEmpty bool) (string, error) {
+	p = strings.TrimSpace(p)
+	if strings.HasPrefix(p, "/") {
+		return "", model.ValidationField("path", "路径不能是绝对路径")
+	}
+	p = strings.TrimSuffix(p, "/")
+	if p == "" {
+		if allowEmpty {
+			return "", nil
+		}
+		return "", model.ValidationField("path", "路径不能为空")
+	}
+	if err := platform.ValidateRelPath(p, false); err != nil {
+		return "", err
+	}
+	if platform.IsDeniedInternalPath(p) {
+		return "", model.ValidationField("path", "禁止访问内部路径")
+	}
+	segments := strings.Split(p, "/")
+	for i, seg := range segments {
+		if strings.HasPrefix(seg, ".") {
+			if i == 0 && seg == ".assets" {
+				continue
+			}
+			return "", model.ValidationField("path", "禁止访问隐藏文件")
+		}
+		if reservedArtifactNames[seg] {
+			return "", model.ValidationField("path", "禁止访问内部配置文件")
+		}
+	}
+	return p, nil
+}
+
+func (c *ContentService) contentAbsFor(bi *branchInfo, rel string) (string, error) {
+	rel, err := ValidateContentRelPath(rel, true)
+	if err != nil {
+		return "", err
+	}
+	full := bi.ContentRoot
+	if rel != "" {
+		if full != "" {
+			full = full + "/" + rel
+		} else {
+			full = rel
+		}
+	}
+	if full == "" {
+		return bi.Dir, nil
+	}
+	return platform.SafeJoin(bi.Dir, full)
+}
+
+// ---- Tree ----
+
+// Tree lists a directory relative to the content root.
+func (c *ContentService) Tree(owner, repo, branchKey, relPath string) ([]model.TreeNode, error) {
+	bi, err := c.loadBranch(owner, repo, branchKey)
+	if err != nil {
+		return nil, err
+	}
+	rel, err := ValidateContentRelPath(relPath, true)
+	if err != nil {
+		return nil, err
+	}
+	full := bi.fullName()
+	cacheKey := "tree|" + full + "|" + rel
+	if v, ok := c.Cache.Get(cacheKey); ok {
+		if nodes, ok := v.([]model.TreeNode); ok {
+			return nodes, nil
+		}
+	}
+	unlock := c.Locks.RLock(full)
+	defer unlock()
+	abs, err := c.contentAbsFor(bi, rel)
+	if err != nil {
+		return nil, err
+	}
+	st, err := os.Stat(abs)
+	if err != nil || !st.IsDir() {
+		return nil, model.ErrNotFound("目录不存在")
+	}
+	entries, err := os.ReadDir(abs)
+	if err != nil {
+		return nil, err
+	}
+	var dirs, files []model.TreeNode
+	var filePaths []string
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, ".") || reservedArtifactNames[name] || isInternalName(name) {
+			continue
+		}
+		childRel := name
+		if rel != "" {
+			childRel = rel + "/" + name
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		// Skip symlinks for safety.
+		if info.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		if e.IsDir() {
+			dirs = append(dirs, model.TreeNode{
+				Name: name, Path: childRel, Type: "dir", PreviewType: model.PreviewDownload,
+			})
+			continue
+		}
+		ext := platform.ExtOf(name)
+		pt := platform.PreviewTypeOf(ext)
+		files = append(files, model.TreeNode{
+			Name:        name,
+			Path:        childRel,
+			Type:        "file",
+			Ext:         ext,
+			Size:        info.Size(),
+			IsImage:     platform.IsImageExt(ext),
+			IsSvg:       platform.IsSvgExt(ext),
+			PreviewType: pt,
+		})
+		filePaths = append(filePaths, childRel)
+	}
+	sort.SliceStable(dirs, func(i, j int) bool { return strings.ToLower(dirs[i].Name) < strings.ToLower(dirs[j].Name) })
+	sort.SliceStable(files, func(i, j int) bool { return strings.ToLower(files[i].Name) < strings.ToLower(files[j].Name) })
+	nodes := append(dirs, files...)
+	c.fillMeta(bi, nodes, filePaths)
+	c.Cache.Set(cacheKey, nodes, "branch:"+full)
+	return nodes, nil
+}
+
+// ---- Catalog ----
+
+// Catalog builds the markdown catalog tree for the content root.
+func (c *ContentService) Catalog(owner, repo, branchKey string) ([]model.CatalogNode, error) {
+	bi, err := c.loadBranch(owner, repo, branchKey)
+	if err != nil {
+		return nil, err
+	}
+	full := bi.fullName()
+	cacheKey := "catalog|" + full
+	if v, ok := c.Cache.Get(cacheKey); ok {
+		if nodes, ok := v.([]model.CatalogNode); ok {
+			return nodes, nil
+		}
+	}
+	unlock := c.Locks.RLock(full)
+	defer unlock()
+	if !platform.DirExists(bi.ContentAbs) {
+		return []model.CatalogNode{}, nil
+	}
+	counter := 0
+	nodes := c.buildCatalog(bi, bi.ContentAbs, "", 0, &counter)
+	if nodes == nil {
+		nodes = []model.CatalogNode{}
+	}
+	c.Cache.Set(cacheKey, nodes, "branch:"+full)
+	return nodes, nil
+}
+
+const catalogMaxNodes = 20000
+
+func (c *ContentService) buildCatalog(bi *branchInfo, dirAbs, relPrefix string, depth int, counter *int) []model.CatalogNode {
+	if depth > 32 || *counter > catalogMaxNodes {
+		return nil
+	}
+	entries, err := os.ReadDir(dirAbs)
+	if err != nil {
+		return nil
+	}
+	type rawItem struct {
+		name  string
+		isDir bool
+		ext   string
+		rel   string
+		abs   string
+	}
+	var dirEntries, fileEntries []rawItem
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".assets") || reservedArtifactNames[name] {
+			continue
+		}
+		rel := name
+		if relPrefix != "" {
+			rel = relPrefix + "/" + name
+		}
+		abs := filepath.Join(dirAbs, name)
+		if e.IsDir() {
+			dirEntries = append(dirEntries, rawItem{name: name, isDir: true, rel: rel, abs: abs})
+			continue
+		}
+		ext := platform.ExtOf(name)
+		if !platform.CatalogIncluded(ext) {
+			continue
+		}
+		fileEntries = append(fileEntries, rawItem{name: name, ext: ext, rel: rel, abs: abs})
+	}
+	sort.SliceStable(dirEntries, func(i, j int) bool { return strings.ToLower(dirEntries[i].name) < strings.ToLower(dirEntries[j].name) })
+	sort.SliceStable(fileEntries, func(i, j int) bool {
+		return strings.ToLower(fileEntries[i].name) < strings.ToLower(fileEntries[j].name)
+	})
+	var out []model.CatalogNode
+	var filePaths []string
+	var fileNodes []int
+	for _, d := range dirEntries {
+		children := c.buildCatalog(bi, d.abs, d.rel, depth+1, counter)
+		if len(children) == 0 {
+			continue
+		}
+		*counter++
+		out = append(out, model.CatalogNode{Type: "dir", Name: d.name, Children: children})
+	}
+	for _, f := range fileEntries {
+		*counter++
+		node := model.CatalogNode{Type: "file", Name: f.name, Ext: f.ext, File: encodeURIPath(f.rel)}
+		fileNodes = append(fileNodes, len(out))
+		filePaths = append(filePaths, f.rel)
+		out = append(out, node)
+	}
+	if len(filePaths) > 0 {
+		metas := c.resolveMeta(bi, filePaths)
+		for i, idx := range fileNodes {
+			pathKey := strings.TrimSpace(filePaths[i])
+			out[idx].Meta = metas[pathKey]
+		}
+	}
+	return out
+}
+
+// encodeURIPath mimics JS encodeURI for slash-separated relative paths: keeps '/', encodes spaces/unicode/#/?.
+func encodeURIPath(p string) string {
+	parts := strings.Split(p, "/")
+	for i, part := range parts {
+		parts[i] = uriEncodeSegment(part)
+	}
+	return strings.Join(parts, "/")
+}
+
+func uriEncodeSegment(s string) string {
+	const hexDigits = "0123456789ABCDEF"
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if isURIUnreserved(c) || strings.IndexByte(":@!$&'()*+,;=-._~", c) >= 0 {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('%')
+			b.WriteByte(hexDigits[c>>4])
+			b.WriteByte(hexDigits[c&0xf])
+		}
+	}
+	return b.String()
+}
+
+func isURIUnreserved(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+}
+
+// ---- File read ----
+
+// FileContentResponse is the JSON response for GET .../file.
+type FileContentResponse struct {
+	Path        string         `json:"path"`
+	Name        string         `json:"name"`
+	Ext         string         `json:"ext"`
+	Size        int64          `json:"size"`
+	PreviewType string         `json:"previewType"`
+	Meta        model.FileMeta `json:"meta"`
+	Encoding    string         `json:"encoding,omitempty"`
+	Content     string         `json:"content,omitempty"`
+	RawURL      string         `json:"rawUrl,omitempty"`
+}
+
+const maxTextFileSize = 5 << 20
+
+// ReadFile reads file metadata and (for text types) decoded content.
+func (c *ContentService) ReadFile(owner, repo, branchKey, relPath string) (*FileContentResponse, error) {
+	bi, err := c.loadBranch(owner, repo, branchKey)
+	if err != nil {
+		return nil, err
+	}
+	rel, err := ValidateContentRelPath(relPath, false)
+	if err != nil {
+		return nil, err
+	}
+	unlock := c.Locks.RLock(bi.fullName())
+	defer unlock()
+	abs, err := c.contentAbsFor(bi, rel)
+	if err != nil {
+		return nil, err
+	}
+	st, err := os.Stat(abs)
+	if err != nil || st.IsDir() {
+		return nil, model.ErrNotFound("文件不存在")
+	}
+	ext := platform.ExtOf(rel)
+	pt := platform.PreviewTypeOf(ext)
+	resp := &FileContentResponse{
+		Path:        rel,
+		Name:        path.Base(rel),
+		Ext:         ext,
+		Size:        st.Size(),
+		PreviewType: pt,
+	}
+	if platform.IsTextPreview(pt) {
+		if st.Size() > maxTextFileSize {
+			return nil, model.NewError(413, model.CodePayloadTooLarge, "文件过大，请通过 /raw 下载或直接查看")
+		}
+		data, err := os.ReadFile(abs)
+		if err != nil {
+			return nil, err
+		}
+		text, enc := platform.DecodeText(data)
+		resp.Content = text
+		resp.Encoding = enc
+		resp.Meta = c.resolveMeta(bi, []string{rel})[rel]
+		return resp, nil
+	}
+	resp.RawURL = "/raw/" + bi.Owner + "/" + bi.Repo + "/" + bi.BranchKey + "/" + encodeURIPath(rel)
+	resp.Meta = c.resolveMeta(bi, []string{rel})[rel]
+	return resp, nil
+}
+
+// ---- Deploy status ----
+
+// DeployStatus returns the current deploy state for a branch.
+func (c *ContentService) DeployStatus(owner, repo, branchKey string) model.DeployStatus {
+	if err := ValidateBranchParams(owner, repo, branchKey); err != nil {
+		return model.DeployStatus{State: "idle"}
+	}
+	task, err := c.Store.GetActiveTask(owner, repo, branchKey)
+	if err != nil || task == nil {
+		return model.DeployStatus{State: "idle"}
+	}
+	state := "queued"
+	if task.Status == model.TaskRunning {
+		state = "running"
+	}
+	return model.DeployStatus{State: state, Task: task}
+}
+
+// BranchExists reports whether a branch artifact directory exists.
+func (c *ContentService) BranchExists(owner, repo, branchKey string) bool {
+	if ValidateBranchParams(owner, repo, branchKey) != nil {
+		return false
+	}
+	return platform.DirExists(c.BranchDir(owner, repo, branchKey))
+}
+
+// ReadLock acquires the publish read lock for a branch and returns unlock.
+func (c *ContentService) ReadLock(owner, repo, branchKey string) func() {
+	return c.Locks.RLock(BranchFullName(owner, repo, branchKey))
+}
+
+// RawResolve describes the result of resolving a /raw request path.
+type RawResolve struct {
+	AbsPath     string
+	IsDir       bool
+	Rel         string // relative to content root ("" = root)
+	ContentRoot string
+}
+
+// ResolveRaw resolves a legacy /raw request path. If branchRootFile is true the path is resolved at the branch root (readme exception).
+func (c *ContentService) ResolveRaw(owner, repo, branchKey, rawPath string) (*RawResolve, error) {
+	bi, err := c.loadBranch(owner, repo, branchKey)
+	if err != nil {
+		return nil, err
+	}
+	p := strings.TrimPrefix(rawPath, "/")
+	// readme exception: branch-root readme.* file
+	lower := strings.ToLower(p)
+	if !strings.Contains(p, "/") && (lower == "readme.md" || lower == "readme.markdown" || lower == "readme.txt" || lower == "readme.text") {
+		abs, err := platform.SafeJoin(bi.Dir, p)
+		if err != nil {
+			return nil, model.ErrNotFound("文件不存在")
+		}
+		st, err := os.Stat(abs)
+		if err != nil || st.IsDir() {
+			return nil, model.ErrNotFound("文件不存在")
+		}
+		return &RawResolve{AbsPath: abs, IsDir: false, Rel: "", ContentRoot: bi.ContentRoot}, nil
+	}
+	rel, err := ValidateContentRelPath(p, true)
+	if err != nil {
+		return nil, model.ErrNotFound("文件不存在")
+	}
+	abs, err := c.contentAbsFor(bi, rel)
+	if err != nil {
+		return nil, model.ErrNotFound("文件不存在")
+	}
+	st, err := os.Stat(abs)
+	if err != nil {
+		return nil, model.ErrNotFound("文件不存在")
+	}
+	return &RawResolve{AbsPath: abs, IsDir: st.IsDir(), Rel: rel, ContentRoot: bi.ContentRoot}, nil
+}
+
+// HashFile computes a short content hash (used for tests/etag fallback).
+func HashFile(abs string) (string, error) {
+	data, err := os.ReadFile(abs)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:8]), nil
+}
+
+var _ fs.FileInfo

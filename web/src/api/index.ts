@@ -1,0 +1,132 @@
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from './client'
+import type {
+  AuditLog,
+  Binding,
+  BranchOverview,
+  CatalogNode,
+  Credential,
+  DeployStatus,
+  DeployTask,
+  FileContentResponse,
+  FileMeta,
+  ListResponse,
+  MetaInfo,
+  MetaItem,
+  ProjectItem,
+  ProviderInfo,
+  RecentItem,
+  TreeNode,
+  User,
+} from '@/types'
+
+// Public
+export const getMeta = () => apiGet<MetaInfo>('/meta')
+export const listProjects = (params: { user?: string; page?: number; pageSize?: number; sort?: string }) =>
+  apiGet<ListResponse<ProjectItem>>('/projects', params)
+export const listUserProjects = (user: string, params: { page?: number; pageSize?: number }) =>
+  apiGet<ListResponse<ProjectItem>>(`/users/${encodeURIComponent(user)}/projects`, params)
+export const getOverview = (owner: string, repo: string, branchKey: string) =>
+  apiGet<BranchOverview>(`/projects/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branchKey)}`)
+export const getTree = (owner: string, repo: string, branchKey: string, path = '') =>
+  apiGet<{ path: string; items: TreeNode[] }>(`/projects/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branchKey)}/tree`, { path })
+export const getCatalog = (owner: string, repo: string, branchKey: string) =>
+  apiGet<{ items: CatalogNode[] }>(`/projects/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branchKey)}/catalog`)
+export const readFile = (owner: string, repo: string, branchKey: string, path: string) =>
+  apiGet<FileContentResponse>(`/projects/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branchKey)}/file`, { path })
+export const getFileMeta = (owner: string, repo: string, branchKey: string, paths: string[]) =>
+  apiGet<{ items: MetaItem[] }>(`/projects/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branchKey)}/file-meta`, { paths: paths.join(',') })
+export const getDeployStatus = (owner: string, repo: string, branchKey: string) =>
+  apiGet<DeployStatus>(`/projects/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branchKey)}/deploy-status`)
+export const getRecentUpdates = (owner: string, repo: string, branchKey: string, limit = 50) =>
+  apiGet<{ items: RecentItem[] }>(`/projects/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branchKey)}/recent-updates`, { limit })
+
+// Auth
+export const getAuthProviders = () => apiGet<{ providers: ProviderInfo[]; initialized: boolean }>('/auth/providers')
+export const loginLocal = (username: string, password: string) => apiPost<{ user: User }>('/auth/login', { username, password })
+export const loginLdap = (username: string, password: string) => apiPost<{ user: User }>('/auth/login/ldap', { username, password })
+export const logoutApi = () => apiPost<void>('/auth/logout')
+export const getMe = () => apiGet<{ user: User }>('/auth/me')
+
+// Profile
+export const updateProfile = (data: { displayName?: string; email?: string }) => apiPatch<{ user: User }>('/me/profile', data)
+export const changePassword = (currentPassword: string, newPassword: string) => apiPut<void>('/me/password', { currentPassword, newPassword })
+export interface SessionItem {
+  id: string
+  current: boolean
+  createdAt: string
+  expiresAt: string
+  userAgent: string
+  ip: string
+}
+export const listSessions = () => apiGet<{ items: SessionItem[] }>('/me/sessions')
+export const deleteSession = (id: string) => apiDelete<void>(`/me/sessions/${encodeURIComponent(id)}`)
+export const deleteIdentity = (id: string) => apiDelete<void>(`/me/identities/${encodeURIComponent(id)}`)
+
+// Scoped resources: scope 'me' or 'admin'
+export type Scope = 'me' | 'admin'
+const scopeBase = (scope: Scope) => (scope === 'admin' ? '/admin' : '/me')
+
+export interface CredentialInput {
+  platform?: string
+  baseUrl?: string
+  authType?: string
+  username?: string
+  name?: string
+  secret?: string
+}
+export const listCredentials = (scope: Scope) => apiGet<{ items: Credential[]; total: number }>(`${scopeBase(scope)}/credentials`)
+export const createCredential = (scope: Scope, data: CredentialInput) => apiPost<Credential>(`${scopeBase(scope)}/credentials`, data)
+export const updateCredential = (scope: Scope, id: string, data: CredentialInput) =>
+  apiPut<Credential>(`${scopeBase(scope)}/credentials/${encodeURIComponent(id)}`, data)
+export const deleteCredential = (scope: Scope, id: string) => apiDelete<void>(`${scopeBase(scope)}/credentials/${encodeURIComponent(id)}`)
+export const testCredential = (scope: Scope, id: string) =>
+  apiPost<{ ok: boolean; message: string; username?: string }>(`${scopeBase(scope)}/credentials/${encodeURIComponent(id)}/test`)
+
+export interface BindingInput {
+  credentialId: string
+  owner: string
+  repo: string
+  branch: string
+  registerHook?: boolean
+}
+export const listBindings = (scope: Scope, params?: { owner?: string; repo?: string }) =>
+  apiGet<{ items: Binding[]; total: number }>(`${scopeBase(scope)}/repositories`, params)
+export const createBinding = (scope: Scope, data: BindingInput) => apiPost<Binding>(`${scopeBase(scope)}/repositories`, data)
+export const updateBinding = (scope: Scope, id: string, data: { credentialId?: string; branch?: string; enabled?: boolean }) =>
+  apiPut<Binding>(`${scopeBase(scope)}/repositories/${encodeURIComponent(id)}`, data)
+export const deleteBinding = (scope: Scope, id: string, deleteHook: boolean) =>
+  apiDelete<void>(`${scopeBase(scope)}/repositories/${encodeURIComponent(id)}`, { deleteHook })
+export const registerHook = (scope: Scope, id: string) =>
+  apiPost<Binding>(`${scopeBase(scope)}/repositories/${encodeURIComponent(id)}/hook`)
+export const deleteHook = (scope: Scope, id: string) => apiDelete<Binding>(`${scopeBase(scope)}/repositories/${encodeURIComponent(id)}/hook`)
+export const deployBinding = (scope: Scope, id: string) =>
+  apiPost<{ task: DeployTask }>(`${scopeBase(scope)}/repositories/${encodeURIComponent(id)}/deploy`)
+export const getBindingConfig = (scope: Scope, id: string) =>
+  apiGet<{ config: Record<string, unknown>; raw: string; source: string; parseError?: string }>(`${scopeBase(scope)}/repositories/${encodeURIComponent(id)}/config`)
+
+export const listDeployTasks = (scope: Scope, params: { status?: string; owner?: string; repo?: string; page?: number; pageSize?: number }) =>
+  apiGet<ListResponse<DeployTask>>(`${scopeBase(scope)}/deploy-tasks`, params)
+export const retryDeployTask = (scope: Scope, id: string) =>
+  apiPost<{ task: DeployTask }>(`${scopeBase(scope)}/deploy-tasks/${encodeURIComponent(id)}/retry`)
+
+// Admin
+export const adminListUsers = (params: { q?: string; page?: number; pageSize?: number }) =>
+  apiGet<ListResponse<User>>('/admin/users', params)
+export const adminCreateUser = (data: { username: string; password: string; displayName?: string; email?: string; role?: string }) =>
+  apiPost<User>('/admin/users', data)
+export const adminUpdateUser = (id: string, data: { displayName?: string; email?: string; role?: string; enabled?: boolean }) =>
+  apiPatch<User>(`/admin/users/${encodeURIComponent(id)}`, data)
+export const adminDeleteUser = (id: string) => apiDelete<void>(`/admin/users/${encodeURIComponent(id)}`)
+export const adminResetPassword = (id: string, newPassword: string) =>
+  apiPost<void>(`/admin/users/${encodeURIComponent(id)}/reset-password`, { newPassword })
+export const adminToggleUser = (id: string) => apiPost<User>(`/admin/users/${encodeURIComponent(id)}/toggle`)
+export const adminGetConfig = () => apiGet<Record<string, any>>('/admin/config')
+export const adminPatchConfig = (patch: Record<string, unknown>) => apiPatch<Record<string, any>>('/admin/config', patch)
+export const adminListAudit = (params: { action?: string; actor?: string; result?: string; page?: number; pageSize?: number }) =>
+  apiGet<ListResponse<AuditLog>>('/admin/audit-logs', params)
+export const adminExportAudit = (params: { action?: string; actor?: string; result?: string }) =>
+  apiGet<{ items: AuditLog[]; total: number }>('/admin/audit-logs/export', params)
+export const adminHealth = () => apiGet<Record<string, any>>('/admin/health')
+export const adminRebuildCache = () => apiPost<Record<string, any>>('/admin/cache/rebuild')
+
+export type { FileMeta }

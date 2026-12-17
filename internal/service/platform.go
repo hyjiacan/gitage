@@ -1,0 +1,675 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"gitage/internal/model"
+	"gitage/internal/platform"
+	"gitage/internal/store"
+)
+
+// PlatformService manages Git platform credentials, repository bindings, and hooks.
+type PlatformService struct {
+	Store *store.Store
+	Cfg   *platform.Config
+	Box   *platform.SecretBox
+	Log   *platform.Logger
+}
+
+func NewPlatformService(st *store.Store, cfg *platform.Config, box *platform.SecretBox, log *platform.Logger) *PlatformService {
+	return &PlatformService{Store: st, Cfg: cfg, Box: box, Log: log}
+}
+
+// CredentialInput is the request payload for creating/updating a credential.
+type CredentialInput struct {
+	Platform string `json:"platform"`
+	BaseURL  string `json:"baseUrl"`
+	AuthType string `json:"authType"`
+	Username string `json:"username"`
+	Name     string `json:"name"`
+	Secret   string `json:"secret"`
+}
+
+func validateCredentialInput(in *CredentialInput, isCreate bool) error {
+	if !model.ValidPlatform(in.Platform) {
+		return model.ValidationField("platform", "不支持的平台，允许 gitea/gogs/gitlab/github")
+	}
+	in.BaseURL = strings.TrimRight(strings.TrimSpace(in.BaseURL), "/")
+	if in.BaseURL == "" {
+		return model.ValidationField("baseUrl", "平台地址不能为空")
+	}
+	u, err := url.Parse(in.BaseURL)
+	if err != nil {
+		return model.ValidationField("baseUrl", "平台地址格式不正确")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme == "file" {
+		if u.Path == "" {
+			return model.ValidationField("baseUrl", "平台地址格式不正确")
+		}
+	} else if scheme != "http" && scheme != "https" {
+		return model.ValidationField("baseUrl", "平台地址仅支持 http/https（或 file:// 本地镜像）")
+	} else if u.Host == "" {
+		return model.ValidationField("baseUrl", "平台地址格式不正确")
+	}
+	if in.AuthType == "" {
+		in.AuthType = model.AuthToken
+	}
+	if !model.ValidAuthType(in.AuthType) {
+		return model.ValidationField("authType", "认证方式允许 token 或 basic")
+	}
+	if in.AuthType == model.AuthBasic && strings.TrimSpace(in.Username) == "" {
+		return model.ValidationField("username", "basic 认证必须填写用户名")
+	}
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" || len(in.Name) > 64 {
+		return model.ValidationField("name", "名称必填且不超过 64 个字符")
+	}
+	if isCreate && in.Secret == "" {
+		return model.ValidationField("secret", "密钥/Token 不能为空")
+	}
+	return nil
+}
+
+func (s *PlatformService) credentialView(c *model.PlatformCredential, ownerName string) *model.CredentialView {
+	v := &model.CredentialView{
+		ID:          c.ID,
+		Platform:    c.Platform,
+		BaseURL:     c.BaseURL,
+		AuthType:    c.AuthType,
+		Username:    c.Username,
+		Name:        c.Name,
+		OwnerUserID: c.OwnerUserID,
+		OwnerName:   ownerName,
+		CreatedAt:   c.CreatedAt,
+		UpdatedAt:   c.UpdatedAt,
+	}
+	if plain, err := s.Box.Decrypt(c.SecretEnc, c.ID, "secret"); err == nil {
+		v.SecretMasked, v.SecretLast4 = platform.MaskSecret(plain)
+	} else {
+		v.SecretMasked = "••••••••"
+	}
+	return v
+}
+
+// CreateCredential creates an encrypted credential owned by the actor.
+func (s *PlatformService) CreateCredential(actor *model.User, ip string, in CredentialInput) (*model.CredentialView, error) {
+	if err := validateCredentialInput(&in, true); err != nil {
+		return nil, err
+	}
+	if !s.Box.Enabled() {
+		return nil, model.ErrMasterKeyNeeded
+	}
+	id := platform.NewID("cred")
+	enc, err := s.Box.Encrypt(in.Secret, id, "secret")
+	if err != nil {
+		return nil, err
+	}
+	c := &model.PlatformCredential{
+		ID:          id,
+		Platform:    in.Platform,
+		BaseURL:     in.BaseURL,
+		AuthType:    in.AuthType,
+		Username:    strings.TrimSpace(in.Username),
+		SecretEnc:   enc,
+		Name:        in.Name,
+		OwnerUserID: actor.ID,
+	}
+	if err := s.Store.CreateCredential(c); err != nil {
+		writeAudit(s.Store, actor.ID, actor.Username, "credential.create", c.Name, "failure", ip, "")
+		return nil, err
+	}
+	writeAudit(s.Store, actor.ID, actor.Username, "credential.create", c.ID, "success", ip, c.Platform+" "+c.Name)
+	return s.credentialView(c, actor.Username), nil
+}
+
+func (s *PlatformService) canManageCredential(actor *model.User, c *model.PlatformCredential) bool {
+	return actor.Role == model.RoleAdmin || (c.OwnerUserID != "" && c.OwnerUserID == actor.ID)
+}
+
+// UpdateCredential updates a credential owned by actor (or any if admin).
+func (s *PlatformService) UpdateCredential(actor *model.User, ip, id string, in CredentialInput) (*model.CredentialView, error) {
+	c, err := s.Store.GetCredential(id)
+	if err != nil {
+		return nil, err
+	}
+	if c == nil {
+		return nil, model.ErrNotFound("凭据不存在")
+	}
+	if !s.canManageCredential(actor, c) {
+		return nil, model.ErrForbidden("无权修改该凭据")
+	}
+	if in.Platform == "" {
+		in.Platform = c.Platform
+	}
+	if in.BaseURL == "" {
+		in.BaseURL = c.BaseURL
+	}
+	if in.Name == "" {
+		in.Name = c.Name
+	}
+	if in.AuthType == "" {
+		in.AuthType = c.AuthType
+	}
+	if in.Username == "" {
+		in.Username = c.Username
+	}
+	// Allow keeping existing secret when left empty.
+	if err := validateCredentialInput(&in, false); err != nil {
+		return nil, err
+	}
+	c.Platform = in.Platform
+	c.BaseURL = in.BaseURL
+	c.AuthType = in.AuthType
+	c.Username = strings.TrimSpace(in.Username)
+	c.Name = in.Name
+	if in.Secret != "" {
+		if !s.Box.Enabled() {
+			return nil, model.ErrMasterKeyNeeded
+		}
+		enc, err := s.Box.Encrypt(in.Secret, c.ID, "secret")
+		if err != nil {
+			return nil, err
+		}
+		c.SecretEnc = enc
+	}
+	if err := s.Store.UpdateCredential(c); err != nil {
+		writeAudit(s.Store, actor.ID, actor.Username, "credential.update", c.ID, "failure", ip, "")
+		return nil, err
+	}
+	writeAudit(s.Store, actor.ID, actor.Username, "credential.update", c.ID, "success", ip, "")
+	ownerName := ""
+	if owner, _ := s.Store.GetUser(c.OwnerUserID); owner != nil {
+		ownerName = owner.Username
+	}
+	return s.credentialView(c, ownerName), nil
+}
+
+// DeleteCredential deletes a credential if unused.
+func (s *PlatformService) DeleteCredential(actor *model.User, ip, id string) error {
+	c, err := s.Store.GetCredential(id)
+	if err != nil {
+		return err
+	}
+	if c == nil {
+		return model.ErrNotFound("凭据不存在")
+	}
+	if !s.canManageCredential(actor, c) {
+		return model.ErrForbidden("无权删除该凭据")
+	}
+	if err := s.Store.DeleteCredential(id); err != nil {
+		writeAudit(s.Store, actor.ID, actor.Username, "credential.delete", id, "failure", ip, "")
+		return err
+	}
+	writeAudit(s.Store, actor.ID, actor.Username, "credential.delete", id, "success", ip, "")
+	return nil
+}
+
+// ListCredentials lists credentials visible to actor.
+func (s *PlatformService) ListCredentials(actor *model.User, all bool) ([]model.CredentialView, error) {
+	var ownerFilter string
+	if !(all && actor.Role == model.RoleAdmin) {
+		ownerFilter = actor.ID
+	}
+	views, err := s.Store.ListCredentials(ownerFilter)
+	if err != nil {
+		return nil, err
+	}
+	for i := range views {
+		if enc, _, _, _, _, err := s.Store.CredentialSecret(views[i].ID); err == nil && enc != "" {
+			if plain, err := s.Box.Decrypt(enc, views[i].ID, "secret"); err == nil {
+				views[i].SecretMasked, views[i].SecretLast4 = platform.MaskSecret(plain)
+			}
+		}
+	}
+	if views == nil {
+		views = []model.CredentialView{}
+	}
+	return views, nil
+}
+
+// GetCredentialForActor fetches a credential with ownership check.
+func (s *PlatformService) GetCredentialForActor(actor *model.User, id string) (*model.PlatformCredential, error) {
+	c, err := s.Store.GetCredential(id)
+	if err != nil {
+		return nil, err
+	}
+	if c == nil {
+		return nil, model.ErrNotFound("凭据不存在")
+	}
+	if !s.canManageCredential(actor, c) {
+		return nil, model.ErrForbidden("无权访问该凭据")
+	}
+	return c, nil
+}
+
+// credClient builds a HostClient from a stored credential.
+func (s *PlatformService) credClient(c *model.PlatformCredential) (*platform.HostClient, string, error) {
+	secret, err := s.Box.Decrypt(c.SecretEnc, c.ID, "secret")
+	if err != nil {
+		return nil, "", fmt.Errorf("解密凭据失败（请检查主密钥）: %w", err)
+	}
+	return platform.NewHostClient(c.Platform, c.BaseURL, c.AuthType, c.Username, secret), secret, nil
+}
+
+// TestCredential validates a stored credential against the platform API.
+func (s *PlatformService) TestCredential(actor *model.User, ip, id string) (map[string]any, error) {
+	c, err := s.Store.GetCredential(id)
+	if err != nil {
+		return nil, err
+	}
+	if c == nil {
+		return nil, model.ErrNotFound("凭据不存在")
+	}
+	if !s.canManageCredential(actor, c) {
+		return nil, model.ErrForbidden("无权访问该凭据")
+	}
+	client, _, err := s.credClient(c)
+	if err != nil {
+		return map[string]any{"ok": false, "message": err.Error()}, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	username, err := client.TestConnection(ctx)
+	if err != nil {
+		writeAudit(s.Store, actor.ID, actor.Username, "credential.test", c.ID, "failure", ip, "")
+		return map[string]any{"ok": false, "message": platform.RedactString(err.Error())}, nil
+	}
+	writeAudit(s.Store, actor.ID, actor.Username, "credential.test", c.ID, "success", ip, "")
+	return map[string]any{"ok": true, "message": "连接成功", "username": username}, nil
+}
+
+// ---- Bindings ----
+
+// BindingInput is the request payload for creating a binding.
+type BindingInput struct {
+	CredentialID string `json:"credentialId"`
+	Owner        string `json:"owner"`
+	Repo         string `json:"repo"`
+	Branch       string `json:"branch"`
+	RegisterHook bool   `json:"registerHook"`
+}
+
+// BindingUpdateInput updates mutable binding fields.
+type BindingUpdateInput struct {
+	CredentialID string `json:"credentialId"`
+	Branch       string `json:"branch"`
+	Enabled      *bool  `json:"enabled"`
+}
+
+func (s *PlatformService) canManageBinding(actor *model.User, b *model.RepositoryBinding) bool {
+	return actor.Role == model.RoleAdmin || (b.OwnerUserID != "" && b.OwnerUserID == actor.ID)
+}
+
+// CreateBinding creates a repository binding with a freshly generated webhook secret.
+func (s *PlatformService) CreateBinding(actor *model.User, ip string, in BindingInput, publicURL string) (*model.RepositoryBinding, string, error) {
+	in.Owner = strings.TrimSpace(in.Owner)
+	in.Repo = strings.TrimSpace(in.Repo)
+	in.Branch = strings.TrimSpace(in.Branch)
+	if in.CredentialID == "" {
+		return nil, "", model.ValidationField("credentialId", "必须选择平台凭据")
+	}
+	cred, err := s.GetCredentialForActor(actor, in.CredentialID)
+	if err != nil {
+		return nil, "", err
+	}
+	if !model.IsValidOwnerOrRepo(in.Owner) {
+		return nil, "", model.ValidationField("owner", "owner 格式非法（字母数字开头，仅含字母数字 . _ -）")
+	}
+	if !model.IsValidOwnerOrRepo(in.Repo) {
+		return nil, "", model.ValidationField("repo", "repo 格式非法（字母数字开头，仅含字母数字 . _ -）")
+	}
+	if in.Branch == "" {
+		in.Branch = "master"
+	}
+	if err := model.ValidateBranchName(in.Branch); err != nil {
+		return nil, "", err
+	}
+	if !s.Box.Enabled() {
+		return nil, "", model.ErrMasterKeyNeeded
+	}
+	bindingID := platform.NewID("bind")
+	secret, err := platform.RandomHex(32)
+	if err != nil {
+		return nil, "", err
+	}
+	secretEnc, err := s.Box.Encrypt(secret, bindingID, "webhook_secret")
+	if err != nil {
+		return nil, "", err
+	}
+	b := &model.RepositoryBinding{
+		ID:               bindingID,
+		CredentialID:     cred.ID,
+		Owner:            in.Owner,
+		Repo:             in.Repo,
+		Branch:           in.Branch,
+		BranchKey:        model.EncodeBranchKey(in.Branch),
+		WebhookSecretEnc: secretEnc,
+		Enabled:          true,
+		OwnerUserID:      actor.ID,
+	}
+	if err := s.Store.CreateBinding(b); err != nil {
+		writeAudit(s.Store, actor.ID, actor.Username, "repository.create", in.Owner+"/"+in.Repo, "failure", ip, "")
+		return nil, "", err
+	}
+	writeAudit(s.Store, actor.ID, actor.Username, "repository.create", b.ID, "success", ip, in.Owner+"/"+in.Repo+"@"+in.Branch)
+	if in.RegisterHook {
+		updated, hookSecret, err := s.RegisterHook(actor, ip, b.ID, publicURL)
+		if err != nil {
+			return b, "", err
+		}
+		return updated, hookSecret, nil
+	}
+	return b, "", nil
+}
+
+// GetBindingForActor loads a binding with ownership check.
+func (s *PlatformService) GetBindingForActor(actor *model.User, id string) (*model.RepositoryBinding, error) {
+	b, err := s.Store.GetBinding(id)
+	if err != nil {
+		return nil, err
+	}
+	if b == nil {
+		return nil, model.ErrNotFound("仓库绑定不存在")
+	}
+	if !s.canManageBinding(actor, b) {
+		return nil, model.ErrForbidden("无权访问该仓库绑定")
+	}
+	return b, nil
+}
+
+// ListBindings lists bindings visible to actor.
+func (s *PlatformService) ListBindings(actor *model.User, all bool, owner, repo string) ([]model.RepositoryBinding, error) {
+	var ownerFilter string
+	if !(all && actor.Role == model.RoleAdmin) {
+		ownerFilter = actor.ID
+	}
+	list, err := s.Store.ListBindings(ownerFilter, owner, repo)
+	if err != nil {
+		return nil, err
+	}
+	if list == nil {
+		list = []model.RepositoryBinding{}
+	}
+	return list, nil
+}
+
+// UpdateBinding updates branch/credential/enabled.
+func (s *PlatformService) UpdateBinding(actor *model.User, ip, id string, in BindingUpdateInput) (*model.RepositoryBinding, error) {
+	b, err := s.GetBindingForActor(actor, id)
+	if err != nil {
+		return nil, err
+	}
+	if in.CredentialID != "" && in.CredentialID != b.CredentialID {
+		cred, err := s.GetCredentialForActor(actor, in.CredentialID)
+		if err != nil {
+			return nil, err
+		}
+		b.CredentialID = cred.ID
+	}
+	if in.Branch != "" && in.Branch != b.Branch {
+		if err := model.ValidateBranchName(in.Branch); err != nil {
+			return nil, err
+		}
+		b.Branch = in.Branch
+		b.BranchKey = model.EncodeBranchKey(in.Branch)
+	}
+	if in.Enabled != nil {
+		b.Enabled = *in.Enabled
+	}
+	if err := s.Store.UpdateBinding(b); err != nil {
+		return nil, err
+	}
+	writeAudit(s.Store, actor.ID, actor.Username, "repository.update", b.ID, "success", ip, "")
+	return s.Store.GetBinding(id)
+}
+
+// DeleteBinding removes a binding, optionally deleting the platform hook first.
+func (s *PlatformService) DeleteBinding(actor *model.User, ip, id string, deleteHook bool) error {
+	b, err := s.GetBindingForActor(actor, id)
+	if err != nil {
+		return err
+	}
+	if deleteHook && b.WebhookID != "" {
+		if err := s.deletePlatformHook(b); err != nil {
+			writeAudit(s.Store, actor.ID, actor.Username, "hook.delete", b.ID, "failure", ip, "")
+			return model.NewError(502, model.CodeInternal, "删除平台 Hook 失败: "+platform.RedactString(err.Error()))
+		}
+	}
+	if err := s.Store.DeleteBinding(b.ID); err != nil {
+		return err
+	}
+	writeAudit(s.Store, actor.ID, actor.Username, "repository.delete", b.ID, "success", ip, "")
+	return nil
+}
+
+func (s *PlatformService) deletePlatformHook(b *model.RepositoryBinding) error {
+	cred, err := s.Store.GetCredential(b.CredentialID)
+	if err != nil {
+		return err
+	}
+	if cred == nil {
+		return errors.New("凭据不存在")
+	}
+	client, _, err := s.credClient(cred)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return client.DeleteHook(ctx, b.Owner, b.Repo, b.WebhookID)
+}
+
+func hookPublicURL(s *PlatformService, override string) string {
+	if override != "" {
+		return strings.TrimRight(override, "/")
+	}
+	return strings.TrimRight(s.Cfg.Server.PublicURL, "/")
+}
+
+// RegisterHook idempotently creates or updates the platform hook for a binding.
+// It returns the updated binding and the plaintext webhook secret (shown once).
+func (s *PlatformService) RegisterHook(actor *model.User, ip, id, publicURLOverride string) (*model.RepositoryBinding, string, error) {
+	b, err := s.GetBindingForActor(actor, id)
+	if err != nil {
+		return nil, "", err
+	}
+	if !s.Box.Enabled() {
+		return nil, "", model.ErrMasterKeyNeeded
+	}
+	publicURL := hookPublicURL(s, publicURLOverride)
+	if publicURL == "" {
+		return nil, "", model.NewError(412, model.CodePreconditionFailed, "未配置 server.public_url，无法确定 Webhook 回调地址")
+	}
+	hookURL := publicURL + "/hook/"
+	var secret string
+	if b.WebhookSecretEnc != "" {
+		secret, err = s.Box.Decrypt(b.WebhookSecretEnc, b.ID, "webhook_secret")
+		if err != nil {
+			return nil, "", fmt.Errorf("解密 Webhook Secret 失败: %w", err)
+		}
+	}
+	if secret == "" {
+		secret, err = platform.RandomHex(32)
+		if err != nil {
+			return nil, "", err
+		}
+		enc, err := s.Box.Encrypt(secret, b.ID, "webhook_secret")
+		if err != nil {
+			return nil, "", err
+		}
+		b.WebhookSecretEnc = enc
+	}
+	cred, err := s.Store.GetCredential(b.CredentialID)
+	if err != nil {
+		return nil, "", err
+	}
+	if cred == nil {
+		return nil, "", model.ErrNotFound("凭据不存在")
+	}
+	client, _, err := s.credClient(cred)
+	if err != nil {
+		return nil, "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	platformHookURL := hookURL
+	if cred.Platform == model.PlatformGogs {
+		platformHookURL = hookURL + "?secret=" + secret
+	}
+	hooks, err := client.ListHooks(ctx, b.Owner, b.Repo)
+	if err != nil {
+		writeAudit(s.Store, actor.ID, actor.Username, "hook.register", b.ID, "failure", ip, "")
+		return nil, "", model.NewError(502, model.CodeInternal, "列出平台 Hook 失败: "+platform.RedactString(err.Error(), secret))
+	}
+	existingID := ""
+	want := platform.NormalizeHookURL(hookURL)
+	for _, h := range hooks {
+		if platform.NormalizeHookURL(h.URL) == want {
+			existingID = h.ID
+			break
+		}
+	}
+	hookID := existingID
+	if existingID != "" {
+		if err := client.UpdateHook(ctx, b.Owner, b.Repo, existingID, platformHookURL, secret, []string{"push", "create"}); err != nil {
+			writeAudit(s.Store, actor.ID, actor.Username, "hook.register", b.ID, "failure", ip, "")
+			return nil, "", model.NewError(502, model.CodeInternal, "更新平台 Hook 失败: "+platform.RedactString(err.Error(), secret))
+		}
+	} else {
+		hookID, err = client.CreateHook(ctx, b.Owner, b.Repo, platformHookURL, secret, []string{"push", "create"})
+		if err != nil {
+			writeAudit(s.Store, actor.ID, actor.Username, "hook.register", b.ID, "failure", ip, "")
+			return nil, "", model.NewError(502, model.CodeInternal, "创建平台 Hook 失败: "+platform.RedactString(err.Error(), secret))
+		}
+		if hookID == "" {
+			// Some platforms don't return the id; re-list to find it.
+			if hooks2, err2 := client.ListHooks(ctx, b.Owner, b.Repo); err2 == nil {
+				for _, h := range hooks2 {
+					if platform.NormalizeHookURL(h.URL) == want {
+						hookID = h.ID
+						break
+					}
+				}
+			}
+		}
+	}
+	b.HookURL = hookURL
+	b.WebhookID = hookID
+	if err := s.Store.UpdateBinding(b); err != nil {
+		return nil, "", err
+	}
+	writeAudit(s.Store, actor.ID, actor.Username, "hook.register", b.ID, "success", ip, "hookId="+hookID)
+	updated, err := s.Store.GetBinding(b.ID)
+	if err != nil {
+		return nil, "", err
+	}
+	return updated, secret, nil
+}
+
+// DeleteHook removes the platform hook for a binding and clears hook metadata.
+func (s *PlatformService) DeleteHook(actor *model.User, ip, id string) (*model.RepositoryBinding, error) {
+	b, err := s.GetBindingForActor(actor, id)
+	if err != nil {
+		return nil, err
+	}
+	if b.WebhookID != "" {
+		if err := s.deletePlatformHook(b); err != nil {
+			writeAudit(s.Store, actor.ID, actor.Username, "hook.delete", b.ID, "failure", ip, "")
+			return nil, model.NewError(502, model.CodeInternal, "删除平台 Hook 失败: "+platform.RedactString(err.Error()))
+		}
+	}
+	b.WebhookID = ""
+	b.HookURL = ""
+	if err := s.Store.UpdateBinding(b); err != nil {
+		return nil, err
+	}
+	writeAudit(s.Store, actor.ID, actor.Username, "hook.delete", b.ID, "success", ip, "")
+	return s.Store.GetBinding(b.ID)
+}
+
+// ReadBindingConfig returns the gitage.config.json for a binding without modification.
+func (s *PlatformService) ReadBindingConfig(actor *model.User, id string) (map[string]any, error) {
+	b, err := s.GetBindingForActor(actor, id)
+	if err != nil {
+		return nil, err
+	}
+	raw, source, err := s.readConfigFromDisk(b)
+	if err != nil {
+		return nil, err
+	}
+	if raw == nil {
+		// Try platform API.
+		if cred, cerr := s.Store.GetCredential(b.CredentialID); cerr == nil && cred != nil {
+			if client, _, cerr2 := s.credClient(cred); cerr2 == nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				if data, ferr := client.GetFile(ctx, b.Owner, b.Repo, b.Branch, "gitage.config.json"); ferr == nil {
+					raw = data
+					source = "platform"
+				}
+			}
+		}
+	}
+	var cfg model.BranchConfig
+	if raw != nil {
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			return map[string]any{"config": model.BranchConfig{}, "raw": string(raw), "source": source, "parseError": err.Error()}, nil
+		}
+	} else {
+		source = "default"
+	}
+	return map[string]any{"config": cfg, "raw": string(raw), "source": source}, nil
+}
+
+func (s *PlatformService) readConfigFromDisk(b *model.RepositoryBinding) ([]byte, string, error) {
+	p := filepath.Join(s.Cfg.Paths.ProjectRoot, b.Owner, b.Repo, b.BranchKey, "gitage.config.json")
+	data, err := os.ReadFile(p)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, "", nil
+		}
+		return nil, "", err
+	}
+	return data, "deployed", nil
+}
+
+// BindingSecret returns the plaintext webhook secret for a binding (used by webhook verification).
+func (s *PlatformService) BindingSecret(b *model.RepositoryBinding) (string, error) {
+	if b.WebhookSecretEnc == "" {
+		return "", errors.New("binding has no webhook secret")
+	}
+	if !s.Box.Enabled() {
+		return "", model.ErrMasterKeyNeeded
+	}
+	return s.Box.Decrypt(b.WebhookSecretEnc, b.ID, "webhook_secret")
+}
+
+// HostClientForBinding builds a platform client for a binding.
+func (s *PlatformService) HostClientForBinding(b *model.RepositoryBinding) (*platform.HostClient, error) {
+	cred, err := s.Store.GetCredential(b.CredentialID)
+	if err != nil {
+		return nil, err
+	}
+	if cred == nil {
+		return nil, errors.New("credential not found")
+	}
+	client, _, err := s.credClient(cred)
+	return client, err
+}
+
+// CredentialPlainSecret decrypts a credential secret (internal use: git auth).
+func (s *PlatformService) CredentialPlainSecret(cred *model.PlatformCredential) (string, error) {
+	if !s.Box.Enabled() {
+		return "", model.ErrMasterKeyNeeded
+	}
+	return s.Box.Decrypt(cred.SecretEnc, cred.ID, "secret")
+}

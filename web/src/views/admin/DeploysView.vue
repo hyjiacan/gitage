@@ -1,0 +1,198 @@
+<template>
+  <div>
+    <div class="admin-view-head">
+      <div>
+        <h1 class="page-title">{{ scope === 'admin' ? '全部部署任务' : '我的部署任务' }}</h1>
+        <p class="page-subtitle">Webhook 与手动触发的部署任务状态。失败任务可重试，失败时线上保留上一成功版本。</p>
+      </div>
+      <div class="actions-row">
+        <el-switch v-model="autoRefresh" active-text="自动刷新" />
+        <el-button :loading="loading" @click="load">刷新</el-button>
+      </div>
+    </div>
+
+    <div class="inline-form">
+      <el-select v-model="statusFilter" clearable placeholder="全部状态" style="width: 150px" @change="reloadFirst">
+        <el-option label="排队中" value="queued" />
+        <el-option label="执行中" value="running" />
+        <el-option label="成功" value="success" />
+        <el-option label="失败" value="failed" />
+      </el-select>
+      <template v-if="scope === 'admin'">
+        <el-input v-model="ownerFilter" clearable placeholder="owner" style="width: 150px" @keyup.enter="reloadFirst" @clear="reloadFirst" />
+        <el-input v-model="repoFilter" clearable placeholder="repo" style="width: 150px" @keyup.enter="reloadFirst" @clear="reloadFirst" />
+        <el-button @click="reloadFirst">筛选</el-button>
+      </template>
+    </div>
+
+    <div v-if="error" class="error-alert">
+      <span>{{ error }}</span>
+      <el-button size="small" @click="load">重试</el-button>
+    </div>
+
+    <div v-if="loading && items.length === 0" class="loading-block">正在加载部署任务…</div>
+    <EmptyState v-else-if="items.length === 0" title="没有部署任务" description="推送代码触发 Webhook 或手动部署后会在这里出现任务记录。" />
+    <div v-else class="table-wrap">
+      <el-table :data="items" style="width: 100%">
+        <el-table-column label="仓库 / 分支" min-width="170">
+          <template #default="{ row }">
+            <span class="mono-text">{{ row.owner }}/{{ row.repo }}</span>
+            <div class="faint mono-text">{{ row.branch }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="事件" width="86">
+          <template #default="{ row }">{{ eventLabel(row.event) }}</template>
+        </el-table-column>
+        <el-table-column label="引用" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }"><span class="mono-text">{{ row.ref }}</span></template>
+        </el-table-column>
+        <el-table-column label="状态" width="110">
+          <template #default="{ row }">
+            <span class="status-pill" :class="`status-${row.status}`"><span class="dot"></span>{{ statusLabel(row.status) }}</span>
+            <div v-if="row.attempt > 0" class="faint">重试 {{ row.attempt }} 次</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="提交" width="100">
+          <template #default="{ row }"><span class="mono-text faint">{{ row.commitAfter ? row.commitAfter.slice(0, 7) : '—' }}</span></template>
+        </el-table-column>
+        <el-table-column label="创建时间" width="160">
+          <template #default="{ row }"><RelativeTime :date="row.createdAt" /></template>
+        </el-table-column>
+        <el-table-column label="结束时间" width="160">
+          <template #default="{ row }"><RelativeTime :date="row.finishedAt" /></template>
+        </el-table-column>
+        <el-table-column label="错误信息" min-width="200">
+          <template #default="{ row }">
+            <span v-if="row.error" class="error-text" :title="row.error">{{ row.error }}</span>
+            <span v-else class="faint">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="100" fixed="right">
+          <template #default="{ row }">
+            <el-button v-if="row.status === 'failed'" size="small" :loading="retryingId === row.id" @click="retry(row)">重试</el-button>
+            <span v-else class="faint">—</span>
+          </template>
+        </el-table-column>
+      </el-table>
+    </div>
+
+    <div class="pager">
+      <el-pagination v-model:current-page="page" :page-size="pageSize" :total="total" layout="prev, pager, next, total" background @current-change="load" />
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import type { DeployTask } from '@/types'
+import type { Scope } from '@/api'
+import { listDeployTasks, retryDeployTask } from '@/api'
+import { errorMessage } from '@/api/client'
+import EmptyState from '@/components/EmptyState.vue'
+import RelativeTime from '@/components/RelativeTime.vue'
+
+const props = defineProps<{ scope: Scope }>()
+
+const items = ref<DeployTask[]>([])
+const total = ref(0)
+const page = ref(1)
+const pageSize = 20
+const loading = ref(true)
+const error = ref('')
+const statusFilter = ref('')
+const ownerFilter = ref('')
+const repoFilter = ref('')
+const autoRefresh = ref(false)
+const retryingId = ref('')
+let timer: number | null = null
+
+function statusLabel(s: string): string {
+  return { queued: '排队中', running: '执行中', success: '成功', failed: '失败' }[s] || s
+}
+
+function eventLabel(e: string): string {
+  return { push: 'push', tag: 'tag', manual: '手动' }[e] || e
+}
+
+async function load(silent = false) {
+  if (!silent) loading.value = true
+  error.value = ''
+  try {
+    const res = await listDeployTasks(props.scope, {
+      page: page.value,
+      pageSize,
+      status: statusFilter.value || undefined,
+      owner: props.scope === 'admin' ? ownerFilter.value.trim() || undefined : undefined,
+      repo: props.scope === 'admin' ? repoFilter.value.trim() || undefined : undefined,
+    })
+    items.value = res.items
+    total.value = res.total
+  } catch (e) {
+    if (!silent) error.value = errorMessage(e)
+  } finally {
+    loading.value = false
+  }
+}
+
+function reloadFirst() {
+  page.value = 1
+  load()
+}
+
+async function retry(row: DeployTask) {
+  retryingId.value = row.id
+  try {
+    await retryDeployTask(props.scope, row.id)
+    ElMessage.success('已重新入队，稍后自动执行')
+    await load(true)
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  } finally {
+    retryingId.value = ''
+  }
+}
+
+function startTimer() {
+  if (timer !== null) return
+  timer = window.setInterval(() => {
+    if (document.visibilityState === 'visible') load(true)
+  }, 4000)
+}
+
+function stopTimer() {
+  if (timer !== null) {
+    window.clearInterval(timer)
+    timer = null
+  }
+}
+
+watch(autoRefresh, (v) => (v ? startTimer() : stopTimer()))
+watch(() => props.scope, () => {
+  page.value = 1
+  statusFilter.value = ''
+  ownerFilter.value = ''
+  repoFilter.value = ''
+  load()
+})
+
+onMounted(() => load())
+onBeforeUnmount(stopTimer)
+</script>
+
+<style scoped>
+.pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+.error-text {
+  display: block;
+  max-width: 300px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--danger);
+  font-size: 12.5px;
+}
+</style>

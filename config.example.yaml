@@ -1,0 +1,82 @@
+# Gitage 配置文件示例（复制为 config.yaml 后按需修改）
+# 所有相对路径相对本配置文件所在目录；可用 GITAGE_ 环境变量覆盖（如 GITAGE_SERVER_PORT、GITAGE_SECURITY_MASTER_KEY）。
+
+site:
+  name: Gitage
+  description: Git 驱动的内网静态站点与文档服务
+
+server:
+  host: 0.0.0.0
+  port: 1997
+  # 对外访问地址（必须与浏览器访问的 origin 一致，用于 CSRF 校验、Webhook 回调地址与外部登录回调）
+  # 例如 http://gitage.example.com 或 https://gitage.example.com
+  public_url: ""
+
+paths:
+  project_root: projects      # 内容真值：projects/<owner>/<repo>/<branchKey>/
+  checkout_root: repos        # git 工作区
+  log_dir: logs
+  data_dir: data
+
+database:
+  # 留空 => <data_dir>/gitage.db
+  path: ""
+
+log:
+  level: info                 # debug | info | warn | error
+  file: true                  # true 时同时写入 <log_dir>/gitage.log（轮转）
+
+preview:
+  # kkFileView 地址；留空时 Office/Visio/XMind/PPT 仅提供下载
+  kkfileview_url: ""
+
+security:
+  # 主密钥：用于 AES-256-GCM 加密 Git 平台 Token 与 Webhook Secret。
+  # 也可通过 GITAGE_MASTER_KEY 或 GITAGE_SECURITY_MASTER_KEY 提供；存在加密数据时必须配置（fail-closed）。
+  # 支持 64 位 hex、base64 编码的 32 字节密钥或任意口令（经 SHA-256 派生）。
+  master_key: ""
+  # Session Cookie 的 Secure 属性。对外 HTTPS 部署请保持 true；纯 HTTP 内网部署请显式改为 false。
+  cookie_secure: true
+  session_ttl_hours: 168
+  login_rate_limit: 10        # 每 5 分钟每个 (IP+用户名) 允许的失败次数
+
+auth:
+  local:
+    enabled: true             # 管理员通过 `gitage init-admin` 创建，无默认密码
+  oidc:
+    enabled: false
+    issuer_url: ""
+    client_id: ""
+    client_secret: ""
+    scopes: ["openid", "profile", "email"]
+    allowed_email_domains: [] # 非空且邮箱域匹配时自动创建普通用户；不会自动关联已有账号
+  oauth2:
+    enabled: false
+    auth_url: ""
+    token_url: ""
+    userinfo_url: ""
+    client_id: ""
+    client_secret: ""
+    username_field: "login"
+    email_field: "email"
+    display_name_field: "name"
+    allowed_email_domains: []
+  ldap:
+    enabled: false
+    url: ""                   # 必须 ldaps:// 或配合 start_tls: true
+    start_tls: true
+    bind_dn: ""
+    bind_password: ""
+    base_dn: ""
+    user_filter: "(uid=%s)"
+    display_name_attr: "displayName"
+    email_attr: "mail"
+    allowed_email_domains: []
+
+deploy:
+  max_concurrent: 3           # 跨仓库并发上限；同一 owner/repo 始终串行
+
+file_info:
+  mode: indexed               # off | lazy | indexed（默认 indexed）
+  initial_scan_days: 365      # indexed 模式首次索引的时间范围
+  initial_scan_max_commits: 1000

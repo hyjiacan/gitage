@@ -1,0 +1,238 @@
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"time"
+
+	"gitage/internal/model"
+)
+
+const credCols = `c.id, c.platform, c.base_url, c.auth_type, c.username, c.secret_enc, c.name, COALESCE(c.owner_user_id,''), c.created_at, c.updated_at`
+
+func scanCredential(scanner interface{ Scan(...any) error }, withOwner bool) (*model.CredentialView, error) {
+	var cv model.CredentialView
+	var created, updated, secretEnc string
+	var ownerName sql.NullString
+	dest := []any{&cv.ID, &cv.Platform, &cv.BaseURL, &cv.AuthType, &cv.Username, &secretEnc, &cv.Name, &cv.OwnerUserID, &created, &updated}
+	if withOwner {
+		dest = append(dest, &ownerName)
+	}
+	if err := scanner.Scan(dest...); err != nil {
+		return nil, err
+	}
+	cv.CreatedAt = parseTimeStr(created)
+	cv.UpdatedAt = parseTimeStr(updated)
+	if ownerName.Valid {
+		cv.OwnerName = ownerName.String
+	}
+	return &cv, nil
+}
+
+// CreateCredential inserts a credential (with encrypted secret).
+func (s *Store) CreateCredential(c *model.PlatformCredential) error {
+	now := time.Now().UTC()
+	if c.CreatedAt.IsZero() {
+		c.CreatedAt = now
+	}
+	c.UpdatedAt = now
+	_, err := s.DB.Exec(`INSERT INTO platform_credential (id, platform, base_url, auth_type, username, secret_enc, name, owner_user_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		c.ID, c.Platform, c.BaseURL, c.AuthType, c.Username, c.SecretEnc, c.Name, nullableString(c.OwnerUserID), timeStr(c.CreatedAt), timeStr(c.UpdatedAt))
+	if err != nil && isUniqueErr(err) {
+		return model.ErrConflict("同名凭据已存在（平台 + 地址 + 名称）")
+	}
+	return err
+}
+
+func nullableString(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+// GetCredential returns the full credential (including encrypted secret) by id.
+func (s *Store) GetCredential(id string) (*model.PlatformCredential, error) {
+	var c model.PlatformCredential
+	var owner sql.NullString
+	var created, updated string
+	err := s.DB.QueryRow(`SELECT id, platform, base_url, auth_type, username, secret_enc, name, owner_user_id, created_at, updated_at FROM platform_credential WHERE id = ?`, id).
+		Scan(&c.ID, &c.Platform, &c.BaseURL, &c.AuthType, &c.Username, &c.SecretEnc, &c.Name, &owner, &created, &updated)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	c.OwnerUserID = owner.String
+	c.CreatedAt = parseTimeStr(created)
+	c.UpdatedAt = parseTimeStr(updated)
+	return &c, nil
+}
+
+// UpdateCredential updates a credential.
+func (s *Store) UpdateCredential(c *model.PlatformCredential) error {
+	c.UpdatedAt = time.Now().UTC()
+	_, err := s.DB.Exec(`UPDATE platform_credential SET platform=?, base_url=?, auth_type=?, username=?, secret_enc=?, name=?, updated_at=? WHERE id=?`,
+		c.Platform, c.BaseURL, c.AuthType, c.Username, c.SecretEnc, c.Name, timeStr(c.UpdatedAt), c.ID)
+	if err != nil && isUniqueErr(err) {
+		return model.ErrConflict("同名凭据已存在（平台 + 地址 + 名称）")
+	}
+	return err
+}
+
+// DeleteCredential deletes a credential if it has no bindings.
+func (s *Store) DeleteCredential(id string) error {
+	var n int
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM repository_binding WHERE credential_id = ?`, id).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return model.ErrConflict("该凭据仍被仓库绑定使用，请先解绑仓库")
+	}
+	_, err := s.DB.Exec(`DELETE FROM platform_credential WHERE id = ?`, id)
+	return err
+}
+
+// ListCredentials returns credentials (masked views); if ownerID != "" filters by owner.
+func (s *Store) ListCredentials(ownerID string) ([]model.CredentialView, error) {
+	q := `SELECT ` + credCols + `, u.username FROM platform_credential c LEFT JOIN admin_user u ON u.id = c.owner_user_id`
+	args := []any{}
+	if ownerID != "" {
+		q += ` WHERE c.owner_user_id = ?`
+		args = append(args, ownerID)
+	}
+	q += ` ORDER BY c.created_at ASC`
+	rows, err := s.DB.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.CredentialView
+	for rows.Next() {
+		cv, err := scanCredential(rows, true)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *cv)
+	}
+	return out, rows.Err()
+}
+
+// CredentialSecret loads the encrypted secret for a credential.
+func (s *Store) CredentialSecret(id string) (secretEnc string, platform, baseURL, authType, username string, err error) {
+	err = s.DB.QueryRow(`SELECT secret_enc, platform, base_url, auth_type, username FROM platform_credential WHERE id = ?`, id).
+		Scan(&secretEnc, &platform, &baseURL, &authType, &username)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", "", "", "", nil
+	}
+	return
+}
+
+// ---- Repository bindings ----
+
+const bindingCols = `b.id, b.credential_id, COALESCE(c.name,''), COALESCE(c.platform,''), b.owner, b.repo, b.branch, b.branch_key, b.webhook_secret_enc, b.hook_url, b.webhook_id, b.enabled, COALESCE(b.owner_user_id,''), b.created_at, b.updated_at`
+
+func scanBinding(scanner interface{ Scan(...any) error }) (*model.RepositoryBinding, error) {
+	var b model.RepositoryBinding
+	var enabled int
+	var created, updated string
+	err := scanner.Scan(&b.ID, &b.CredentialID, &b.CredentialName, &b.Platform, &b.Owner, &b.Repo, &b.Branch, &b.BranchKey, &b.WebhookSecretEnc, &b.HookURL, &b.WebhookID, &enabled, &b.OwnerUserID, &created, &updated)
+	if err != nil {
+		return nil, err
+	}
+	b.Enabled = enabled != 0
+	b.CreatedAt = parseTimeStr(created)
+	b.UpdatedAt = parseTimeStr(updated)
+	return &b, nil
+}
+
+const bindingSelect = `SELECT ` + bindingCols + ` FROM repository_binding b LEFT JOIN platform_credential c ON c.id = b.credential_id`
+
+// CreateBinding inserts a binding.
+func (s *Store) CreateBinding(b *model.RepositoryBinding) error {
+	now := time.Now().UTC()
+	if b.CreatedAt.IsZero() {
+		b.CreatedAt = now
+	}
+	b.UpdatedAt = now
+	enabled := 0
+	if b.Enabled {
+		enabled = 1
+	}
+	_, err := s.DB.Exec(`INSERT INTO repository_binding (id, credential_id, owner, repo, branch, branch_key, webhook_secret_enc, hook_url, webhook_id, enabled, owner_user_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		b.ID, b.CredentialID, b.Owner, b.Repo, b.Branch, b.BranchKey, b.WebhookSecretEnc, b.HookURL, b.WebhookID, enabled, nullableString(b.OwnerUserID), timeStr(b.CreatedAt), timeStr(b.UpdatedAt))
+	if err != nil && isUniqueErr(err) {
+		return model.ErrConflict("该仓库分支已绑定")
+	}
+	return err
+}
+
+// GetBinding loads a binding with credential joins.
+func (s *Store) GetBinding(id string) (*model.RepositoryBinding, error) {
+	row := s.DB.QueryRow(bindingSelect+` WHERE b.id = ?`, id)
+	b, err := scanBinding(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return b, err
+}
+
+// UpdateBinding updates mutable binding fields.
+func (s *Store) UpdateBinding(b *model.RepositoryBinding) error {
+	b.UpdatedAt = time.Now().UTC()
+	enabled := 0
+	if b.Enabled {
+		enabled = 1
+	}
+	_, err := s.DB.Exec(`UPDATE repository_binding SET credential_id=?, owner=?, repo=?, branch=?, branch_key=?, webhook_secret_enc=?, hook_url=?, webhook_id=?, enabled=?, updated_at=? WHERE id=?`,
+		b.CredentialID, b.Owner, b.Repo, b.Branch, b.BranchKey, b.WebhookSecretEnc, b.HookURL, b.WebhookID, enabled, timeStr(b.UpdatedAt), b.ID)
+	if err != nil && isUniqueErr(err) {
+		return model.ErrConflict("该仓库分支已绑定")
+	}
+	return err
+}
+
+// DeleteBinding deletes a binding (tasks cascade).
+func (s *Store) DeleteBinding(id string) error {
+	_, err := s.DB.Exec(`DELETE FROM repository_binding WHERE id = ?`, id)
+	return err
+}
+
+// ListBindings lists bindings; ownerID != "" filters by owner; optional owner/repo filters.
+func (s *Store) ListBindings(ownerID, owner, repo string) ([]model.RepositoryBinding, error) {
+	q := bindingSelect + ` WHERE 1=1`
+	args := []any{}
+	if ownerID != "" {
+		q += ` AND b.owner_user_id = ?`
+		args = append(args, ownerID)
+	}
+	if owner != "" {
+		q += ` AND b.owner = ?`
+		args = append(args, owner)
+	}
+	if repo != "" {
+		q += ` AND b.repo = ?`
+		args = append(args, repo)
+	}
+	q += ` ORDER BY b.created_at ASC`
+	rows, err := s.DB.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.RepositoryBinding
+	for rows.Next() {
+		b, err := scanBinding(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *b)
+	}
+	return out, rows.Err()
+}
+
+// ListBindingsByRepo returns all bindings for owner/repo (used by webhook resolution).
+func (s *Store) ListBindingsByRepo(owner, repo string) ([]model.RepositoryBinding, error) {
+	return s.ListBindings("", owner, repo)
+}

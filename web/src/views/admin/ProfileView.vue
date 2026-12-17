@@ -1,0 +1,223 @@
+<template>
+  <div>
+    <div class="admin-view-head">
+      <div>
+        <h1 class="page-title">个人资料</h1>
+        <p class="page-subtitle">管理账号资料、密码、外部身份绑定与登录会话。</p>
+      </div>
+    </div>
+
+    <div class="admin-section">
+      <h2>基本信息</h2>
+      <el-form label-width="110px" style="max-width: 480px" @submit.prevent>
+        <el-form-item label="用户名">
+          <el-input :model-value="auth.user?.username" disabled />
+        </el-form-item>
+        <el-form-item label="角色">
+          <el-input :model-value="auth.user?.role === 'admin' ? '管理员' : '普通用户'" disabled />
+        </el-form-item>
+        <el-form-item label="显示名称">
+          <el-input v-model="profileForm.displayName" maxlength="100" placeholder="显示名称" />
+        </el-form-item>
+        <el-form-item label="邮箱">
+          <el-input v-model="profileForm.email" maxlength="200" placeholder="name@example.com" />
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" :loading="savingProfile" @click="saveProfile">保存资料</el-button>
+        </el-form-item>
+      </el-form>
+    </div>
+
+    <div class="admin-section">
+      <h2>修改密码</h2>
+      <el-form label-width="110px" style="max-width: 480px" @submit.prevent>
+        <el-form-item label="当前密码">
+          <el-input v-model="pwdForm.currentPassword" type="password" show-password autocomplete="current-password" />
+        </el-form-item>
+        <el-form-item label="新密码">
+          <el-input v-model="pwdForm.newPassword" type="password" show-password autocomplete="new-password" placeholder="至少 8 位" />
+        </el-form-item>
+        <el-form-item label="确认新密码">
+          <el-input v-model="pwdForm.confirmPassword" type="password" show-password autocomplete="new-password" />
+        </el-form-item>
+        <el-form-item>
+          <el-button :loading="savingPwd" @click="savePassword">修改密码</el-button>
+          <span class="faint" style="margin-left: 8px">修改后其他会话将被注销</span>
+        </el-form-item>
+      </el-form>
+    </div>
+
+    <div class="admin-section">
+      <h2>外部身份绑定</h2>
+      <p v-if="!auth.user?.identities || auth.user.identities.length === 0" class="hint">当前没有绑定任何外部身份（OIDC / OAuth2 / LDAP）。</p>
+      <div v-else class="table-wrap">
+        <el-table :data="auth.user.identities" style="width: 100%">
+          <el-table-column prop="provider" label="提供方" width="110" />
+          <el-table-column prop="subject" label="Subject" min-width="220" show-overflow-tooltip />
+          <el-table-column prop="email" label="邮箱" min-width="180" show-overflow-tooltip />
+          <el-table-column prop="displayName" label="显示名称" min-width="140" />
+          <el-table-column label="操作" width="110">
+            <template #default="{ row }">
+              <el-button size="small" type="danger" link @click="removeIdentity(row.id)">解绑</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </div>
+
+    <div class="admin-section">
+      <div class="section-head-row">
+        <h2>我的会话</h2>
+        <el-button size="small" @click="loadSessions">刷新</el-button>
+      </div>
+      <div v-if="sessionsLoading" class="loading-block">加载会话中…</div>
+      <div v-else-if="sessions.length === 0" class="hint">没有活动会话。</div>
+      <div v-else class="table-wrap">
+        <el-table :data="sessions" style="width: 100%">
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }">
+              <span v-if="row.current" class="badge badge-24h">当前会话</span>
+              <span v-else class="faint">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="登录时间" width="170">
+            <template #default="{ row }">{{ absoluteTime(row.createdAt) }}</template>
+          </el-table-column>
+          <el-table-column label="过期时间" width="170">
+            <template #default="{ row }">{{ absoluteTime(row.expiresAt) }}</template>
+          </el-table-column>
+          <el-table-column prop="ip" label="IP" width="140" />
+          <el-table-column prop="userAgent" label="User-Agent" min-width="220" show-overflow-tooltip />
+          <el-table-column label="操作" width="100">
+            <template #default="{ row }">
+              <el-button size="small" type="danger" link @click="revokeSession(row)">注销</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { onMounted, reactive, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { useAuthStore } from '@/stores/auth'
+import { errorMessage } from '@/api/client'
+import { changePassword, deleteIdentity, deleteSession, listSessions, updateProfile, type SessionItem } from '@/api'
+import { absoluteTime } from '@/utils/time'
+
+const auth = useAuthStore()
+
+const profileForm = reactive({ displayName: '', email: '' })
+const savingProfile = ref(false)
+const pwdForm = reactive({ currentPassword: '', newPassword: '', confirmPassword: '' })
+const savingPwd = ref(false)
+
+const sessions = ref<SessionItem[]>([])
+const sessionsLoading = ref(false)
+
+watch(
+  () => auth.user,
+  (u) => {
+    if (u) {
+      profileForm.displayName = u.displayName || ''
+      profileForm.email = u.email || ''
+    }
+  },
+  { immediate: true },
+)
+
+async function saveProfile() {
+  savingProfile.value = true
+  try {
+    await updateProfile({ displayName: profileForm.displayName, email: profileForm.email })
+    await auth.fetchMe(true)
+    ElMessage.success('资料已保存')
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  } finally {
+    savingProfile.value = false
+  }
+}
+
+async function savePassword() {
+  if (!pwdForm.newPassword || pwdForm.newPassword.length < 8) {
+    ElMessage.warning('新密码至少 8 位')
+    return
+  }
+  if (pwdForm.newPassword !== pwdForm.confirmPassword) {
+    ElMessage.warning('两次输入的新密码不一致')
+    return
+  }
+  savingPwd.value = true
+  try {
+    await changePassword(pwdForm.currentPassword, pwdForm.newPassword)
+    ElMessage.success('密码已修改，其他会话已注销')
+    pwdForm.currentPassword = ''
+    pwdForm.newPassword = ''
+    pwdForm.confirmPassword = ''
+    loadSessions()
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  } finally {
+    savingPwd.value = false
+  }
+}
+
+async function removeIdentity(id: string) {
+  try {
+    await ElMessageBox.confirm('解绑后该外部账号将无法直接登录此本地账号，确认解绑？', '解绑外部身份', { type: 'warning' })
+  } catch {
+    return
+  }
+  try {
+    await deleteIdentity(id)
+    await auth.fetchMe(true)
+    ElMessage.success('已解绑')
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  }
+}
+
+async function loadSessions() {
+  sessionsLoading.value = true
+  try {
+    const res = await listSessions()
+    sessions.value = res.items
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  } finally {
+    sessionsLoading.value = false
+  }
+}
+
+async function revokeSession(row: SessionItem) {
+  try {
+    await ElMessageBox.confirm('确认注销该会话？', '注销会话', { type: 'warning' })
+  } catch {
+    return
+  }
+  try {
+    await deleteSession(row.id)
+    ElMessage.success('会话已注销')
+    await loadSessions()
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  }
+}
+
+onMounted(loadSessions)
+</script>
+
+<style scoped>
+.section-head-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.section-head-row h2 {
+  margin: 0;
+}
+</style>

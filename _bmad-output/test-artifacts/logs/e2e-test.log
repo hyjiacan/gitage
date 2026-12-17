@@ -1,0 +1,15 @@
+yarn run v1.22.22
+$ node support/prepare.mjs
+管理员已创建: id=usr_09ad2a746eb134532a9d username=admin
+E2E fixtures prepared in D:\gitage\e2e\.run
+$ playwright test
+
+Running 4 tests using 1 worker
+
+  ✓  1 tests\gitage.spec.ts:30:1 › 1. 公开站点：首页、项目列表、用户页与文档渲染 (4.6s)
+  ✓  2 tests\gitage.spec.ts:107:1 › 2. 目录浏览、文件元信息与预览分流 (1.9s)
+  ✓  3 tests\gitage.spec.ts:204:1 › 3. 管理后台：登录、凭据、仓库 Hook、手动部署与发布验证 (9.1s)
+  ✓  4 tests\gitage.spec.ts:324:1 › 4. 系统管理、审计、响应式与错误页 (3.7s)
+
+  4 passed (27.2s)
+Done in 41.86s.
