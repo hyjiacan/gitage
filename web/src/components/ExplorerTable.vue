@@ -210,11 +210,14 @@ function fileBadge(item: TreeNode): string {
 .explorer-table tbody tr:last-child td {
   border-bottom: none;
 }
+.explorer-table tbody tr.recent {
+  background: var(--update-24h-soft);
+}
 .explorer-table tbody tr:hover {
   background: #f7f7f5;
 }
-.explorer-table tbody tr.recent {
-  box-shadow: inset 2px 0 0 var(--update-24h);
+.explorer-table tbody tr.recent:hover {
+  background: var(--update-24h-soft);
 }
 .name-btn {
   appearance: none;
@@ -310,7 +313,8 @@ function fileBadge(item: TreeNode): string {
   gap: 6px;
 }
 .grid-card.recent {
-  border-left: 3px solid var(--update-24h);
+  background: var(--update-24h-soft);
+  border-color: #f2d4ad;
 }
 .grid-main {
   appearance: none;
