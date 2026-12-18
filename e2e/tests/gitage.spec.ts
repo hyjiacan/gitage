@@ -377,12 +377,12 @@ test('4. 系统管理、审计、响应式与错误页', async ({ page }) => {
   await expect(page.getByText('用户已更新')).toBeVisible()
   await expect(page.locator('.el-table__row', { hasText: 'e2euser' })).toContainText('E2E User Edited')
 
-  // 系统设置：主密钥/安全状态、运行期配置与外部身份认证
+  // 系统设置：运行期配置与外部身份认证（只读运行状态移至系统状态页）
   await page.getByRole('link', { name: '系统设置' }).click()
   await expect(page).toHaveURL(/\/manage\/system\/settings$/)
   await expect(page.locator('h1.page-title')).toHaveText('系统设置')
   await expect(page).toHaveTitle(/系统设置 · 管理 · Gitage/)
-  await expect(page.locator('.admin-section', { hasText: '安全与认证' })).toContainText('已配置')
+  await expect(page.locator('.admin-section', { hasText: '安全与认证' })).toHaveCount(0)
   await expect(page.locator('.admin-section', { hasText: '外部身份认证' })).toBeVisible()
   await expect(page.getByText('密钥类字段为只写')).toBeVisible()
   const siteNameInput = page.locator('.el-form-item', { hasText: '站点名称' }).locator('input')
@@ -403,7 +403,7 @@ test('4. 系统管理、审计、响应式与错误页', async ({ page }) => {
   await expect(page.locator('h1.page-title')).toHaveText('系统设置')
 
   // 系统状态：健康、进程、分维度资源占用与缓存重建
-  await page.getByRole('link', { name: '系统状态' }).click()
+  await page.locator('.side-nav').getByRole('link', { name: '系统状态' }).click()
   await expect(page).toHaveURL(/\/manage\/system\/status$/)
   await expect(page.locator('h1.page-title')).toHaveText('系统状态')
   await expect(page).toHaveTitle(/系统状态 · 管理 · Gitage/)
@@ -411,6 +411,11 @@ test('4. 系统管理、审计、响应式与错误页', async ({ page }) => {
   await expect(healthSection).toContainText('ok')
   await expect(healthSection).toContainText('进程资源')
   await expect(healthSection).toContainText('CPU 使用率')
+  // 运行参数、路径、安全与认证、部署/日志信息在系统状态页展示
+  await expect(page.locator('.admin-section', { hasText: '站点与服务' })).toContainText('监听地址')
+  await expect(page.locator('.admin-section', { hasText: '路径（只读）' })).toContainText('SQLite 数据库')
+  await expect(page.locator('.admin-section', { hasText: '安全与认证' })).toContainText('已配置')
+  await expect(page.locator('.admin-section', { hasText: '部署与文件元信息' })).toContainText('file_info.mode')
   const usageSection = page.locator('.admin-section', { hasText: '本地数据占用' })
   await expect(usageSection).toContainText('本程序运行数据合计')
   await expect(usageSection.locator('.total-value')).toHaveText(/\d+(\.\d+)?\s*(B|KB|MB|GB)/)

@@ -3,7 +3,7 @@
     <div class="admin-view-head">
       <div>
         <h1 class="page-title">系统设置</h1>
-        <p class="page-subtitle">运行期可修改站点信息、预览地址与外部身份认证配置；路径等只读展示（来自配置文件与环境变量）。</p>
+        <p class="page-subtitle">运行期可修改站点信息、预览地址与外部身份认证配置；运行参数、路径与安全状态请查看 <router-link to="/manage/system/status">系统状态</router-link>。</p>
       </div>
       <el-button :loading="loading" @click="loadAll">刷新</el-button>
     </div>
@@ -187,71 +187,6 @@
           <div class="faint">
             基于对外地址（server.publicUrl）{{ config.server?.publicUrl ? '' : '；当前未配置 PUBLIC_URL，暂以浏览器当前地址展示' }}。
           </div>
-        </div>
-      </div>
-
-      <div class="config-grid">
-        <div class="admin-section">
-          <h2>站点与服务</h2>
-          <table class="kv-table">
-            <tr><th>监听地址</th><td class="mono-text">{{ config.server?.host }}:{{ config.server?.port }}</td></tr>
-            <tr><th>对外地址 (PUBLIC_URL)</th><td class="mono-text">{{ config.server?.publicUrl || '未配置（Webhook 注册与外部登录回调需要配置）' }}</td></tr>
-          </table>
-        </div>
-
-        <div class="admin-section">
-          <h2>路径（只读）</h2>
-          <table class="kv-table">
-            <tr>
-              <th>projects</th>
-              <td class="mono-text">{{ config.paths?.projectRoot }} <span class="badge" :class="config.paths?.writable?.projectRoot ? 'badge-7d' : 'badge-24h'">{{ config.paths?.writable?.projectRoot ? '可写' : '不可写' }}</span></td>
-            </tr>
-            <tr>
-              <th>repos（工作区）</th>
-              <td class="mono-text">{{ config.paths?.checkoutRoot }} <span class="badge" :class="config.paths?.writable?.checkoutRoot ? 'badge-7d' : 'badge-24h'">{{ config.paths?.writable?.checkoutRoot ? '可写' : '不可写' }}</span></td>
-            </tr>
-            <tr><th>logs</th><td class="mono-text">{{ config.paths?.logDir }}</td></tr>
-            <tr><th>data</th><td class="mono-text">{{ config.paths?.dataDir }}</td></tr>
-            <tr><th>SQLite 数据库</th><td class="mono-text">{{ config.paths?.database }}</td></tr>
-          </table>
-        </div>
-
-        <div class="admin-section">
-          <h2>安全与认证</h2>
-          <table class="kv-table">
-            <tr>
-              <th>主密钥</th>
-              <td>
-                <span class="badge" :class="config.security?.masterKeyConfigured ? 'badge-7d' : 'badge-24h'">{{ config.security?.masterKeyConfigured ? '已配置' : '未配置' }}</span>
-                <span v-if="config.security?.masterKeyId" class="faint mono-text" style="margin-left: 6px">key_id={{ config.security.masterKeyId }}</span>
-              </td>
-            </tr>
-            <tr><th>Cookie Secure</th><td>{{ config.security?.cookieSecure ? '开启' : '关闭' }}</td></tr>
-            <tr><th>会话有效期</th><td>{{ config.security?.sessionTtlHours }} 小时</td></tr>
-            <tr><th>登录限流</th><td>每 5 分钟 {{ config.security?.loginRateLimit }} 次失败</td></tr>
-            <tr><th>本地登录</th><td>{{ config.auth?.local?.enabled ? '启用' : '禁用' }}</td></tr>
-            <tr>
-              <th>本地注册</th>
-              <td>
-                <span class="badge" :class="config.auth?.local?.registrationEnabled ? 'badge-7d' : ''" :style="config.auth?.local?.registrationEnabled ? undefined : 'background: var(--surface-muted); color: var(--text-muted)'">
-                  {{ config.auth?.local?.registrationEnabled ? '启用' : '禁用' }}
-                </span>
-              </td>
-            </tr>
-            <tr><th>OIDC</th><td>{{ config.auth?.oidc?.enabled ? `启用 · ${config.auth.oidc.issuerUrl}` : '未启用' }}</td></tr>
-            <tr><th>OAuth2</th><td>{{ config.auth?.oauth2?.enabled ? '启用' : '未启用' }}</td></tr>
-            <tr><th>LDAP</th><td>{{ config.auth?.ldap?.enabled ? `启用 · ${config.auth.ldap.url}` : '未启用' }}</td></tr>
-          </table>
-        </div>
-
-        <div class="admin-section">
-          <h2>部署与文件元信息</h2>
-          <table class="kv-table">
-            <tr><th>部署并发上限</th><td>{{ config.deploy?.maxConcurrent }}</td></tr>
-            <tr><th>file_info.mode</th><td class="mono-text">{{ config.fileInfo?.mode }} <span class="faint">（off | lazy | indexed）</span></td></tr>
-            <tr><th>首次索引范围</th><td>最近 {{ config.fileInfo?.initialScanDays }} 天 / 最多 {{ config.fileInfo?.initialScanMaxCommits }} 个提交</td></tr>
-            <tr><th>日志级别 / 文件</th><td>{{ config.log?.level }} / {{ config.log?.file ? '写入文件' : '仅 stdout' }}</td></tr>
-          </table>
         </div>
       </div>
     </template>
@@ -532,15 +467,6 @@ onMounted(loadAll)
 </script>
 
 <style scoped>
-.config-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
-  gap: 16px;
-  margin-bottom: 16px;
-}
-.config-grid .admin-section {
-  margin-bottom: 0;
-}
 .section-head-row {
   display: flex;
   justify-content: space-between;
@@ -592,9 +518,6 @@ onMounted(loadAll)
   font-size: 12px;
 }
 @media (max-width: 767px) {
-  .config-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .section-head-row {
     align-items: flex-start;
   }

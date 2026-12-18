@@ -7,13 +7,18 @@
       </div>
       <div class="actions-row">
         <span v-if="healthUpdatedAt" class="faint">最近刷新 {{ healthUpdatedAt }}</span>
-        <el-button :loading="healthLoading" @click="loadHealth">刷新健康状态</el-button>
+        <el-button :loading="healthLoading" @click="refreshAll">刷新健康状态</el-button>
       </div>
     </div>
 
     <div v-if="healthError" class="error-alert">
       <span>健康状态加载失败：{{ healthError }}</span>
       <el-button size="small" @click="loadHealth">重试</el-button>
+    </div>
+
+    <div v-if="configError" class="error-alert">
+      <span>系统信息加载失败：{{ configError }}</span>
+      <el-button size="small" @click="loadConfig">重试</el-button>
     </div>
 
     <div v-if="!health && healthLoading" class="loading-block">正在加载系统状态…</div>
@@ -67,6 +72,71 @@
               <span class="metric-value">{{ formatNumber(health.process?.numGC) }}</span>
             </div>
           </div>
+        </div>
+      </div>
+
+      <div v-if="config" class="config-grid">
+        <div class="admin-section">
+          <h2>站点与服务</h2>
+          <table class="kv-table">
+            <tr><th>监听地址</th><td class="mono-text">{{ config.server?.host }}:{{ config.server?.port }}</td></tr>
+            <tr><th>对外地址 (PUBLIC_URL)</th><td class="mono-text">{{ config.server?.publicUrl || '未配置（Webhook 注册与外部登录回调需要配置）' }}</td></tr>
+          </table>
+        </div>
+
+        <div class="admin-section">
+          <h2>路径（只读）</h2>
+          <table class="kv-table">
+            <tr>
+              <th>projects</th>
+              <td class="mono-text">{{ config.paths?.projectRoot }} <span class="badge" :class="config.paths?.writable?.projectRoot ? 'badge-7d' : 'badge-24h'">{{ config.paths?.writable?.projectRoot ? '可写' : '不可写' }}</span></td>
+            </tr>
+            <tr>
+              <th>repos（工作区）</th>
+              <td class="mono-text">{{ config.paths?.checkoutRoot }} <span class="badge" :class="config.paths?.writable?.checkoutRoot ? 'badge-7d' : 'badge-24h'">{{ config.paths?.writable?.checkoutRoot ? '可写' : '不可写' }}</span></td>
+            </tr>
+            <tr><th>logs</th><td class="mono-text">{{ config.paths?.logDir }}</td></tr>
+            <tr><th>data</th><td class="mono-text">{{ config.paths?.dataDir }}</td></tr>
+            <tr><th>SQLite 数据库</th><td class="mono-text">{{ config.paths?.database }}</td></tr>
+          </table>
+        </div>
+
+        <div class="admin-section">
+          <h2>安全与认证</h2>
+          <table class="kv-table">
+            <tr>
+              <th>主密钥</th>
+              <td>
+                <span class="badge" :class="config.security?.masterKeyConfigured ? 'badge-7d' : 'badge-24h'">{{ config.security?.masterKeyConfigured ? '已配置' : '未配置' }}</span>
+                <span v-if="config.security?.masterKeyId" class="faint mono-text" style="margin-left: 6px">key_id={{ config.security.masterKeyId }}</span>
+              </td>
+            </tr>
+            <tr><th>Cookie Secure</th><td>{{ config.security?.cookieSecure ? '开启' : '关闭' }}</td></tr>
+            <tr><th>会话有效期</th><td>{{ config.security?.sessionTtlHours }} 小时</td></tr>
+            <tr><th>登录限流</th><td>每 5 分钟 {{ config.security?.loginRateLimit }} 次失败</td></tr>
+            <tr><th>本地登录</th><td>{{ config.auth?.local?.enabled ? '启用' : '禁用' }}</td></tr>
+            <tr>
+              <th>本地注册</th>
+              <td>
+                <span class="badge" :class="config.auth?.local?.registrationEnabled ? 'badge-7d' : ''" :style="config.auth?.local?.registrationEnabled ? undefined : 'background: var(--surface-muted); color: var(--text-muted)'">
+                  {{ config.auth?.local?.registrationEnabled ? '启用' : '禁用' }}
+                </span>
+              </td>
+            </tr>
+            <tr><th>OIDC</th><td>{{ config.auth?.oidc?.enabled ? `启用 · ${config.auth.oidc.issuerUrl}` : '未启用' }}</td></tr>
+            <tr><th>OAuth2</th><td>{{ config.auth?.oauth2?.enabled ? '启用' : '未启用' }}</td></tr>
+            <tr><th>LDAP</th><td>{{ config.auth?.ldap?.enabled ? `启用 · ${config.auth.ldap.url}` : '未启用' }}</td></tr>
+          </table>
+        </div>
+
+        <div class="admin-section">
+          <h2>部署与文件元信息</h2>
+          <table class="kv-table">
+            <tr><th>部署并发上限</th><td>{{ config.deploy?.maxConcurrent }}</td></tr>
+            <tr><th>file_info.mode</th><td class="mono-text">{{ config.fileInfo?.mode }} <span class="faint">（off | lazy | indexed）</span></td></tr>
+            <tr><th>首次索引范围</th><td>最近 {{ config.fileInfo?.initialScanDays }} 天 / 最多 {{ config.fileInfo?.initialScanMaxCommits }} 个提交</td></tr>
+            <tr><th>日志级别 / 文件</th><td>{{ config.log?.level }} / {{ config.log?.file ? '写入文件' : '仅 stdout' }}</td></tr>
+          </table>
         </div>
       </div>
 
@@ -143,13 +213,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { adminHealth, adminRebuildCache } from '@/api'
+import { adminGetConfig, adminHealth, adminRebuildCache } from '@/api'
 import { errorMessage } from '@/api/client'
 import type { DiskDirMetrics, DiskFilesystemMetrics, HealthResponse } from '@/types'
 
 const health = ref<HealthResponse | null>(null)
 const healthLoading = ref(false)
 const healthError = ref('')
+const config = ref<Record<string, any> | null>(null)
+const configError = ref('')
 const rebuilding = ref(false)
 const healthUpdatedAt = ref('')
 
@@ -275,6 +347,19 @@ async function loadHealth() {
   }
 }
 
+async function loadConfig() {
+  configError.value = ''
+  try {
+    config.value = await adminGetConfig()
+  } catch (e) {
+    configError.value = errorMessage(e)
+  }
+}
+
+async function refreshAll() {
+  await Promise.all([loadHealth(), loadConfig()])
+}
+
 async function rebuild() {
   rebuilding.value = true
   try {
@@ -288,10 +373,19 @@ async function rebuild() {
   }
 }
 
-onMounted(loadHealth)
+onMounted(refreshAll)
 </script>
 
 <style scoped>
+.config-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.config-grid .admin-section {
+  margin-bottom: 0;
+}
 .section-head-row {
   display: flex;
   justify-content: space-between;
@@ -447,6 +541,9 @@ onMounted(loadHealth)
   margin-bottom: 8px;
 }
 @media (max-width: 767px) {
+  .config-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .disk-grid {
     grid-template-columns: minmax(0, 1fr);
   }
