@@ -309,6 +309,20 @@ pre,
   font-size: 13.5px;
 }
 
+.warning-alert {
+  border: 1px solid #f0d5a8;
+  background: var(--update-24h-soft);
+  color: var(--update-24h);
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 .loading-block {
   padding: 40px 0;
   text-align: center;

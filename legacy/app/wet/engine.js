@@ -236,7 +236,7 @@ ${children}
         case TAGS.TREE:
           return this.renderTemplateTag(node, await this.renderTree(node, context))
         case TAGS.CHILDREN:
-          return this.renderTemplateTag(node, this.prepareTreeChildren(node, context))
+          return this.renderTemplateTag(node, await this.prepareTreeChildren(node, context))
         case TAGS.INCLUDE:
           return this.renderTemplateTag(node, await this.renderInclude(node, context))
         case TAGS.HTML:
@@ -275,7 +275,7 @@ ${children}
         case TAGS.TREE:
           return this.renderTemplateTag(node, await this.renderTree(processedNode, context))
         case TAGS.CHILDREN:
-          return this.renderTemplateTag(node, this.prepareTreeChildren(processedNode, context))
+          return this.renderTemplateTag(node, await this.prepareTreeChildren(processedNode, context))
         case TAGS.INCLUDE:
           return this.renderTemplateTag(node, await this.renderInclude(processedNode, context))
         case TAGS.HTML:
@@ -912,12 +912,14 @@ ${children}
     let result = runner.getExpressionValue(context, expression)
 
     // 给否则条件设置值
-    const nextNode = node.findNextSiblingWithTag([TAGS.ELSE, TAGS.ELIF])
+    // 使用findNextSiblingWithTag来正确处理嵌套情况
+    const nextNode = node.findNextSiblingWithTag([TAGS.ELSE, TAGS.ELIF]);
     if (nextNode) {
-      // 如果当前条件为true，设置当前节点的__prev_condition_result__为true，这样else块就不会被渲染
-      // 如果当前条件为false，保持当前节点的__prev_condition_result__不变
+      // 如果当前条件为true，设置当前节点的__condition_result__为true，这样else块就不会被渲染
+      // 如果当前条件为false，保持当前节点的__condition_result__不变
       if (result) {
-        node.__prev_condition_result__ = true;
+        // 使用唯一的标识符来避免嵌套冲突
+        node.__condition_result__ = true;
       }
     }
 
@@ -943,8 +945,8 @@ ${children}
       throw new Error(`Missing attribute "on" for ${TAGS.ELIF}`)
     }
 
-    // 检查前面是否有条件语句
-    const prevNode = node.findPreviousSiblingWithTag([TAGS.IF, TAGS.ELIF])
+    // 检查前面是否有条件语句（在同一层级内查找）
+    const prevNode = this.findPreviousSiblingInSameLevel(node, [TAGS.IF, TAGS.ELIF])
     const hasPrevCondition = !!prevNode
 
     if (!hasPrevCondition) {
@@ -955,8 +957,8 @@ ${children}
   }
 
   async renderElse(node, context) {
-    // 检查前面是否有条件语句
-    const prevNode = node.findPreviousSiblingWithTag([TAGS.IF, TAGS.ELIF])
+    // 检查前面是否有条件语句（在同一层级内查找）
+    const prevNode = this.findPreviousSiblingInSameLevel(node, [TAGS.IF, TAGS.ELIF])
     const hasPrevCondition = !!prevNode
 
     if (!hasPrevCondition) {
@@ -966,9 +968,8 @@ ${children}
     // 获取前面条件语句的结果
     let prevConditionResult = false
     if (prevNode) {
-      // 注意：在实际应用中，我们需要从前面节点的执行结果中获取这个值
-      // 这里我们简化处理，假设前面的条件语句已经执行过了
-      prevConditionResult = prevNode.__prev_condition_result__ || false
+      // 使用新的状态标识符
+      prevConditionResult = prevNode.__condition_result__ || false
     }
 
     // 如果前面的条件为真，则不渲染else块
@@ -977,6 +978,34 @@ ${children}
     }
 
     return await this.parseChildren(node.childNodes, context)
+  }
+
+  /**
+   * 查找同一层级内的前一个兄弟节点（避免跨越嵌套层级）
+   * @param {TemplateNode} node - 当前节点
+   * @param {Array<string>} targetTags - 目标标签名数组
+   * @return {TemplateNode|null} 找到的节点或null
+   */
+  findPreviousSiblingInSameLevel(node, targetTags) {
+    let prevSibling = node.getPreviousElementSibling();
+
+    // 在同一层级内查找，直到找到目标标签或到达层级边界
+    while (prevSibling) {
+      // 检查标签名是否匹配
+      if (prevSibling.tagName && targetTags.includes(prevSibling.tagName)) {
+        return prevSibling;
+      }
+
+      // 如果遇到条件语句的结束标记（else/elif后面不能再有if），则停止查找
+      if (prevSibling.tagName && [TAGS.ELSE].includes(prevSibling.tagName)) {
+        break;
+      }
+
+      // 继续查找上一个兄弟节点
+      prevSibling = prevSibling.getPreviousElementSibling();
+    }
+
+    return null;
   }
 
   /**

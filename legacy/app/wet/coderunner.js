@@ -1,3 +1,4 @@
+/* eslint-disable no-prototype-builtins */
 // 此模块用于动态执行代码
 
 const scope = require('./scope')
@@ -316,7 +317,7 @@ module.exports = {
     }
   },
   /**
-   * 从字符串中解析表达式 {{}} 包围的内容
+   * 从字符串中解析表达式 {{}} 包围的内容（同步版本，向后兼容）
    * @param {string} content
    * @param {{}} context
    * @return {string}
@@ -371,5 +372,110 @@ module.exports = {
       // 提供更清晰的错误信息
       throw new Error(`Failed to resolve expressions in content: ${e.message}\nContent: ${content.substring(0, 100)}${content.length > 100 ? '...' : ''}`)
     }
+  },
+
+  /**
+   * 从字符串中解析表达式 {{}} 包围的内容（异步版本，支持 Promise 等待）
+   * @param {string} content
+   * @param {{}} context
+   * @return {Promise<string>}
+   */
+  async resolveExpressionAsync(content, context) {
+    // 检查context是否存在
+    if (!context) {
+      throw new Error('Context is not defined')
+    }
+
+    // 检查内容是否存在
+    if (content === undefined || content === null) {
+      return ''
+    }
+
+    if (/^\s*$/.test(content)) {
+      return content
+    }
+
+    try {
+      // 使用异步替换函数处理表达式
+      const result = await this.asyncReplace(content, /{{2}([\s\S]+?)}{2}/g, async (input, exp) => {
+        // 需要移除内容前后的空白字符
+        try {
+          let value = this.getExpressionValue(context, exp.trim())
+
+          // 检查返回值是否为 Promise，如果是则等待其完成
+          if (value instanceof Promise) {
+            value = await value
+          }
+
+          let strValue
+          // 如果返回值是对象，那么在显示的时候，就处理成 JSON
+          if (Object.prototype.toString.call(value) === '[object Object]') {
+            strValue = JSON.stringify(value)
+          } else {
+            strValue = String(value)
+          }
+          // 保持原数据，用于 t-html 的渲染
+          // 使用Scope的get方法获取__useRawHTML
+          const useRawHTML = context.__useRawHTML
+          if (useRawHTML) {
+            return strValue
+          }
+          // 转义 <> 符号
+          // 避免注入脚本
+          return strValue.replace(/[<>]/g, match => {
+            return match === '<' ? '&lt;' : '&gt;'
+          })
+        } catch (e) {
+          // 抛出自定义错误，提供更清晰的信息
+          throw new Error(`Cannot resolve expression "${exp.trim()}": ${e.message}`)
+        }
+      })
+
+      return result
+    } catch (e) {
+      // 提供更清晰的错误信息
+      throw new Error(`Failed to resolve expressions in content: ${e.message}\nContent: ${content.substring(0, 100)}${content.length > 100 ? '...' : ''}`)
+    }
+  },
+
+  /**
+   * 异步字符串替换函数
+   * @param {string} str
+   * @param {RegExp} regexp
+   * @param {Function} replacer
+   * @return {Promise<string>}
+   */
+  async asyncReplace(str, regexp, replacer) {
+    const matches = []
+    let match
+    const regexCopy = new RegExp(regexp.source, regexp.flags)
+
+    // 收集所有匹配项
+    while ((match = regexCopy.exec(str)) !== null) {
+      matches.push(match)
+      // 避免无限循环
+      if (match.index === regexCopy.lastIndex) {
+        regexCopy.lastIndex++
+      }
+    }
+
+    // 并行处理所有匹配项
+    const replacements = await Promise.all(
+      matches.map(match => replacer(...match))
+    )
+
+    // 执行替换
+    let result = str
+    let offset = 0
+    for (let i = 0; i < matches.length; i++) {
+      const match = matches[i]
+      const replacement = replacements[i]
+      const startIndex = match.index + offset
+      const endIndex = startIndex + match[0].length
+      result = result.slice(0, startIndex) + replacement + result.slice(endIndex)
+      offset += replacement.length - match[0].length
+    }
+
+    return result
   }
 }

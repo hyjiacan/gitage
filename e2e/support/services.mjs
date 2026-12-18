@@ -26,6 +26,40 @@ const platformServer = http.createServer((req, res) => {
       if (req.headers.authorization !== 'token mock-pat-token') return json(res, 401, { message: 'bad token' })
       return json(res, 200, { id: 1, login: 'mockuser', username: 'mockuser' })
     }
+    if (req.method === 'GET' && p === '/api/v1/user/repos') {
+      if (req.headers.authorization !== 'token mock-pat-token') return json(res, 401, { message: 'bad token' })
+      res.setHeader('X-Total-Count', '2')
+      return json(res, 200, [
+        {
+          id: 1,
+          full_name: 'mockorg/mockrepo',
+          name: 'mockrepo',
+          owner: { login: 'mockorg', username: 'mockorg' },
+          private: true,
+          default_branch: 'master',
+          description: 'Mock platform repository',
+          html_url: 'http://127.0.0.1:18198/mockorg/mockrepo',
+        },
+        {
+          id: 2,
+          full_name: 'mockorg/site',
+          name: 'site',
+          owner: { login: 'mockorg', username: 'mockorg' },
+          private: false,
+          default_branch: 'main',
+          description: 'Mock static site',
+          html_url: 'http://127.0.0.1:18198/mockorg/site',
+        },
+      ])
+    }
+    if (req.method === 'GET' && p === '/api/v1/repos/mockorg/mockrepo/branches') {
+      if (req.headers.authorization !== 'token mock-pat-token') return json(res, 401, { message: 'bad token' })
+      res.setHeader('X-Total-Count', '2')
+      return json(res, 200, [
+        { name: 'master', default: true },
+        { name: 'feature/x', default: false },
+      ])
+    }
     if (req.method === 'GET' && /^\/api\/v1\/repos\/[^/]+\/[^/]+\/hooks$/.test(p)) {
       if (!state.hookURL) return json(res, 200, [])
       return json(res, 200, [{ id: 101, config: { url: state.hookURL }, events: ['push', 'create'], active: true }])

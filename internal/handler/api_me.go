@@ -30,6 +30,8 @@ func (h *Handler) registerMeRoutes(g *gin.RouterGroup) {
 	g.PUT("/credentials/:id", h.credentialUpdate)
 	g.DELETE("/credentials/:id", h.credentialDelete)
 	g.POST("/credentials/:id/test", h.credentialTest)
+	g.GET("/credentials/:id/repos", h.credentialRepos)
+	g.GET("/credentials/:id/branches", h.credentialBranches)
 
 	g.GET("/repositories", h.bindingList(false))
 	g.POST("/repositories", h.bindingCreate)
@@ -248,6 +250,57 @@ func (h *Handler) credentialTest(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, res)
+}
+
+// credentialRepos lists repositories available to a credential (shared by /me and /admin).
+func (h *Handler) credentialRepos(c *gin.Context) {
+	u := currentUser(c)
+	allItems, truncated, err := h.Platform.ListCredentialRepos(u, c.Param("id"))
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	items := make([]model.CredentialRepo, 0, len(allItems))
+	skipped := make([]model.CredentialRepo, 0)
+	warnings := make([]string, 0)
+	warnSeen := map[string]bool{}
+	for _, item := range allItems {
+		if item.Unsupported {
+			skipped = append(skipped, item)
+			reason := item.SkipReason
+			if reason == "" {
+				reason = "该仓库暂不支持绑定"
+			}
+			msg := item.FullName + "：" + reason
+			if !warnSeen[msg] {
+				warnSeen[msg] = true
+				warnings = append(warnings, msg)
+			}
+			continue
+		}
+		items = append(items, item)
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"items":     items,
+		"total":     len(items),
+		"truncated": truncated,
+		"skipped":   skipped,
+		"warnings":  warnings,
+	})
+}
+
+// credentialBranches lists branches of a repository available to a credential (shared by /me and /admin).
+func (h *Handler) credentialBranches(c *gin.Context) {
+	u := currentUser(c)
+	items, truncated, err := h.Platform.ListCredentialBranches(u, c.Param("id"), strings.TrimSpace(c.Query("owner")), strings.TrimSpace(c.Query("repo")))
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	if items == nil {
+		items = []model.CredentialBranch{}
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items), "truncated": truncated})
 }
 
 // ---- Shared binding handlers ----

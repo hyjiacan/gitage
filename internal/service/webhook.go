@@ -445,6 +445,7 @@ func normalizePayload(platformName, kind string, payload map[string]any, owner, 
 		for k, v := range payload {
 			out[k] = v
 		}
+		out["gitage_platform"] = platformName
 		if _, ok := out["repository"]; !ok {
 			out["repository"] = map[string]any{"full_name": owner + "/" + repo, "name": repo, "owner": map[string]any{"login": owner, "username": owner}}
 		}
@@ -536,16 +537,17 @@ func normalizePayload(platformName, kind string, payload map[string]any, owner, 
 			lastCommit, _ = commits[len(commits)-1].(map[string]any)
 		}
 		out := map[string]any{
-			"ref":         ref,
-			"before":      before,
-			"after":       after,
-			"compare_url": webURL + "/compare/" + before + "..." + after,
-			"commits":     commits,
-			"head_commit": lastCommit,
-			"repository":  repoObj,
-			"pusher":      pusher,
-			"sender":      pusher,
-			"forced":      false,
+			"ref":             ref,
+			"before":          before,
+			"after":           after,
+			"compare_url":     webURL + "/compare/" + before + "..." + after,
+			"commits":         commits,
+			"head_commit":     lastCommit,
+			"repository":      repoObj,
+			"pusher":          pusher,
+			"sender":          pusher,
+			"forced":          false,
+			"gitage_platform": model.PlatformGitLab,
 		}
 		if kind == "tag" {
 			out["ref"] = "refs/tags/" + tag
@@ -628,16 +630,17 @@ func normalizePayload(platformName, kind string, payload map[string]any, owner, 
 		}
 	}
 	out := map[string]any{
-		"ref":         ref,
-		"before":      before,
-		"after":       after,
-		"compare_url": firstNonEmpty(strField(payload, "compare"), htmlURL+"/compare/"+before+"..."+after),
-		"commits":     commits,
-		"head_commit": headCommit,
-		"repository":  repoObj,
-		"pusher":      pusher,
-		"sender":      senderObj,
-		"forced":      payload["forced"] == true,
+		"ref":             ref,
+		"before":          before,
+		"after":           after,
+		"compare_url":     firstNonEmpty(strField(payload, "compare"), htmlURL+"/compare/"+before+"..."+after),
+		"commits":         commits,
+		"head_commit":     headCommit,
+		"repository":      repoObj,
+		"pusher":          pusher,
+		"sender":          senderObj,
+		"forced":          payload["forced"] == true,
+		"gitage_platform": model.PlatformGitHub,
 	}
 	if kind == "tag" {
 		out["ref"] = "refs/tags/" + tag

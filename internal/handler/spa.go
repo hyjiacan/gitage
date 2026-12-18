@@ -111,7 +111,7 @@ func (h *Handler) serveSPA(c *gin.Context, entry string) {
 
 func (h *Handler) cspHeader() string {
 	frameSrc := "'self' blob:"
-	if kk := h.Cfg.Preview.KKFileViewURL; kk != "" {
+	if kk := h.Cfg.PreviewSnapshot().KKFileViewURL; kk != "" {
 		if u, err := url.Parse(kk); err == nil && u.Scheme != "" && u.Host != "" {
 			frameSrc += " " + u.Scheme + "://" + u.Host
 		}

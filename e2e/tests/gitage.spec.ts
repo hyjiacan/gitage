@@ -33,7 +33,8 @@ test('1. 公开站点：首页、项目列表、用户页与文档渲染', async
 
   await page.goto('/')
   await expect(page).toHaveTitle(/首页 · Gitage/)
-  await expect(page.locator('h1.page-title')).toHaveText('Gitage E2E')
+  await expect(page.locator('.app-header .brand')).toHaveText('Gitage')
+  await expect(page.locator('h1.page-title')).toHaveCount(0)
   await expect(page.getByRole('heading', { name: '最近项目' })).toBeVisible()
   await expect(page.locator('a.repo-link', { hasText: 'teamcity/docs' }).first()).toBeVisible()
   await expect(page.getByText('团队文档站点（E2E 测试数据）').first()).toBeVisible()
@@ -260,8 +261,12 @@ test('3. 管理后台：登录、凭据、仓库 Hook、手动部署与发布验
   dialog = page.locator('.el-dialog')
   await dialog.locator('.el-select').first().click()
   await page.locator('.el-select-dropdown__item', { hasText: 'e2e-platform' }).click()
-  await dialog.getByPlaceholder('例如 teamcity').fill('mockorg')
-  await dialog.getByPlaceholder('例如 docs').fill('mockrepo')
+  // 从平台仓库列表选择（按凭据加载有权限的仓库）
+  await dialog.locator('.el-form-item', { hasText: '选择仓库' }).locator('.el-select').click()
+  await page.locator('.el-select-dropdown__item', { hasText: 'mockorg/mockrepo' }).click()
+  await expect(dialog.getByPlaceholder('例如 teamcity')).toHaveValue('mockorg')
+  await expect(dialog.getByPlaceholder('例如 docs')).toHaveValue('mockrepo')
+  await expect(dialog.locator('.el-form-item', { hasText: '分支' }).locator('.el-select')).toContainText('master')
   await dialog.getByRole('button', { name: '保存' }).click()
   // 一次性 Secret 对话框
   const secretDialog = page.locator('.el-dialog', { hasText: 'Webhook Secret' })
@@ -286,6 +291,8 @@ test('3. 管理后台：登录、凭据、仓库 Hook、手动部署与发布验
   dialog = page.locator('.el-dialog')
   await dialog.locator('.el-select').first().click()
   await page.locator('.el-select-dropdown__item', { hasText: 'local-mirror' }).click()
+  // 本地镜像无法通过平台 API 列出仓库，改用「手动输入」
+  await dialog.getByText('手动输入', { exact: true }).click()
   await dialog.getByPlaceholder('例如 teamcity').fill('demo')
   await dialog.getByPlaceholder('例如 docs').fill('app')
   await dialog.locator('.el-checkbox', { hasText: '保存后立即在平台幂等注册 Webhook' }).click()
@@ -359,9 +366,13 @@ test('4. 系统管理、审计、响应式与错误页', async ({ page }) => {
   await expect(page.getByText('运行期配置已保存')).toBeVisible()
   await page.getByRole('button', { name: '重建缓存与元信息索引' }).click()
   await expect(page.getByText(/缓存已重建/)).toBeVisible({ timeout: 15000 })
-  // 站点名称生效
+  // 站点名称生效（首页不再展示顶部标题，通过 meta 接口确认运行期配置已写入）
+  const metaResp = await page.request.get(`${BASE}/api/v1/meta`)
+  expect(metaResp.status()).toBe(200)
+  expect((await metaResp.json()).name).toBe('Gitage E2E 站点')
   await page.goto('/')
-  await expect(page.locator('h1.page-title')).toHaveText('Gitage E2E 站点')
+  await expect(page.locator('.app-header .brand')).toHaveText('Gitage')
+  await expect(page.locator('h1.page-title')).toHaveCount(0)
 
   // 返回管理：审计日志
   await page.goto('/manage/system/audit-logs')

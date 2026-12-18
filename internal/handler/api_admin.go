@@ -26,6 +26,8 @@ func (h *Handler) registerAdminRoutes(g *gin.RouterGroup) {
 	g.PUT("/credentials/:id", h.credentialUpdate)
 	g.DELETE("/credentials/:id", h.credentialDelete)
 	g.POST("/credentials/:id/test", h.credentialTest)
+	g.GET("/credentials/:id/repos", h.credentialRepos)
+	g.GET("/credentials/:id/branches", h.credentialBranches)
 
 	g.GET("/repositories", h.bindingList(true))
 	g.POST("/repositories", h.bindingCreate)

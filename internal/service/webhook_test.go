@@ -127,6 +127,9 @@ func TestWebhookGiteaPushFlow(t *testing.T) {
 	if push["ref"] != "refs/heads/master" {
 		t.Fatalf("push json ref: %v", push["ref"])
 	}
+	if push["gitage_platform"] != model.PlatformGitea {
+		t.Fatalf("push json platform: %v", push["gitage_platform"])
+	}
 	// Duplicate delivery -> 200 OK message duplicate, no new task.
 	res = env.wh.Handle(context.Background(), headers, "", body, "1.2.3.4")
 	if res.Status != 200 || !strings.Contains(res.Message, "Duplicate") {
@@ -320,6 +323,9 @@ func TestWebhookGitLabAndGitHubAndGogs(t *testing.T) {
 	if repo["html_url"] != "https://gitlab.local/o/r" || repo["full_name"] != "o/r" {
 		t.Fatalf("gitlab normalized repo wrong: %+v", repo)
 	}
+	if normalize["gitage_platform"] != model.PlatformGitLab {
+		t.Fatalf("gitlab normalized platform: %v", normalize["gitage_platform"])
+	}
 	commits := normalize["commits"].([]any)
 	if len(commits) != 1 || commits[0].(map[string]any)["message"] != "gitlab commit" {
 		t.Fatalf("gitlab commits normalization wrong: %+v", commits)
@@ -372,6 +378,9 @@ func TestWebhookGitLabAndGitHubAndGogs(t *testing.T) {
 	if ghNorm["repository"].(map[string]any)["html_url"] != "https://github.com/o/r" {
 		t.Fatalf("github normalization wrong: %+v", ghNorm["repository"])
 	}
+	if ghNorm["gitage_platform"] != model.PlatformGitHub {
+		t.Fatalf("github normalized platform: %v", ghNorm["gitage_platform"])
+	}
 	// Missing sha256= prefix -> 401.
 	ghBad := ghH.Clone()
 	ghBad.Set("X-Hub-Signature-256", giteaSignature(ghBody, gh.secret))
@@ -407,6 +416,15 @@ func TestWebhookGitLabAndGitHubAndGogs(t *testing.T) {
 	gogsH.Set("X-Gogs-Delivery", "gogs-1")
 	if res := gogs.wh.Handle(context.Background(), gogsH, q.Encode(), gogsBody, "1.2.3.4"); res.Status != 200 || res.Message != "" {
 		t.Fatalf("gogs query secret hook failed: %+v", res)
+	}
+	gogsTasks, gogsTotal, _ := gogs.st.ListDeployTasks(store.TaskFilter{Page: 1, PageSize: 10})
+	if gogsTotal != 1 {
+		t.Fatalf("gogs tasks total = %d", gogsTotal)
+	}
+	var gogsNorm map[string]any
+	_ = json.Unmarshal([]byte(gogsTasks[0].PushJSON), &gogsNorm)
+	if gogsNorm["gitage_platform"] != model.PlatformGogs {
+		t.Fatalf("gogs normalized platform: %v", gogsNorm["gitage_platform"])
 	}
 	// Gogs wrong query secret -> 401.
 	q.Set("secret", "bad")
@@ -446,5 +464,23 @@ func TestClassifyAndNormalizeHelpers(t *testing.T) {
 	}
 	if !verifySignature("gogs", http.Header{}, url.Values{"secret": {secret}}, body, secret) {
 		t.Fatal("gogs verify")
+	}
+
+	// normalizePayload records the platform marker and never mutates the source payload.
+	giteaSrc := map[string]any{"ref": "refs/heads/master", "gitage_platform": "spoofed"}
+	giteaOut := normalizePayload(model.PlatformGitea, "push", giteaSrc, "o", "r", "refs/heads/master", "a", "b", "")
+	if giteaOut["gitage_platform"] != model.PlatformGitea {
+		t.Fatalf("gitea marker = %v", giteaOut["gitage_platform"])
+	}
+	if giteaSrc["gitage_platform"] != "spoofed" {
+		t.Fatalf("source payload mutated: %v", giteaSrc["gitage_platform"])
+	}
+	gogsSrc := map[string]any{"ref": "refs/heads/master"}
+	gogsOut := normalizePayload(model.PlatformGogs, "push", gogsSrc, "o", "r", "refs/heads/master", "a", "b", "")
+	if gogsOut["gitage_platform"] != model.PlatformGogs {
+		t.Fatalf("gogs marker = %v", gogsOut["gitage_platform"])
+	}
+	if _, mutated := gogsSrc["gitage_platform"]; mutated {
+		t.Fatalf("gogs source payload mutated: %v", gogsSrc)
 	}
 }

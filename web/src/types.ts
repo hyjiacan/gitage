@@ -75,6 +75,7 @@ export interface BranchOverview {
   pageConfig: PageConfig
   readme: string
   repoUrl: string
+  branchUrl?: string
   editUrlBase: string
   updatedAt: string
 }
@@ -207,4 +208,85 @@ export interface ProviderInfo {
   enabled: boolean
   kind?: string
   loginUrl?: string
+  ready?: boolean
+  state?: string
+  error?: string
+}
+
+export interface ProviderStatus {
+  name: string
+  kind: string
+  configuredEnabled: boolean
+  enabled: boolean
+  ready: boolean
+  state: string
+  error?: string
+}
+
+export interface AuthProvidersResponse {
+  providers: ProviderInfo[]
+  providerStatuses?: ProviderStatus[]
+  initialized: boolean
+  setupRequired: boolean
+  registrationEnabled: boolean
+}
+
+export interface SetupStatus {
+  initialized: boolean
+  setupRequired: boolean
+  registrationEnabled: boolean
+  siteName: string
+}
+
+export interface RegisterInput {
+  username: string
+  password: string
+  displayName?: string
+  email?: string
+  setupToken?: string
+}
+
+export interface CredentialRepo {
+  owner: string
+  repo: string
+  fullName: string
+  defaultBranch: string
+  description: string
+  private: boolean
+  webUrl: string
+  unsupported?: boolean
+  skipReason?: string
+}
+
+export interface CredentialBranch {
+  name: string
+  default: boolean
+}
+
+export interface CredentialReposResponse {
+  items: CredentialRepo[]
+  total: number
+  truncated: boolean
+  skipped?: CredentialRepo[]
+  warnings?: string[]
+}
+
+export interface CredentialBranchesResponse {
+  items: CredentialBranch[]
+  total: number
+  truncated: boolean
+}
+
+export interface SearchItem {
+  path: string
+  name: string
+  dir: string
+  ext: string
+  previewType: PreviewType
+}
+
+export interface SearchResult {
+  items: SearchItem[]
+  total: number
+  truncated: boolean
 }

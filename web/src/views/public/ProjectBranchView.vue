@@ -25,7 +25,7 @@
             <span class="sep">/</span>
             <span class="repo-name strong">{{ repo }}</span>
             <span class="branch-tag mono-text">{{ overview.branch }}</span>
-            <a v-if="overview.repoUrl" class="external-link" :href="overview.repoUrl" target="_blank" rel="noopener noreferrer">源码仓库 ↗</a>
+            <a v-if="overview.branchUrl || overview.repoUrl" class="external-link" :href="overview.branchUrl || overview.repoUrl" target="_blank" rel="noopener noreferrer">源码仓库 ↗</a>
           </div>
           <div class="branch-meta">
             <template v-if="latestCommit">
@@ -42,16 +42,17 @@
 
       <div v-if="loading" class="loading-block">正在加载内容…</div>
 
-      <!-- Document / text / code layout -->
-      <div v-else-if="mode === 'file' && docLayout" class="doc-layout">
+      <!-- Document/explorer all file previews keep the catalog sidebar -->
+      <div v-else-if="mode === 'file'" class="doc-layout" :class="{ 'no-toc': toc.length === 0 }">
         <aside class="catalog-pane" :class="{ open: catalogOpen }" aria-label="文档目录">
           <div class="pane-head">
             <span>文档目录</span>
             <button type="button" class="pane-close" @click="catalogOpen = false">关闭</button>
           </div>
+          <FileSearch class="pane-search" :owner="owner" :repo="repo" :branch-key="branchKey" @select="onCatalogSelect" />
           <div v-if="catalogLoading" class="faint pane-empty">目录加载中…</div>
           <div v-else-if="catalog.length === 0" class="faint pane-empty">目录为空</div>
-          <nav v-else class="catalog-scroll">
+          <nav v-else class="catalog-scroll" aria-label="文档目录树">
             <CatalogTree :items="catalog" :current-path="currentPath" @select="onCatalogSelect" />
           </nav>
         </aside>
@@ -60,7 +61,7 @@
           <span class="mono-text faint">{{ currentPath }}</span>
         </div>
 
-        <main class="doc-main">
+        <main class="doc-main" :class="{ expanded }">
           <div class="doc-file-head">
             <div class="doc-file-title">
               <h1 class="page-title">{{ file?.name || currentPath }}</h1>
@@ -75,8 +76,17 @@
               </div>
             </div>
             <div class="doc-file-actions">
+              <router-link v-if="!docLayout" class="el-button el-button--small" :to="parentDirLink">返回目录</router-link>
               <a v-if="currentEditUrl" class="el-button el-button--small" :href="currentEditUrl" target="_blank" rel="noopener noreferrer">在 Git 平台编辑</a>
               <a class="el-button el-button--small" :href="currentDownloadUrl">下载</a>
+              <el-button
+                size="small"
+                :aria-pressed="expanded"
+                :aria-label="expanded ? '退出放大' : '放大'"
+                @click="toggleExpanded"
+              >
+                {{ expanded ? '退出放大' : '放大' }}
+              </el-button>
             </div>
           </div>
           <div v-if="fileError" class="error-alert">
@@ -110,7 +120,7 @@
       </div>
 
       <!-- Directory browse -->
-      <div v-else-if="mode === 'explorer'" class="page-container explorer-page">
+      <div v-else-if="mode === 'explorer'" class="page-container explorer-page" :class="{ 'is-expanded': expanded }">
         <div class="explorer-head">
           <div>
             <h1 class="page-title">{{ repo }} <span class="branch-inline mono-text">{{ overview.branch }}</span></h1>
@@ -124,7 +134,16 @@
             </div>
           </div>
           <div class="explorer-head-actions">
-            <a v-if="overview.repoUrl" class="el-button el-button--small" :href="overview.repoUrl" target="_blank" rel="noopener noreferrer">源码仓库</a>
+            <FileSearch class="explorer-search" :owner="owner" :repo="repo" :branch-key="branchKey" @select="onCatalogSelect" />
+            <a v-if="overview.branchUrl || overview.repoUrl" class="el-button el-button--small" :href="overview.branchUrl || overview.repoUrl" target="_blank" rel="noopener noreferrer">源码仓库</a>
+            <el-button
+              size="small"
+              :aria-pressed="expanded"
+              :aria-label="expanded ? '退出放大' : '放大'"
+              @click="toggleExpanded"
+            >
+              {{ expanded ? '退出放大' : '放大' }}
+            </el-button>
           </div>
         </div>
         <div v-if="treeError" class="error-alert">
@@ -141,43 +160,6 @@
         />
       </div>
 
-      <!-- Binary / standalone preview -->
-      <div v-else-if="mode === 'file'" class="page-container">
-        <div class="doc-file-head">
-          <div class="doc-file-title">
-            <h1 class="page-title">{{ file?.name || currentPath }}</h1>
-            <div class="doc-file-sub faint">
-              <span class="mono-text">{{ currentPath }}</span>
-              <template v-if="file?.meta?.date">
-                <span>·</span>
-                <RelativeTime :date="file.meta.date" />
-                <UpdateBadge :date="file.meta.date" />
-                <span class="commit-inline">{{ file.meta.message }}</span>
-              </template>
-            </div>
-          </div>
-          <div class="doc-file-actions">
-            <router-link class="el-button el-button--small" :to="parentDirLink">返回目录</router-link>
-            <a v-if="currentEditUrl" class="el-button el-button--small" :href="currentEditUrl" target="_blank" rel="noopener noreferrer">在 Git 平台编辑</a>
-            <a class="el-button el-button--small" :href="currentDownloadUrl">下载</a>
-          </div>
-        </div>
-        <div v-if="fileError" class="error-alert">
-          <span>文件加载失败：{{ fileError }}</span>
-          <el-button size="small" @click="load">重试</el-button>
-        </div>
-        <FilePreview
-          v-else-if="file"
-          :file="file"
-          :meta="metaInfo || defaultMeta"
-          :owner="owner"
-          :repo="repo"
-          :branch-key="branchKey"
-          :content-root="overview.pageConfig.contentRoot"
-          @toc="onToc"
-        />
-      </div>
-
       <div v-else-if="mode === 'empty'" class="page-container">
         <EmptyState title="内容为空" description="该分支没有可显示的内容，请检查 gitage.config.json 的 path/index 配置。">
           <router-link :to="publicProjectPath(owner, repo, branchKey)">返回根目录</router-link>
@@ -185,7 +167,7 @@
       </div>
     </template>
 
-    <el-drawer v-model="recentDrawer" title="最近更新" size="440px" direction="rtl">
+    <el-drawer v-model="recentDrawer" title="最近更新" size="min(440px, 92vw)" direction="rtl">
       <div v-if="recentLoading" class="loading-block">正在加载最近更新…</div>
       <EmptyState v-else-if="recentError" title="加载失败" :description="recentError" />
       <EmptyState v-else-if="recentItems.length === 0" title="暂无更新记录" description="当前文件元信息模式未启用，或该分支暂无可用提交记录。" />
@@ -231,6 +213,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import CatalogTree from '@/components/CatalogTree.vue'
 import ExplorerTable from '@/components/ExplorerTable.vue'
 import FilePreview from '@/components/FilePreview.vue'
+import FileSearch from '@/components/FileSearch.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -263,6 +246,7 @@ const toc = ref<TocItem[]>([])
 const catalog = ref<CatalogNode[]>([])
 const catalogLoading = ref(false)
 const catalogOpen = ref(false)
+const expanded = ref(false)
 
 const treeItems = ref<TreeNode[]>([])
 const treeLoading = ref(false)
@@ -356,6 +340,8 @@ async function load() {
   loading.value = true
   error.value = ''
   notFound.value = false
+  expanded.value = false
+  catalogOpen.value = false
   clearFileState()
   try {
     if (!metaInfo.value) {
@@ -422,9 +408,8 @@ async function loadFile(rel: string) {
     const res = await readFile(owner.value, repo.value, branchKey.value, rel)
     file.value = res
     toc.value = []
-    if (['markdown', 'text', 'code'].includes(res.previewType)) {
-      await loadCatalog()
-    }
+    // Every preview type keeps the catalog sidebar so users can browse files.
+    await loadCatalog()
   } catch (e) {
     if (e instanceof ApiClientError && e.status === 404) {
       throw e
@@ -495,6 +480,16 @@ function onCatalogSelect(path: string) {
   router.push(publicProjectPath(owner.value, repo.value, branchKey.value, path))
 }
 
+function toggleExpanded() {
+  expanded.value = !expanded.value
+}
+
+function onKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && expanded.value) {
+    expanded.value = false
+  }
+}
+
 function onToc(items: TocItem[]) {
   toc.value = items
 }
@@ -554,10 +549,19 @@ function stopPolling() {
 }
 
 onMounted(() => {
+  window.addEventListener('keydown', onKeydown)
   load()
 })
 
-onBeforeUnmount(stopPolling)
+onBeforeUnmount(() => {
+  stopPolling()
+  window.removeEventListener('keydown', onKeydown)
+  document.body.style.overflow = ''
+})
+
+watch(expanded, (active) => {
+  document.body.style.overflow = active ? 'hidden' : ''
+})
 
 watch(
   () => [route.params.user, route.params.project, route.params.branch, route.params.pathMatch, route.query.view],
@@ -645,6 +649,9 @@ watch(
   gap: 28px;
   align-items: start;
 }
+.doc-layout.no-toc {
+  grid-template-columns: 260px minmax(0, 1fr);
+}
 .catalog-pane {
   position: sticky;
   top: 112px;
@@ -677,6 +684,9 @@ watch(
 .pane-empty {
   padding: 12px 4px;
 }
+.pane-search {
+  margin-bottom: 6px;
+}
 .catalog-scroll {
   padding-top: 4px;
 }
@@ -685,6 +695,45 @@ watch(
 }
 .doc-main {
   min-width: 0;
+}
+.doc-main.expanded {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  overflow: auto;
+  background: var(--surface);
+  max-width: none;
+  padding: 0 24px 28px;
+}
+.doc-main.expanded .doc-file-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface);
+  padding: 14px 0 12px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--border);
+}
+.doc-main.expanded :deep(.markdown-body) {
+  max-width: 1100px;
+  width: 100%;
+  margin: 0 auto;
+}
+.doc-main.expanded :deep(.file-text) {
+  max-width: 1100px;
+  margin: 0 auto;
+}
+.doc-main.expanded :deep(.code-view),
+.doc-main.expanded :deep(.media-wrap),
+.doc-main.expanded :deep(.kk-wrap),
+.doc-main.expanded :deep(.pdf-viewer) {
+  max-width: 1240px;
+  margin-left: auto;
+  margin-right: auto;
+}
+.doc-main.expanded :deep(.preview-image) {
+  max-width: 100%;
+  height: auto;
 }
 .doc-file-head {
   display: flex;
@@ -776,6 +825,35 @@ watch(
   margin-bottom: 12px;
   flex-wrap: wrap;
 }
+.explorer-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.explorer-search {
+  width: min(280px, 100%);
+}
+.explorer-page.is-expanded {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  max-width: none;
+  margin: 0;
+  overflow: auto;
+  background: var(--surface);
+  padding: 20px 24px 28px;
+}
+.explorer-page.is-expanded .explorer-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface);
+  padding: 12px 0;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
 .branch-inline {
   font-size: 13px;
   color: var(--text-muted);
@@ -851,7 +929,8 @@ watch(
 }
 
 @media (max-width: 1199px) {
-  .doc-layout {
+  .doc-layout,
+  .doc-layout.no-toc {
     grid-template-columns: 240px minmax(0, 1fr);
   }
   .toc-pane {
@@ -869,10 +948,30 @@ watch(
 }
 
 @media (max-width: 899px) {
-  .doc-layout {
+  .doc-layout,
+  .doc-layout.no-toc {
     grid-template-columns: minmax(0, 1fr);
     padding: 16px;
     gap: 12px;
+  }
+  .doc-main.expanded {
+    padding: 0 14px 20px;
+  }
+  .doc-main.expanded .doc-file-head {
+    padding: 12px 0 10px;
+  }
+  .explorer-page.is-expanded {
+    padding: 14px;
+  }
+  .explorer-head {
+    align-items: stretch;
+  }
+  .explorer-head-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .explorer-search {
+    width: 100%;
   }
   .mobile-pane-bar {
     display: flex;

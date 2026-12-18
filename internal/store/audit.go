@@ -106,6 +106,32 @@ func (s *Store) SetSetting(key, value string) error {
 	return err
 }
 
+// SettingsWrite is one key/value pair for a transactional runtime settings write.
+type SettingsWrite struct {
+	Key   string
+	Value string
+}
+
+// SetSettings applies all runtime setting writes in a single transaction so a
+// failure leaves no partial configuration persisted.
+func (s *Store) SetSettings(writes []SettingsWrite) error {
+	if len(writes) == 0 {
+		return nil
+	}
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	now := nowStr()
+	for _, w := range writes {
+		if _, err := tx.Exec(`INSERT INTO settings (key, value, updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`, w.Key, w.Value, now); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // ListSettings returns all settings.
 func (s *Store) ListSettings() (map[string]string, error) {
 	rows, err := s.DB.Query(`SELECT key, value FROM settings`)

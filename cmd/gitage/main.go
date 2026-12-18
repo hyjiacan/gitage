@@ -93,7 +93,6 @@ func buildApp(cfg *platform.Config, log *platform.Logger) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	service.LoadRuntimeOverrides(st, cfg)
 
 	box, err := platform.NewSecretBox(cfg.Security.MasterKey)
 	if err != nil {
@@ -102,12 +101,14 @@ func buildApp(cfg *platform.Config, log *platform.Logger) (*app, error) {
 	}
 	if !box.Enabled() {
 		var encCount int
-		_ = st.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM platform_credential WHERE secret_enc <> '') + (SELECT COUNT(*) FROM repository_binding WHERE webhook_secret_enc <> '')`).Scan(&encCount)
+		_ = st.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM platform_credential WHERE secret_enc <> '') + (SELECT COUNT(*) FROM repository_binding WHERE webhook_secret_enc <> '') + (SELECT COUNT(*) FROM settings WHERE key IN ('auth.oidc.client_secret','auth.oauth2.client_secret','auth.ldap.bind_password') AND value <> '')`).Scan(&encCount)
 		if encCount > 0 {
 			st.Close()
-			return nil, errors.New("存在加密存储的凭据/Webhook Secret，但未配置主密钥（GITAGE_MASTER_KEY 或 security.master_key）；已按 fail-closed 策略拒绝启动")
+			return nil, errors.New("存在加密存储的凭据/Webhook Secret/认证密钥，但未配置主密钥（GITAGE_MASTER_KEY 或 security.master_key）；已按 fail-closed 策略拒绝启动")
 		}
 	}
+	// Apply runtime overrides after the secret box exists so encrypted auth secrets can be decrypted.
+	service.LoadRuntimeOverridesWithBoxAndLog(st, cfg, box, log)
 
 	askpass, err := platform.DefaultAskpassPath(cfg.Paths.DataDir)
 	if err != nil {
@@ -199,6 +200,13 @@ func runServe(args []string) int {
 	}
 
 	application.deploy.Start()
+	if application.auth.SetupRequired() {
+		if application.auth.SetupTokenFromEnv() {
+			log.Info("首次初始化尚未完成：初始化接口仅允许本机访问，远程初始化需提供 GITAGE_SETUP_TOKEN 环境变量中的令牌")
+		} else if tok := application.auth.SetupToken(); tok != "" {
+			log.Warn("首次初始化尚未完成：/api/v1/setup/init 默认仅允许本机访问；远程初始化请提供一次性 setup token（也可通过 GITAGE_SETUP_TOKEN 预设）", "setupToken", tok)
+		}
+	}
 	// Background initial metadata backfill.
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)

@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -110,6 +112,22 @@ func ValidateUsername(username string) error {
 	return nil
 }
 
+// ValidateEmail validates an optional email address for registration/setup.
+func ValidateEmail(email string) error {
+	email = strings.TrimSpace(email)
+	if email == "" {
+		return nil
+	}
+	if len(email) > 254 || strings.ContainsAny(email, " \t\r\n") {
+		return model.ValidationField("email", "邮箱格式不正确")
+	}
+	at := strings.LastIndex(email, "@")
+	if at <= 0 || at == len(email)-1 || strings.Contains(email[:at], "@") || strings.Contains(email[at+1:], "@") {
+		return model.ValidationField("email", "邮箱格式不正确")
+	}
+	return nil
+}
+
 // LoginRateLimiter is an in-memory fixed-window limiter for failed logins.
 type LoginRateLimiter struct {
 	mu       sync.Mutex
@@ -183,48 +201,181 @@ type pendingLogin struct {
 	expires  time.Time
 }
 
+// ProviderRuntimeStatus exposes external provider initialization state without
+// leaking secrets. State is one of: ready, initializing, error.
+type ProviderRuntimeStatus struct {
+	Name              string `json:"name"`
+	Kind              string `json:"kind"`
+	ConfiguredEnabled bool   `json:"configuredEnabled"`
+	Enabled           bool   `json:"enabled"`
+	Ready             bool   `json:"ready"`
+	State             string `json:"state"`
+	Error             string `json:"error,omitempty"`
+}
+
+type providerStatusReporter interface {
+	Ready() bool
+	InitError() string
+	State() string
+}
+
 // AuthService owns authentication, sessions, and authorization helpers.
 type AuthService struct {
-	Store     *store.Store
-	Cfg       *platform.Config
-	Box       *platform.SecretBox
-	Log       *platform.Logger
-	Limiter   *LoginRateLimiter
-	Providers map[string]ExternalProvider
-	pendingMu sync.Mutex
-	pending   map[string]pendingLogin
+	Store           *store.Store
+	Cfg             *platform.Config
+	Box             *platform.SecretBox
+	Log             *platform.Logger
+	Limiter         *LoginRateLimiter
+	RegisterLimiter *LoginRateLimiter
+	SetupLimiter    *LoginRateLimiter
+	Providers       map[string]ExternalProvider
+	pendingMu       sync.Mutex
+	pending         map[string]pendingLogin
+	setupMu         sync.Mutex
+	provMu          sync.RWMutex
+	setupToken      string
+	setupTokenEnv   bool
 }
 
 // NewAuthService wires local auth and any configured external providers.
 func NewAuthService(st *store.Store, cfg *platform.Config, box *platform.SecretBox, log *platform.Logger) *AuthService {
+	limit := cfg.Security.LoginRateLimit
+	// Argon2-cost endpoints get a lower per-IP threshold than regular login attempts.
+	argonLimit := limit
+	if argonLimit <= 0 || argonLimit > 5 {
+		argonLimit = 5
+	}
 	a := &AuthService{
-		Store:     st,
-		Cfg:       cfg,
-		Box:       box,
-		Log:       log,
-		Limiter:   NewLoginRateLimiter(cfg.Security.LoginRateLimit, 5*time.Minute),
-		Providers: map[string]ExternalProvider{},
-		pending:   map[string]pendingLogin{},
+		Store:           st,
+		Cfg:             cfg,
+		Box:             box,
+		Log:             log,
+		Limiter:         NewLoginRateLimiter(limit, 5*time.Minute),
+		RegisterLimiter: NewLoginRateLimiter(argonLimit, 15*time.Minute),
+		SetupLimiter:    NewLoginRateLimiter(argonLimit, 15*time.Minute),
+		pending:         map[string]pendingLogin{},
 	}
-	if cfg.Auth.OIDC.Enabled {
-		p := newOIDCProvider(cfg, log)
-		if p.Enabled() {
-			a.Providers["oidc"] = p
-		}
+	if tok := strings.TrimSpace(os.Getenv("GITAGE_SETUP_TOKEN")); tok != "" {
+		a.setupToken = tok
+		a.setupTokenEnv = true
+	} else if tok, err := platform.RandomToken(24); err == nil {
+		a.setupToken = tok
 	}
-	if cfg.Auth.OAuth2.Enabled {
-		p := newOAuth2Provider(cfg)
-		if p.Enabled() {
-			a.Providers["oauth2"] = p
-		}
-	}
-	if cfg.Auth.LDAP.Enabled {
-		p := newLDAPProvider(cfg)
-		if p.Enabled() {
-			a.Providers["ldap"] = p
-		}
+	a.Providers = a.buildProviders()
+	if a.RegistrationEnabled() && log != nil {
+		log.Warn("本地自助注册已开启：任何可访问站点的人都可以注册账号；自助注册账号默认不可使用平台凭据、仓库绑定或手动部署功能")
 	}
 	return a
+}
+
+// SetupToken returns the one-time token required for remote setup/init calls.
+func (a *AuthService) SetupToken() string { return a.setupToken }
+
+// SetupTokenFromEnv reports whether the setup token came from GITAGE_SETUP_TOKEN.
+func (a *AuthService) SetupTokenFromEnv() bool { return a.setupTokenEnv }
+
+func (a *AuthService) buildProviders() map[string]ExternalProvider {
+	authCfg := a.Cfg.AuthSnapshot()
+	providers := map[string]ExternalProvider{}
+	if authCfg.OIDC.Enabled && authCfg.SecretLoadErrors[settingOIDCClientSecret] == "" {
+		providers["oidc"] = newOIDCProvider(authCfg.OIDC, a.Log)
+	}
+	if authCfg.OAuth2.Enabled && authCfg.SecretLoadErrors[settingOAuth2ClientSecret] == "" {
+		providers["oauth2"] = newOAuth2Provider(authCfg.OAuth2)
+	}
+	if authCfg.LDAP.Enabled && authCfg.SecretLoadErrors[settingLDAPBindPassword] == "" {
+		providers["ldap"] = newLDAPProvider(authCfg.LDAP)
+	}
+	return providers
+}
+
+// ReloadProviders rebuilds the external provider registry after configuration changes.
+// Provider construction is non-blocking: OIDC discovery runs in the background and retries.
+func (a *AuthService) ReloadProviders() {
+	providers := a.buildProviders()
+	a.provMu.Lock()
+	old := a.Providers
+	a.Providers = providers
+	a.provMu.Unlock()
+	for _, p := range old {
+		if stopper, ok := p.(interface{ Stop() }); ok {
+			stopper.Stop()
+		}
+	}
+}
+
+func (a *AuthService) provider(name string) (ExternalProvider, bool) {
+	a.provMu.RLock()
+	defer a.provMu.RUnlock()
+	p, ok := a.Providers[name]
+	return p, ok
+}
+
+func (a *AuthService) providerSnapshot() map[string]ExternalProvider {
+	a.provMu.RLock()
+	defer a.provMu.RUnlock()
+	out := make(map[string]ExternalProvider, len(a.Providers))
+	for k, v := range a.Providers {
+		out[k] = v
+	}
+	return out
+}
+
+// ProviderNames returns the names of currently enabled external providers.
+func (a *AuthService) ProviderNames() []string {
+	snapshot := a.providerSnapshot()
+	out := []string{"local"}
+	for _, name := range []string{"oidc", "oauth2", "ldap"} {
+		if p, ok := snapshot[name]; ok && p.Enabled() {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// ProviderStatuses returns runtime initialization status for configured external providers.
+func (a *AuthService) ProviderStatuses() []ProviderRuntimeStatus {
+	snapshot := a.providerSnapshot()
+	out := make([]ProviderRuntimeStatus, 0, 3)
+	for _, name := range []string{"oidc", "oauth2", "ldap"} {
+		p, ok := snapshot[name]
+		if !ok {
+			continue
+		}
+		st := ProviderRuntimeStatus{
+			Name:              name,
+			Kind:              p.Kind(),
+			ConfiguredEnabled: true,
+			Enabled:           p.Enabled(),
+			Ready:             p.Enabled(),
+			State:             "ready",
+		}
+		if p.Enabled() {
+			st.State = "ready"
+		} else {
+			st.State = "error"
+		}
+		if rep, ok := p.(providerStatusReporter); ok {
+			st.Ready = rep.Ready()
+			st.State = rep.State()
+			st.Error = rep.InitError()
+		}
+		if st.Enabled && !st.Ready && st.Error == "" {
+			st.State = "initializing"
+		}
+		out = append(out, st)
+	}
+	return out
+}
+
+// ProviderStatusByName returns a single provider status when present.
+func (a *AuthService) ProviderStatusByName(name string) (ProviderRuntimeStatus, bool) {
+	for _, st := range a.ProviderStatuses() {
+		if st.Name == name {
+			return st, true
+		}
+	}
+	return ProviderRuntimeStatus{}, false
 }
 
 // SessionTTL returns the configured session lifetime.
@@ -236,6 +387,206 @@ func (a *AuthService) SessionTTL() time.Duration {
 func (a *AuthService) HasAdmin() bool {
 	n, err := a.Store.CountEnabledAdmins()
 	return err == nil && n > 0
+}
+
+// SetupState reports first-run initialization state based on total user count.
+// initialized and setupRequired are mutually exclusive for a healthy store.
+func (a *AuthService) SetupState() (initialized, setupRequired bool) {
+	n, err := a.Store.CountUsers()
+	if err != nil {
+		return false, false
+	}
+	return n > 0, n == 0
+}
+
+// SetupRequired reports whether no user account exists yet (first-run setup needed).
+func (a *AuthService) SetupRequired() bool {
+	_, required := a.SetupState()
+	return required
+}
+
+// Initialized reports whether at least one user account exists (setup completed).
+func (a *AuthService) Initialized() bool {
+	initialized, _ := a.SetupState()
+	return initialized
+}
+
+// RegistrationEnabled reports whether public self-registration is currently allowed by config.
+func (a *AuthService) RegistrationEnabled() bool {
+	authCfg := a.Cfg.AuthSnapshot()
+	localEnabled := authCfg.Local.Enabled == nil || *authCfg.Local.Enabled
+	registrationEnabled := authCfg.Local.RegistrationEnabled != nil && *authCfg.Local.RegistrationEnabled
+	return localEnabled && registrationEnabled
+}
+
+// isLoopbackClientIP reports whether an IP string (optionally host:port) refers to loopback.
+func isLoopbackClientIP(ip string) bool {
+	s := strings.TrimSpace(ip)
+	if s == "" {
+		return false
+	}
+	if host, _, err := net.SplitHostPort(s); err == nil {
+		s = host
+	}
+	s = strings.Trim(s, "[]")
+	if strings.EqualFold(s, "localhost") {
+		return true
+	}
+	if i := strings.IndexByte(s, '%'); i >= 0 {
+		s = s[:i]
+	}
+	parsed := net.ParseIP(s)
+	return parsed != nil && parsed.IsLoopback()
+}
+
+// RegisterLocal creates a self-registered normal user and logs them in.
+func (a *AuthService) RegisterLocal(username, password, displayName, email, ip, userAgent string) (*model.User, string, error) {
+	authCfg := a.Cfg.AuthSnapshot()
+	if authCfg.Local.Enabled != nil && !*authCfg.Local.Enabled {
+		return nil, "", model.ErrForbidden("本地登录已禁用，无法注册")
+	}
+	if authCfg.Local.RegistrationEnabled == nil || !*authCfg.Local.RegistrationEnabled {
+		return nil, "", model.ErrForbidden("自助注册已关闭，请联系管理员创建账号")
+	}
+	n, err := a.Store.CountUsers()
+	if err != nil {
+		return nil, "", err
+	}
+	if n == 0 {
+		return nil, "", model.NewError(403, model.CodeForbidden, "系统尚未初始化，请先完成初始化")
+	}
+	key := "register|" + ip
+	if !a.RegisterLimiter.Allowed(key) {
+		return nil, "", model.NewError(429, model.CodeRateLimited, "注册请求过于频繁，请稍后再试")
+	}
+	// Count every accepted attempt (including validation failures) because each
+	// request can trigger argon2id hashing.
+	a.RegisterLimiter.Fail(key)
+	username = strings.TrimSpace(username)
+	if err := ValidateUsername(username); err != nil {
+		return nil, "", err
+	}
+	if err := ValidatePassword(password); err != nil {
+		return nil, "", err
+	}
+	email = strings.TrimSpace(email)
+	if err := ValidateEmail(email); err != nil {
+		return nil, "", err
+	}
+	existing, err := a.Store.GetUserByUsername(username)
+	if err != nil {
+		return nil, "", err
+	}
+	if existing != nil {
+		return nil, "", model.ErrConflict("用户名已存在")
+	}
+	hash, err := HashPassword(password)
+	if err != nil {
+		return nil, "", err
+	}
+	display := strings.TrimSpace(displayName)
+	if display == "" {
+		display = username
+	}
+	u := &model.User{
+		ID:             platform.NewID("usr"),
+		Username:       username,
+		PasswordHash:   hash,
+		DisplayName:    display,
+		Email:          email,
+		Role:           model.RoleUser,
+		Enabled:        true,
+		SelfRegistered: true,
+	}
+	if err := a.Store.CreateUser(u); err != nil {
+		writeAudit(a.Store, "", username, "auth.register", username, "failure", ip, "")
+		if strings.Contains(err.Error(), "已存在") {
+			return nil, "", model.ErrConflict("用户名已存在")
+		}
+		return nil, "", err
+	}
+	token, err := a.createSession(u, ip, userAgent)
+	if err != nil {
+		return nil, "", err
+	}
+	writeAudit(a.Store, u.ID, u.Username, "auth.register", u.Username, "success", ip, "")
+	return u, token, nil
+}
+
+// SetupInitialAdmin creates the first administrator when no user exists yet.
+// Once initialized, the operation is permanently rejected.
+func (a *AuthService) SetupInitialAdmin(username, password, displayName, email, ip, userAgent string) (*model.User, string, error) {
+	return a.setupInitialAdmin(username, password, displayName, email, ip, userAgent, "")
+}
+
+// SetupInitialAdminWithToken is like SetupInitialAdmin but accepts a one-time
+// setup token for remote (non-loopback) initialization.
+func (a *AuthService) SetupInitialAdminWithToken(username, password, displayName, email, ip, userAgent, token string) (*model.User, string, error) {
+	return a.setupInitialAdmin(username, password, displayName, email, ip, userAgent, token)
+}
+
+func (a *AuthService) setupInitialAdmin(username, password, displayName, email, ip, userAgent, providedToken string) (*model.User, string, error) {
+	a.setupMu.Lock()
+	defer a.setupMu.Unlock()
+	n, err := a.Store.CountUsers()
+	if err != nil {
+		return nil, "", err
+	}
+	if n > 0 {
+		return nil, "", model.NewError(403, model.CodeForbidden, "系统已完成初始化，初始化页面与接口已关闭")
+	}
+	key := "setup|" + ip
+	if !a.SetupLimiter.Allowed(key) {
+		return nil, "", model.NewError(429, model.CodeRateLimited, "初始化请求过于频繁，请稍后再试")
+	}
+	a.SetupLimiter.Fail(key)
+	if !isLoopbackClientIP(ip) {
+		provided := strings.TrimSpace(providedToken)
+		if provided == "" || a.setupToken == "" || subtle.ConstantTimeCompare([]byte(provided), []byte(a.setupToken)) != 1 {
+			return nil, "", model.NewError(403, model.CodeForbidden, "初始化接口默认仅允许本机访问；远程初始化请提供一次性初始化令牌（见启动日志或 GITAGE_SETUP_TOKEN）")
+		}
+	}
+	username = strings.TrimSpace(username)
+	if err := ValidateUsername(username); err != nil {
+		return nil, "", err
+	}
+	if err := ValidatePassword(password); err != nil {
+		return nil, "", err
+	}
+	email = strings.TrimSpace(email)
+	if err := ValidateEmail(email); err != nil {
+		return nil, "", err
+	}
+	hash, err := HashPassword(password)
+	if err != nil {
+		return nil, "", err
+	}
+	display := strings.TrimSpace(displayName)
+	if display == "" {
+		display = username
+	}
+	u := &model.User{
+		ID:           platform.NewID("usr"),
+		Username:     username,
+		PasswordHash: hash,
+		DisplayName:  display,
+		Email:        email,
+		Role:         model.RoleAdmin,
+		Enabled:      true,
+	}
+	if err := a.Store.CreateUser(u); err != nil {
+		writeAudit(a.Store, "", "system", "user.init_admin", username, "failure", ip, "")
+		if strings.Contains(err.Error(), "已存在") {
+			return nil, "", model.ErrConflict("用户名已存在")
+		}
+		return nil, "", err
+	}
+	sessionToken, err := a.createSession(u, ip, userAgent)
+	if err != nil {
+		return nil, "", err
+	}
+	writeAudit(a.Store, u.ID, u.Username, "user.init_admin", username, "success", ip, "username="+username)
+	return u, sessionToken, nil
 }
 
 // LoginLocal authenticates a local username/password and creates a session.
@@ -274,7 +625,7 @@ func (a *AuthService) LoginLDAP(ctx context.Context, username, password, ip, use
 	if !a.HasAdmin() {
 		return nil, "", model.ErrNoAdmin
 	}
-	p, ok := a.Providers["ldap"]
+	p, ok := a.provider("ldap")
 	if !ok {
 		return nil, "", model.ErrNotFound("LDAP 登录未启用")
 	}
@@ -289,7 +640,8 @@ func (a *AuthService) LoginLDAP(ctx context.Context, username, password, ip, use
 		return nil, "", model.ErrUnauthorized("用户名或密码错误")
 	}
 	a.Limiter.Reset(key)
-	u, err := a.resolveExternalIdentity("ldap", ident, a.Cfg.Auth.LDAP.AllowedEmailDomains)
+	authCfg := a.Cfg.AuthSnapshot()
+	u, err := a.resolveExternalIdentity("ldap", ident, authCfg.LDAP.AllowedEmailDomains)
 	if err != nil {
 		return nil, "", err
 	}
@@ -303,9 +655,12 @@ func (a *AuthService) LoginLDAP(ctx context.Context, username, password, ip, use
 
 // BeginExternal starts an OIDC/OAuth2 login flow and returns the provider redirect URL and state.
 func (a *AuthService) BeginExternal(providerName, redirectURI string) (authURL, state string, err error) {
-	p, ok := a.Providers[providerName]
+	p, ok := a.provider(providerName)
 	if !ok || p.Kind() == "ldap" {
 		return "", "", model.ErrNotFound("登录方式不存在或未启用")
+	}
+	if !p.Enabled() {
+		return "", "", model.NewError(503, model.CodeServiceUnavailable, "外部登录提供方暂不可用，请稍后重试或检查系统配置")
 	}
 	state, err = platform.RandomToken(24)
 	if err != nil {
@@ -321,7 +676,10 @@ func (a *AuthService) BeginExternal(providerName, redirectURI string) (authURL, 
 	}
 	authURL, err = p.BeginLogin(context.Background(), state, nonce, verifier, redirectURI)
 	if err != nil {
-		return "", "", err
+		if a.Log != nil {
+			a.Log.Warn("外部登录提供方初始化失败", "provider", providerName, "error", providerErrorText(err))
+		}
+		return "", "", model.NewError(503, model.CodeServiceUnavailable, "外部登录提供方初始化失败，请稍后重试或检查系统配置")
 	}
 	a.pendingMu.Lock()
 	// prune expired
@@ -340,7 +698,7 @@ func (a *AuthService) FinishExternal(providerName, state, code, ip, userAgent st
 	if !a.HasAdmin() {
 		return nil, "", "", model.ErrNoAdmin
 	}
-	p, ok := a.Providers[providerName]
+	p, ok := a.provider(providerName)
 	if !ok {
 		return nil, "", "", model.ErrNotFound("登录方式不存在或未启用")
 	}
@@ -360,10 +718,11 @@ func (a *AuthService) FinishExternal(providerName, state, code, ip, userAgent st
 		return nil, "", "", model.ErrUnauthorized("外部登录校验失败")
 	}
 	var domains []string
+	authCfg := a.Cfg.AuthSnapshot()
 	if providerName == "oidc" {
-		domains = a.Cfg.Auth.OIDC.AllowedEmailDomains
+		domains = authCfg.OIDC.AllowedEmailDomains
 	} else {
-		domains = a.Cfg.Auth.OAuth2.AllowedEmailDomains
+		domains = authCfg.OAuth2.AllowedEmailDomains
 	}
 	// The verifier may have been bound inside the provider only if it knew it; provider uses redirectURI helper below.
 	_ = redirectURI
@@ -622,10 +981,11 @@ func (a *AuthService) CreateAdmin(username, password, displayName, email string)
 
 // ProviderInfo describes an available login provider for the login page.
 func (a *AuthService) ProviderInfo() []map[string]any {
-	out := []map[string]any{{"name": "local", "enabled": a.Cfg.LocalAuthEnabled(), "kind": "password"}}
+	out := []map[string]any{{"name": "local", "enabled": a.Cfg.LocalAuthEnabled(), "kind": "password", "ready": true, "state": "ready"}}
+	snapshot := a.providerSnapshot()
 	order := []string{"oidc", "oauth2", "ldap"}
 	for _, name := range order {
-		p, ok := a.Providers[name]
+		p, ok := snapshot[name]
 		if !ok {
 			continue
 		}
@@ -633,7 +993,15 @@ func (a *AuthService) ProviderInfo() []map[string]any {
 		if p.Kind() != "ldap" {
 			url = "/api/v1/auth/login/" + name
 		}
-		out = append(out, map[string]any{"name": name, "enabled": p.Enabled(), "kind": p.Kind(), "loginUrl": url})
+		entry := map[string]any{"name": name, "enabled": p.Enabled(), "kind": p.Kind(), "loginUrl": url, "ready": p.Enabled(), "state": "ready"}
+		if rep, ok := p.(providerStatusReporter); ok {
+			entry["ready"] = rep.Ready()
+			entry["state"] = rep.State()
+			if msg := rep.InitError(); msg != "" {
+				entry["error"] = msg
+			}
+		}
+		out = append(out, entry)
 	}
 	return out
 }

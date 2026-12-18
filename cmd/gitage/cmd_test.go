@@ -271,3 +271,116 @@ func TestBuildAppFailClosedWithoutMasterKey(t *testing.T) {
 		t.Errorf("unexpected error: %v", err)
 	}
 }
+
+func TestBuildAppLoadsAuthRuntimeOverrides(t *testing.T) {
+	root := t.TempDir()
+	cfgPath := filepath.Join(root, "config.yaml")
+	writeTestFile(t, cfgPath, "security:\n  master_key: startup-test-key\n")
+	cfg, err := platform.LoadConfig(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(cfg.Database.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, _ := platform.NewSecretBox("startup-test-key")
+	enc, err := box.Encrypt("startup-secret-value", "setting:auth.oauth2.client_secret", "secret")
+	if err != nil {
+		st.Close()
+		t.Fatal(err)
+	}
+	settings := map[string]string{
+		"auth.local.registration_enabled":   "false",
+		"auth.oauth2.enabled":               "true",
+		"auth.oauth2.auth_url":              "https://oauth.example/auth",
+		"auth.oauth2.token_url":             "https://oauth.example/token",
+		"auth.oauth2.userinfo_url":          "https://oauth.example/userinfo",
+		"auth.oauth2.client_id":             "startup-client",
+		"auth.oauth2.client_secret":         enc,
+		"auth.oauth2.allowed_email_domains": `["corp.example"]`,
+	}
+	for k, v := range settings {
+		if err := st.SetSetting(k, v); err != nil {
+			st.Close()
+			t.Fatal(err)
+		}
+	}
+	st.Close()
+
+	app, err := buildApp(cfg, platform.NopLogger())
+	if err != nil {
+		t.Fatalf("buildApp: %v", err)
+	}
+	defer app.store.Close()
+	if app.cfg.Auth.OAuth2.ClientSecret != "startup-secret-value" {
+		t.Errorf("encrypted auth secret not loaded: %q", app.cfg.Auth.OAuth2.ClientSecret)
+	}
+	if !app.cfg.Auth.OAuth2.Enabled || app.cfg.Auth.OAuth2.ClientID != "startup-client" {
+		t.Errorf("auth overrides not loaded: %+v", app.cfg.Auth.OAuth2)
+	}
+	if app.cfg.LocalRegistrationEnabled() {
+		t.Error("registration_enabled=false override not loaded")
+	}
+	if got := strings.Join(app.cfg.Auth.OAuth2.AllowedEmailDomains, ","); got != "corp.example" {
+		t.Errorf("allowed domains override = %q", got)
+	}
+	active := false
+	for _, name := range app.auth.ProviderNames() {
+		if name == "oauth2" {
+			active = true
+		}
+	}
+	if !active {
+		t.Errorf("oauth2 provider not active after startup override load: %v", app.auth.ProviderNames())
+	}
+}
+
+func TestBuildAppFailClosedOnAuthSecret(t *testing.T) {
+	root := t.TempDir()
+	cfgPath := filepath.Join(root, "config.yaml")
+	writeTestFile(t, cfgPath, "security:\n  master_key: initial-secret-key\n")
+	cfg, err := platform.LoadConfig(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(cfg.Database.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, _ := platform.NewSecretBox("initial-secret-key")
+	enc, err := box.Encrypt("bind-secret", "setting:auth.ldap.bind_password", "secret")
+	if err != nil {
+		st.Close()
+		t.Fatal(err)
+	}
+	if err := st.SetSetting("auth.ldap.bind_password", enc); err != nil {
+		st.Close()
+		t.Fatal(err)
+	}
+	st.Close()
+
+	noKeyPath := filepath.Join(root, "config-nokey.yaml")
+	writeTestFile(t, noKeyPath, "security:\n  master_key: \"\"\n")
+	cfg2, err := platform.LoadConfig(noKeyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg2.Database.Path = cfg.Database.Path
+	app, err := buildApp(cfg2, platform.NopLogger())
+	if err == nil {
+		if app != nil && app.store != nil {
+			app.store.Close()
+		}
+		t.Fatal("buildApp should fail closed when encrypted auth secrets exist without a master key")
+	}
+	if !strings.Contains(err.Error(), "主密钥") {
+		t.Errorf("unexpected error: %v", err)
+	}
+}

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,7 +20,7 @@ type contentFixture struct {
 }
 
 func pushJSON(updatedAt, desc string) string {
-	return `{"ref":"refs/heads/master","before":"aaa","after":"bbb","commits":[{"id":"bbb","message":"init commit"}],"head_commit":{"id":"bbb","message":"init commit","author":{"name":"Alice"}},"repository":{"name":"docs","full_name":"alice/docs","description":"` + desc + `","html_url":"https://git.local/alice/docs","updated_at":"` + updatedAt + `","owner":{"login":"alice","username":"alice"}},"pusher":{"login":"alice","username":"alice"}}`
+	return `{"gitage_platform":"gitea","ref":"refs/heads/master","before":"aaa","after":"bbb","commits":[{"id":"bbb","message":"init commit"}],"head_commit":{"id":"bbb","message":"init commit","author":{"name":"Alice"}},"repository":{"name":"docs","full_name":"alice/docs","description":"` + desc + `","html_url":"https://git.local/alice/docs","updated_at":"` + updatedAt + `","owner":{"login":"alice","username":"alice"}},"pusher":{"login":"alice","username":"alice"}}`
 }
 
 func setupContentFixture(t *testing.T) *contentFixture {
@@ -119,8 +120,8 @@ func TestContentListingAndOverview(t *testing.T) {
 	if ov.PageConfig.ContentRoot != "docs" || ov.PageConfig.Type != "" || ov.PageConfig.Index != "index.html" || !ov.PageConfig.HasIndex {
 		t.Errorf("page config: %+v", ov.PageConfig)
 	}
-	if ov.RepoURL != "https://git.local/alice/docs" || ov.EditURLBase != "https://git.local/alice/docs/_edit/feature/x/docs/" {
-		t.Errorf("urls: %q %q", ov.RepoURL, ov.EditURLBase)
+	if ov.RepoURL != "https://git.local/alice/docs" || ov.BranchURL != "https://git.local/alice/docs/src/branch/feature/x" || ov.EditURLBase != "https://git.local/alice/docs/_edit/feature/x/docs/" {
+		t.Errorf("urls: repo=%q branch=%q edit=%q", ov.RepoURL, ov.BranchURL, ov.EditURLBase)
 	}
 	// Missing branch 404; invalid params 400.
 	if _, err := f.content.Overview("alice", "docs", "nope"); err == nil || model.AsAPIError(err).HTTPStatus != 404 {
@@ -141,6 +142,157 @@ func TestContentListingAndOverview(t *testing.T) {
 	}
 	if ov2.PageConfig.Index != "readme.md" || !ov2.PageConfig.HasIndex {
 		t.Errorf("readme fallback: %+v", ov2.PageConfig)
+	}
+}
+
+func TestContentBranchAndEditURLsByPlatform(t *testing.T) {
+	f := setupContentFixture(t)
+	root := f.cfg.Paths.ProjectRoot
+	cases := []struct {
+		platform   string
+		repoURL    string
+		wantBranch string
+		wantEdit   string
+	}{
+		{
+			platform:   model.PlatformGitea,
+			repoURL:    "https://git.local/alice/urlsgitea/",
+			wantBranch: "https://git.local/alice/urlsgitea/src/branch/feature/x",
+			wantEdit:   "https://git.local/alice/urlsgitea/_edit/feature/x/docs/",
+		},
+		{
+			platform:   model.PlatformGogs,
+			repoURL:    "https://gogs.local/alice/urlsgogs/",
+			wantBranch: "https://gogs.local/alice/urlsgogs/src/feature/x",
+			wantEdit:   "https://gogs.local/alice/urlsgogs/_edit/feature/x/docs/",
+		},
+		{
+			platform:   model.PlatformGitLab,
+			repoURL:    "https://gitlab.local/alice/urlsgitlab/",
+			wantBranch: "https://gitlab.local/alice/urlsgitlab/-/tree/feature/x",
+			wantEdit:   "https://gitlab.local/alice/urlsgitlab/-/edit/feature/x/docs/",
+		},
+		{
+			platform:   model.PlatformGitHub,
+			repoURL:    "https://github.com/alice/urlsgithub/",
+			wantBranch: "https://github.com/alice/urlsgithub/tree/feature/x",
+			wantEdit:   "https://github.com/alice/urlsgithub/edit/feature/x/docs/",
+		},
+	}
+	for _, tc := range cases {
+		repo := "urls" + tc.platform
+		dir := filepath.Join(root, "alice", repo, "feature~x")
+		push := map[string]any{
+			"gitage_platform": tc.platform,
+			"ref":             "refs/heads/feature/x",
+			"repository": map[string]any{
+				"name":      repo,
+				"full_name": "alice/" + repo,
+				"html_url":  tc.repoURL,
+				"owner":     map[string]any{"login": "alice"},
+			},
+		}
+		raw, _ := json.Marshal(push)
+		writeFile(t, filepath.Join(dir, "gitage.config.json"), `{"path":"docs"}`)
+		writeFile(t, filepath.Join(dir, "gitage.push.json"), string(raw))
+		writeFile(t, filepath.Join(dir, "docs", "index.md"), "# hi")
+		ov, err := f.content.Overview("alice", repo, "feature~x")
+		if err != nil {
+			t.Fatalf("%s overview: %v", tc.platform, err)
+		}
+		if ov.BranchURL != tc.wantBranch {
+			t.Errorf("%s branchUrl = %q, want %q", tc.platform, ov.BranchURL, tc.wantBranch)
+		}
+		if ov.EditURLBase != tc.wantEdit {
+			t.Errorf("%s editUrlBase = %q, want %q", tc.platform, ov.EditURLBase, tc.wantEdit)
+		}
+	}
+
+	// Legacy payloads without a marker infer the platform from URL/payload shape.
+	legacy := []struct {
+		name        string
+		repoURL     string
+		withGitLab  bool
+		websiteSame bool
+		want        string
+	}{
+		{"github-host", "https://github.com/o/r", false, false, model.PlatformGitHub},
+		{"gitlab-host", "https://gitlab.example.com/o/r", false, false, model.PlatformGitLab},
+		{"gitlab-payload", "https://code.example.com/o/r", true, false, model.PlatformGitLab},
+		{"gitlab-legacy-normalized", "https://code.example.com/o/r", false, true, model.PlatformGitLab},
+		{"gogs-host", "https://gogs.example.com/o/r", false, false, model.PlatformGogs},
+		{"gitea-host", "https://gitea.example.com/o/r", false, false, model.PlatformGitea},
+		{"unknown-host", "https://git.example.com/o/r", false, false, ""},
+		{"ip-host", "http://172.16.3.9/o/r", false, false, ""},
+	}
+	for _, tc := range legacy {
+		repo := map[string]any{"html_url": tc.repoURL}
+		if tc.websiteSame {
+			repo["website"] = tc.repoURL
+		}
+		push := map[string]any{"repository": repo}
+		if tc.withGitLab {
+			push["project"] = map[string]any{"path_with_namespace": "o/r"}
+		}
+		if got := detectPushPlatform(push, tc.repoURL); got != tc.want {
+			t.Errorf("%s: platform = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+
+	// Multi-level branches keep slash segments and percent-encode each segment.
+	if got := encodeBranchPath("feature/中文"); got != "feature/%E4%B8%AD%E6%96%87" {
+		t.Errorf("encoded branch = %q", got)
+	}
+	if got := branchURLFor(model.PlatformGitLab, "https://gitlab.example/o/r", "feature/中文"); got != "https://gitlab.example/o/r/-/tree/feature/%E4%B8%AD%E6%96%87" {
+		t.Errorf("encoded gitlab branch url = %q", got)
+	}
+	// Empty content root adds no extra segment.
+	if got := editURLBaseFor(model.PlatformGitea, "https://git.example/o/r", "master", ""); got != "https://git.example/o/r/_edit/master/" {
+		t.Errorf("root edit url = %q", got)
+	}
+	// Unknown platform produces no branch/edit URLs so the UI falls back to repoUrl.
+	if got := branchURLFor("", "https://git.example/o/r", "master"); got != "" {
+		t.Errorf("unknown platform branch url = %q, want empty", got)
+	}
+	if got := editURLBaseFor("", "https://git.example/o/r", "master", ""); got != "" {
+		t.Errorf("unknown platform edit url = %q, want empty", got)
+	}
+}
+
+func TestContentOverviewPrefersBindingPlatform(t *testing.T) {
+	f := setupContentFixture(t)
+	root := f.cfg.Paths.ProjectRoot
+	// Create a Gogs credential + binding for alice/docs/master. The legacy push
+	// payload has no marker (and an ambiguous host); the binding must win.
+	cred := &model.PlatformCredential{ID: "cred_gogs", Platform: model.PlatformGogs, BaseURL: "https://code.example.com", AuthType: "token", SecretEnc: "enc", Name: "gogs", OwnerUserID: f.actor.ID}
+	if err := f.st.CreateCredential(cred); err != nil {
+		t.Fatal(err)
+	}
+	binding := &model.RepositoryBinding{ID: "bind_gogs", CredentialID: cred.ID, Owner: "alice", Repo: "docs", Branch: "master", BranchKey: "master", Enabled: true, OwnerUserID: f.actor.ID}
+	if err := f.st.CreateBinding(binding); err != nil {
+		t.Fatal(err)
+	}
+	legacyPush := `{"ref":"refs/heads/master","repository":{"name":"docs","full_name":"alice/docs","html_url":"https://code.example.com/alice/docs"}}`
+	writeFile(t, filepath.Join(root, "alice", "docs", "master", "gitage.push.json"), legacyPush)
+	ov, err := f.content.Overview("alice", "docs", "master")
+	if err != nil {
+		t.Fatalf("overview: %v", err)
+	}
+	if ov.BranchURL != "https://code.example.com/alice/docs/src/master" {
+		t.Errorf("branchUrl should use binding platform (gogs), got %q", ov.BranchURL)
+	}
+	if ov.EditURLBase != "https://code.example.com/alice/docs/_edit/master/docs/" {
+		t.Errorf("editUrlBase should use binding platform (gogs), got %q", ov.EditURLBase)
+	}
+	// Without any binding, an unknown host yields no branch/edit URLs (UI falls back to repoUrl).
+	writeFile(t, filepath.Join(root, "bob", "book", "master", "gitage.push.json"), legacyPush)
+	writeFile(t, filepath.Join(root, "bob", "book", "master", "gitage.config.json"), `{"path":"docs"}`)
+	ov2, err := f.content.Overview("bob", "book", "master")
+	if err != nil {
+		t.Fatalf("overview unknown: %v", err)
+	}
+	if ov2.RepoURL == "" || ov2.BranchURL != "" || ov2.EditURLBase != "" {
+		t.Errorf("unknown platform URLs wrong: repo=%q branch=%q edit=%q", ov2.RepoURL, ov2.BranchURL, ov2.EditURLBase)
 	}
 }
 
@@ -246,6 +398,163 @@ func TestContentTreeAndCatalog(t *testing.T) {
 	node := findNode(cat)
 	if node == nil || node.File != "%E4%B8%AD%E6%96%87%20%E6%96%87%E4%BB%B6.md" {
 		t.Errorf("catalog file encoding: %+v", node)
+	}
+	// Catalog cache remains valid until the branch generation is bumped.
+	var hasFile func(items []model.CatalogNode, want string) bool
+	hasFile = func(items []model.CatalogNode, want string) bool {
+		for _, n := range items {
+			if n.Type == "dir" {
+				if hasFile(n.Children, want) {
+					return true
+				}
+			} else if n.Name == want {
+				return true
+			}
+		}
+		return false
+	}
+	writeFile(t, filepath.Join(f.cfg.Paths.ProjectRoot, "alice", "docs", "master", "docs", "new-file.md"), "# new")
+	cachedCat, err := f.content.Catalog("alice", "docs", "master")
+	if err != nil || hasFile(cachedCat, "new-file.md") {
+		t.Fatalf("catalog cache should be reused before bump: err=%v has=%v", err, hasFile(cachedCat, "new-file.md"))
+	}
+	f.content.BumpBranch("alice", "docs", "master")
+	rebuiltCat, err := f.content.Catalog("alice", "docs", "master")
+	if err != nil || !hasFile(rebuiltCat, "new-file.md") {
+		t.Fatalf("catalog cache should be invalidated after bump: err=%v", err)
+	}
+}
+
+func TestContentSearchFiles(t *testing.T) {
+	f := setupContentFixture(t)
+	dir := filepath.Join(f.cfg.Paths.ProjectRoot, "alice", "search", "master")
+	writeFile(t, filepath.Join(dir, "gitage.config.json"), `{"path":"docs"}`)
+	writeFile(t, filepath.Join(dir, "gitage.push.json"), pushJSON("2026-12-17T08:00:00Z", "search repo"))
+	files := map[string]string{
+		"docs/report.md":             "# report",
+		"docs/sub/report-final.md":   "# final",
+		"docs/my-report.md":          "# mine",
+		"docs/guide.md":              "# guide",
+		"docs/中文报告.md":               "# unic",
+		"docs/.hidden-report.md":     "# hidden",
+		"docs/.assets/report.css":    "body{}",
+		"docs/sub.assets/report.md":  "# assets",
+		"docs/#pending#/report.md":   "# pending",
+		"docs/.staging/report.md":    "# staging",
+		"docs/gitage.config.json":    "{}",
+		"docs/gitage.push.json":      "{}",
+		"docs/data/report-nested.md": "# data",
+	}
+	for rel, content := range files {
+		writeFile(t, filepath.Join(dir, filepath.FromSlash(rel)), content)
+	}
+	// Symlinks inside the content root must not be searched.
+	outside := t.TempDir()
+	outsideFile := filepath.Join(outside, "report-link.md")
+	writeFile(t, outsideFile, "# outside")
+	_ = os.Symlink(outsideFile, filepath.Join(dir, "docs", "report-link.md"))
+
+	// Empty query is rejected.
+	if _, err := f.content.SearchFiles("alice", "search", "master", "", 10); err == nil || model.AsAPIError(err).HTTPStatus != 400 {
+		t.Errorf("empty q should be 400: %v", err)
+	}
+	if _, err := f.content.SearchFiles("alice", "search", "master", "   ", 10); err == nil || model.AsAPIError(err).HTTPStatus != 400 {
+		t.Errorf("blank q should be 400: %v", err)
+	}
+	if _, err := f.content.SearchFiles("alice", "search", "nope", "report", 10); err == nil || model.AsAPIError(err).HTTPStatus != 404 {
+		t.Errorf("missing branch should be 404: %v", err)
+	}
+
+	// Prefix matches sort before non-prefix matches, then by path case-insensitively.
+	res, err := f.content.SearchFiles("alice", "search", "master", "report", 10)
+	if err != nil {
+		t.Fatalf("search report: %v", err)
+	}
+	if res.Total != 3 || res.Truncated || len(res.Items) != 3 {
+		t.Fatalf("search report result = %+v", res)
+	}
+	wantPaths := []string{"report.md", "sub/report-final.md", "my-report.md"}
+	for i, want := range wantPaths {
+		if res.Items[i].Path != want {
+			t.Errorf("item[%d].path = %q, want %q (all=%+v)", i, res.Items[i].Path, want, res.Items)
+		}
+	}
+	first := res.Items[0]
+	if first.Name != "report.md" || first.Dir != "" || first.Ext != ".md" || first.PreviewType != model.PreviewMarkdown {
+		t.Errorf("first search item fields = %+v", first)
+	}
+	second := res.Items[1]
+	if second.Name != "report-final.md" || second.Dir != "sub" || second.Ext != ".md" || second.PreviewType != model.PreviewMarkdown {
+		t.Errorf("nested search item fields = %+v", second)
+	}
+
+	// Case-insensitive matching and limit truncation.
+	res, err = f.content.SearchFiles("alice", "search", "master", "REPORT", 2)
+	if err != nil {
+		t.Fatalf("search REPORT: %v", err)
+	}
+	if res.Total != 3 || !res.Truncated || len(res.Items) != 2 {
+		t.Fatalf("truncated search = %+v", res)
+	}
+
+	// Queries containing '/' match the relative path.
+	res, err = f.content.SearchFiles("alice", "search", "master", "sub/", 10)
+	if err != nil {
+		t.Fatalf("search sub/: %v", err)
+	}
+	if res.Total != 1 || len(res.Items) != 1 || res.Items[0].Path != "sub/report-final.md" {
+		t.Fatalf("path search = %+v", res)
+	}
+
+	// Unicode file names.
+	res, err = f.content.SearchFiles("alice", "search", "master", "中文", 10)
+	if err != nil || res.Total != 1 || res.Items[0].Path != "中文报告.md" || res.Items[0].PreviewType != model.PreviewMarkdown {
+		t.Fatalf("unicode search = %+v err=%v", res, err)
+	}
+
+	// Limit bounds: <=0 uses default, >200 clamps; result still reports all matches.
+	res, err = f.content.SearchFiles("alice", "search", "master", "md", 1)
+	if err != nil {
+		t.Fatalf("search md: %v", err)
+	}
+	if res.Total != 5 || !res.Truncated || len(res.Items) != 1 || res.Items[0].Path != "guide.md" {
+		t.Fatalf("md search limit 1 = %+v", res)
+	}
+	for _, lim := range []int{0, 500} {
+		res, err = f.content.SearchFiles("alice", "search", "master", "report", lim)
+		if err != nil || res.Total != 3 || res.Truncated || len(res.Items) != 3 {
+			t.Fatalf("search limit %d = %+v err=%v", lim, res, err)
+		}
+	}
+
+	// File list is cached per branch generation until BumpBranch.
+	writeFile(t, filepath.Join(dir, "docs", "report-new.md"), "# new")
+	res, err = f.content.SearchFiles("alice", "search", "master", "report", 10)
+	if err != nil || res.Total != 3 {
+		t.Fatalf("cached search should ignore new file before bump: %+v err=%v", res, err)
+	}
+	f.content.BumpBranch("alice", "search", "master")
+	res, err = f.content.SearchFiles("alice", "search", "master", "report", 10)
+	if err != nil || res.Total != 4 || res.Truncated {
+		t.Fatalf("search after bump = %+v err=%v", res, err)
+	}
+	foundNew := false
+	for _, it := range res.Items {
+		if it.Path == "report-new.md" {
+			foundNew = true
+		}
+	}
+	if !foundNew {
+		t.Fatalf("search after bump missing report-new.md: %+v", res.Items)
+	}
+
+	// Missing content root yields an empty non-nil result.
+	missingDir := filepath.Join(f.cfg.Paths.ProjectRoot, "alice", "nocontent", "master")
+	writeFile(t, filepath.Join(missingDir, "gitage.config.json"), `{"path":"missing"}`)
+	writeFile(t, filepath.Join(missingDir, "gitage.push.json"), pushJSON("2026-12-17T08:00:00Z", "empty"))
+	res, err = f.content.SearchFiles("alice", "nocontent", "master", "anything", 10)
+	if err != nil || res.Total != 0 || res.Truncated || res.Items == nil || len(res.Items) != 0 {
+		t.Fatalf("missing content root search = %+v err=%v", res, err)
 	}
 }
 
@@ -383,23 +692,66 @@ func TestContentMetaModesAndDeployStatus(t *testing.T) {
 	if err != nil || len(recent) != 2 || recent[0].Path != "guide.md" || recent[1].Path != "index.md" {
 		t.Errorf("recent updates wrong: %+v %v", recent, err)
 	}
-	// Catalog carries meta.
-	cat, _ := f.content.Catalog("alice", "docs", "master")
-	var findMeta func(items []model.CatalogNode) model.FileMeta
-	findMeta = func(items []model.CatalogNode) model.FileMeta {
+	// Catalog carries meta resolved from the index across multiple directories.
+	_ = f.st.UpsertFileMeta("alice", "docs", "master", []store.FileMetaRecord{
+		{Path: "sub/page.md", CommitHash: "c3", Author: "Carol", Date: "2026-12-16T09:00:00Z", Message: "update page"},
+		{Path: "sub/deep.txt", CommitHash: "c4", Author: "Dave", Date: "2026-12-15T09:00:00Z", Message: "update deep"},
+	})
+	cat, err := f.content.Catalog("alice", "docs", "master")
+	if err != nil {
+		t.Fatalf("catalog: %v", err)
+	}
+	var findMeta func(items []model.CatalogNode, name string) (model.FileMeta, bool)
+	findMeta = func(items []model.CatalogNode, name string) (model.FileMeta, bool) {
 		for _, n := range items {
 			if n.Type == "dir" {
-				if m := findMeta(n.Children); m.Date != "" {
-					return m
+				if m, ok := findMeta(n.Children, name); ok {
+					return m, true
 				}
-			} else if n.Name == "guide.md" {
-				return n.Meta
+			} else if n.Name == name {
+				return n.Meta, true
 			}
 		}
-		return model.FileMeta{}
+		return model.FileMeta{}, false
 	}
-	if m := findMeta(cat); m.Message != "update guide" {
-		t.Errorf("catalog meta missing: %+v", m)
+	wantCatalogMeta := map[string]struct {
+		user string
+		msg  string
+	}{
+		"guide.md": {"Alice", "update guide"},
+		"index.md": {"Bob", "old update"},
+		"page.md":  {"Carol", "update page"},
+		"deep.txt": {"Dave", "update deep"},
+	}
+	for name, want := range wantCatalogMeta {
+		m, ok := findMeta(cat, name)
+		if !ok {
+			t.Errorf("catalog missing %s", name)
+			continue
+		}
+		if m.User != want.user || m.Message != want.msg || m.Date == "" {
+			t.Errorf("catalog meta for %s = %+v, want user=%s msg=%s", name, m, want.user, want.msg)
+		}
+	}
+
+	// Lazy mode still reads only the in-memory lazy cache after the single-batch refactor.
+	f.cfg.FileInfo.Mode = model.FileInfoLazy
+	f.content.Cache.Clear()
+	genBranch := &branchInfo{Owner: "alice", Repo: "docs", BranchKey: "master"}
+	f.content.Cache.Set(f.content.lazyCacheKey(genBranch, "guide.md"), model.FileMeta{User: "Lazy", Date: "2026-12-14T09:00:00Z", Message: "lazy guide"}, f.content.metaGenKey(genBranch))
+	f.content.Cache.Set(f.content.lazyCacheKey(genBranch, "sub/page.md"), model.FileMeta{User: "Lazy", Date: "2026-12-13T09:00:00Z", Message: "lazy page"}, f.content.metaGenKey(genBranch))
+	lazyCat, err := f.content.Catalog("alice", "docs", "master")
+	if err != nil {
+		t.Fatalf("lazy catalog: %v", err)
+	}
+	if m, ok := findMeta(lazyCat, "guide.md"); !ok || m.Message != "lazy guide" {
+		t.Errorf("lazy catalog guide meta = %+v ok=%v", m, ok)
+	}
+	if m, ok := findMeta(lazyCat, "page.md"); !ok || m.Message != "lazy page" {
+		t.Errorf("lazy catalog page meta = %+v ok=%v", m, ok)
+	}
+	if m, ok := findMeta(lazyCat, "index.md"); !ok || m.Date != "" {
+		t.Errorf("lazy catalog index meta should be empty: %+v ok=%v", m, ok)
 	}
 
 	// Deploy status.

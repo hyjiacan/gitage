@@ -12,19 +12,20 @@ import (
 
 func scanUser(scanner interface{ Scan(...any) error }) (*model.User, error) {
 	var u model.User
-	var enabled int
+	var enabled, selfRegistered int
 	var created, updated string
-	err := scanner.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &u.Email, &u.Role, &enabled, &created, &updated)
+	err := scanner.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &u.Email, &u.Role, &enabled, &selfRegistered, &created, &updated)
 	if err != nil {
 		return nil, err
 	}
 	u.Enabled = enabled != 0
+	u.SelfRegistered = selfRegistered != 0
 	u.CreatedAt = parseTimeStr(created)
 	u.UpdatedAt = parseTimeStr(updated)
 	return &u, nil
 }
 
-const userCols = `id, username, password_hash, display_name, email, role, enabled, created_at, updated_at`
+const userCols = `id, username, password_hash, display_name, email, role, enabled, self_registered, created_at, updated_at`
 
 // CreateUser inserts a user.
 func (s *Store) CreateUser(u *model.User) error {
@@ -40,8 +41,12 @@ func (s *Store) CreateUser(u *model.User) error {
 	if u.Enabled {
 		enabled = 1
 	}
-	_, err := s.DB.Exec(`INSERT INTO admin_user (id, username, password_hash, display_name, email, role, enabled, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)`,
-		u.ID, u.Username, u.PasswordHash, u.DisplayName, u.Email, u.Role, enabled, timeStr(u.CreatedAt), timeStr(u.UpdatedAt))
+	selfRegistered := 0
+	if u.SelfRegistered {
+		selfRegistered = 1
+	}
+	_, err := s.DB.Exec(`INSERT INTO admin_user (id, username, password_hash, display_name, email, role, enabled, self_registered, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+		u.ID, u.Username, u.PasswordHash, u.DisplayName, u.Email, u.Role, enabled, selfRegistered, timeStr(u.CreatedAt), timeStr(u.UpdatedAt))
 	if err != nil && isUniqueErr(err) {
 		return fmt.Errorf("用户名已存在: %w", err)
 	}
@@ -82,6 +87,13 @@ func (s *Store) CountEnabledAdmins() (int, error) {
 	return n, err
 }
 
+// CountAdmins counts all admin accounts regardless of enabled state.
+func (s *Store) CountAdmins() (int, error) {
+	var n int
+	err := s.DB.QueryRow(`SELECT COUNT(*) FROM admin_user WHERE role = 'admin'`).Scan(&n)
+	return n, err
+}
+
 // CountUsersByProviderSubject checks identities etc. (not needed).
 
 // ListUsers lists users optionally filtered by keyword, with pagination.
@@ -118,30 +130,62 @@ func (s *Store) ListUsers(q string, offset, limit int) ([]model.User, int, error
 
 // UpdateUser updates mutable fields of a user.
 func (s *Store) UpdateUser(u *model.User) error {
+	ok, err := s.UpdateUserIfKeepAdmin(u, false)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// UpdateUserIfKeepAdmin updates a user atomically. When requireOtherEnabledAdmin
+// is true, the UPDATE only applies if at least one other enabled admin exists,
+// preventing concurrent demote/disable operations from removing the final admin.
+func (s *Store) UpdateUserIfKeepAdmin(u *model.User, requireOtherEnabledAdmin bool) (bool, error) {
 	u.UpdatedAt = time.Now().UTC()
 	enabled := 0
 	if u.Enabled {
 		enabled = 1
 	}
-	res, err := s.DB.Exec(`UPDATE admin_user SET username=?, password_hash=?, display_name=?, email=?, role=?, enabled=?, updated_at=? WHERE id=?`,
-		u.Username, u.PasswordHash, u.DisplayName, u.Email, u.Role, enabled, timeStr(u.UpdatedAt), u.ID)
+	selfRegistered := 0
+	if u.SelfRegistered {
+		selfRegistered = 1
+	}
+	q := `UPDATE admin_user SET username=?, password_hash=?, display_name=?, email=?, role=?, enabled=?, self_registered=?, updated_at=? WHERE id=?`
+	args := []any{u.Username, u.PasswordHash, u.DisplayName, u.Email, u.Role, enabled, selfRegistered, timeStr(u.UpdatedAt), u.ID}
+	if requireOtherEnabledAdmin {
+		q += ` AND (SELECT COUNT(*) FROM admin_user WHERE role='admin' AND enabled=1 AND id <> ?) >= 1`
+		args = append(args, u.ID)
+	}
+	res, err := s.DB.Exec(q, args...)
 	if err != nil {
 		if isUniqueErr(err) {
-			return fmt.Errorf("用户名已存在: %w", err)
+			return false, fmt.Errorf("用户名已存在: %w", err)
 		}
-		return err
+		return false, err
 	}
 	n, _ := res.RowsAffected()
-	if n == 0 {
-		return sql.ErrNoRows
-	}
-	return nil
+	return n > 0, nil
 }
 
 // DeleteUser deletes a user by id.
 func (s *Store) DeleteUser(id string) error {
 	_, err := s.DB.Exec(`DELETE FROM admin_user WHERE id = ?`, id)
 	return err
+}
+
+// DeleteUserIfNotLastAdmin deletes a user atomically, refusing to remove the
+// last remaining admin account. It returns false when the row was not deleted
+// (missing user or last-admin guard).
+func (s *Store) DeleteUserIfNotLastAdmin(id string) (bool, error) {
+	res, err := s.DB.Exec(`DELETE FROM admin_user WHERE id = ? AND (role <> 'admin' OR (SELECT COUNT(*) FROM admin_user WHERE role='admin') > 1)`, id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
 }
 
 // UpdatePasswordHash sets a new password hash.

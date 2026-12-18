@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -23,40 +24,184 @@ import (
 
 // ---- OIDC ----
 
-type oidcProvider struct {
-	cfg       platform.OIDCConfig
-	provider  *oidc.Provider
-	verifier  *oidc.IDTokenVerifier
-	enabled   bool
-	initError error
+var (
+	oidcDiscoveryTimeout = 10 * time.Second
+	oidcRetryInterval    = 30 * time.Second
+)
+
+func providerErrorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := platform.RedactString(strings.TrimSpace(err.Error()))
+	if len(msg) > 300 {
+		msg = msg[:300]
+	}
+	return msg
 }
 
-func newOIDCProvider(cfg *platform.Config, log *platform.Logger) *oidcProvider {
-	p := &oidcProvider{cfg: cfg.Auth.OIDC}
-	if p.cfg.IssuerURL == "" || p.cfg.ClientID == "" {
+// oidcProvider performs discovery lazily/in the background so runtime config
+// updates never block on an unreachable IdP. Failures are exposed via status
+// and retried automatically.
+type oidcProvider struct {
+	cfg    platform.OIDCConfig
+	log    *platform.Logger
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	mu           sync.RWMutex
+	provider     *oidc.Provider
+	verifier     *oidc.IDTokenVerifier
+	configured   bool
+	ready        bool
+	initializing bool
+	initErr      error
+
+	stopOnce sync.Once
+}
+
+func newOIDCProvider(cfg platform.OIDCConfig, log *platform.Logger) *oidcProvider {
+	ctx, cancel := context.WithCancel(context.Background())
+	p := &oidcProvider{cfg: cfg, log: log, ctx: ctx, cancel: cancel}
+	if strings.TrimSpace(cfg.IssuerURL) == "" || strings.TrimSpace(cfg.ClientID) == "" {
+		p.initErr = errors.New("OIDC 配置不完整（需要 issuer_url 与 client_id）")
 		return p
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	provider, err := oidc.NewProvider(ctx, p.cfg.IssuerURL)
-	if err != nil {
-		p.initError = err
-		if log != nil {
-			log.Warn("OIDC provider 初始化失败，已禁用", "error", err)
-		}
-		return p
-	}
-	p.provider = provider
-	p.verifier = provider.Verifier(&oidc.Config{ClientID: p.cfg.ClientID})
-	p.enabled = true
+	p.configured = true
+	go p.initLoop()
 	return p
 }
 
-func (p *oidcProvider) Name() string  { return "oidc" }
-func (p *oidcProvider) Kind() string  { return "oidc" }
-func (p *oidcProvider) Enabled() bool { return p.enabled }
+func (p *oidcProvider) Stop() {
+	p.stopOnce.Do(func() {
+		if p.cancel != nil {
+			p.cancel()
+		}
+	})
+}
 
-func (p *oidcProvider) oauthConfig(redirectURI string) *oauth2.Config {
+func (p *oidcProvider) initLoop() {
+	for {
+		if p.ctx.Err() != nil {
+			return
+		}
+		err := p.discover()
+		if p.ctx.Err() != nil {
+			return
+		}
+		if err == nil {
+			return
+		}
+		if p.log != nil {
+			p.log.Warn("OIDC provider 初始化失败，将自动重试", "error", providerErrorText(err))
+		}
+		timer := time.NewTimer(oidcRetryInterval)
+		select {
+		case <-p.ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+func (p *oidcProvider) discover() error {
+	if p.ctx.Err() != nil {
+		return p.ctx.Err()
+	}
+	p.mu.Lock()
+	if p.ready {
+		p.mu.Unlock()
+		return nil
+	}
+	p.initializing = true
+	p.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(p.ctx, oidcDiscoveryTimeout)
+	defer cancel()
+	provider, err := oidc.NewProvider(ctx, p.cfg.IssuerURL)
+
+	p.mu.Lock()
+	p.initializing = false
+	if err != nil {
+		p.initErr = err
+		p.ready = false
+		p.mu.Unlock()
+		return err
+	}
+	p.provider = provider
+	p.verifier = provider.Verifier(&oidc.Config{ClientID: p.cfg.ClientID})
+	p.ready = true
+	p.initErr = nil
+	p.mu.Unlock()
+	if p.log != nil {
+		p.log.Info("OIDC provider 初始化成功")
+	}
+	return nil
+}
+
+func (p *oidcProvider) ensureReady() error {
+	p.mu.RLock()
+	ready := p.ready
+	configured := p.configured
+	initErr := p.initErr
+	p.mu.RUnlock()
+	if ready {
+		return nil
+	}
+	if !configured {
+		if initErr != nil {
+			return initErr
+		}
+		return errors.New("oidc provider not configured")
+	}
+	return p.discover()
+}
+
+func (p *oidcProvider) Name() string { return "oidc" }
+func (p *oidcProvider) Kind() string { return "oidc" }
+func (p *oidcProvider) Enabled() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if !p.configured {
+		return false
+	}
+	if p.ready {
+		return true
+	}
+	// Pending discovery counts as enabled so login/status surfaces it; once a
+	// discovery attempt fails it is reported as unavailable until a retry succeeds.
+	return p.initErr == nil
+}
+func (p *oidcProvider) Ready() bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.ready
+}
+func (p *oidcProvider) InitError() string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if p.initErr != nil {
+		return providerErrorText(p.initErr)
+	}
+	return ""
+}
+func (p *oidcProvider) State() string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if p.ready {
+		return "ready"
+	}
+	if p.initErr != nil {
+		return "error"
+	}
+	if p.configured {
+		return "initializing"
+	}
+	return "error"
+}
+
+func (p *oidcProvider) oauthConfig(provider *oidc.Provider, redirectURI string) *oauth2.Config {
 	scopes := p.cfg.Scopes
 	if len(scopes) == 0 {
 		scopes = []string{"openid", "profile", "email"}
@@ -64,25 +209,38 @@ func (p *oidcProvider) oauthConfig(redirectURI string) *oauth2.Config {
 	return &oauth2.Config{
 		ClientID:     p.cfg.ClientID,
 		ClientSecret: p.cfg.ClientSecret,
-		Endpoint:     p.provider.Endpoint(),
+		Endpoint:     provider.Endpoint(),
 		RedirectURL:  redirectURI,
 		Scopes:       scopes,
 	}
 }
 
 func (p *oidcProvider) BeginLogin(ctx context.Context, state, nonce, verifier, redirectURI string) (string, error) {
-	if !p.enabled {
+	if err := p.ensureReady(); err != nil {
+		return "", err
+	}
+	p.mu.RLock()
+	provider := p.provider
+	p.mu.RUnlock()
+	if provider == nil {
 		return "", errors.New("oidc provider not available")
 	}
-	cfg := p.oauthConfig(redirectURI)
+	cfg := p.oauthConfig(provider, redirectURI)
 	return cfg.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), nil
 }
 
 func (p *oidcProvider) HandleCallback(ctx context.Context, code, nonce, verifier, redirectURI string) (*model.AuthIdentity, error) {
-	if !p.enabled {
+	if err := p.ensureReady(); err != nil {
+		return nil, err
+	}
+	p.mu.RLock()
+	provider := p.provider
+	verifierObj := p.verifier
+	p.mu.RUnlock()
+	if provider == nil || verifierObj == nil {
 		return nil, errors.New("oidc provider not available")
 	}
-	cfg := p.oauthConfig(redirectURI)
+	cfg := p.oauthConfig(provider, redirectURI)
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, &http.Client{Timeout: 15 * time.Second})
 	token, err := cfg.Exchange(ctx, code, oauth2.VerifierOption(verifier))
 	if err != nil {
@@ -92,7 +250,7 @@ func (p *oidcProvider) HandleCallback(ctx context.Context, code, nonce, verifier
 	if !ok || rawIDToken == "" {
 		return nil, errors.New("missing id_token")
 	}
-	idToken, err := p.verifier.Verify(ctx, rawIDToken)
+	idToken, err := verifierObj.Verify(ctx, rawIDToken)
 	if err != nil {
 		return nil, fmt.Errorf("id_token verification failed: %w", err)
 	}
@@ -134,8 +292,7 @@ type oauth2Provider struct {
 	enabled bool
 }
 
-func newOAuth2Provider(cfg *platform.Config) *oauth2Provider {
-	c := cfg.Auth.OAuth2
+func newOAuth2Provider(c platform.OAuth2Config) *oauth2Provider {
 	enabled := c.AuthURL != "" && c.TokenURL != "" && c.UserinfoURL != "" && c.ClientID != ""
 	return &oauth2Provider{cfg: c, enabled: enabled}
 }
@@ -143,6 +300,19 @@ func newOAuth2Provider(cfg *platform.Config) *oauth2Provider {
 func (p *oauth2Provider) Name() string  { return "oauth2" }
 func (p *oauth2Provider) Kind() string  { return "oauth2" }
 func (p *oauth2Provider) Enabled() bool { return p.enabled }
+func (p *oauth2Provider) Ready() bool   { return p.enabled }
+func (p *oauth2Provider) InitError() string {
+	if p.enabled {
+		return ""
+	}
+	return "OAuth2 配置不完整（需要 auth_url、token_url、userinfo_url 与 client_id）"
+}
+func (p *oauth2Provider) State() string {
+	if p.enabled {
+		return "ready"
+	}
+	return "error"
+}
 
 func (p *oauth2Provider) oauthConfig(redirectURI string) *oauth2.Config {
 	return &oauth2.Config{
@@ -251,8 +421,7 @@ type ldapProvider struct {
 	enabled bool
 }
 
-func newLDAPProvider(cfg *platform.Config) *ldapProvider {
-	c := cfg.Auth.LDAP
+func newLDAPProvider(c platform.LDAPConfig) *ldapProvider {
 	u, err := url.Parse(c.URL)
 	ok := err == nil && c.URL != "" && c.BaseDN != "" && c.UserFilter != "" && (u.Scheme == "ldaps" || (u.Scheme == "ldap" && c.StartTLS))
 	return &ldapProvider{cfg: c, enabled: ok}
@@ -261,6 +430,19 @@ func newLDAPProvider(cfg *platform.Config) *ldapProvider {
 func (p *ldapProvider) Name() string  { return "ldap" }
 func (p *ldapProvider) Kind() string  { return "ldap" }
 func (p *ldapProvider) Enabled() bool { return p.enabled }
+func (p *ldapProvider) Ready() bool   { return p.enabled }
+func (p *ldapProvider) InitError() string {
+	if p.enabled {
+		return ""
+	}
+	return "LDAP 配置不完整（需要 ldaps:// 或启用 start_tls 的 ldap://、base_dn、user_filter）"
+}
+func (p *ldapProvider) State() string {
+	if p.enabled {
+		return "ready"
+	}
+	return "error"
+}
 
 func (p *ldapProvider) BeginLogin(ctx context.Context, state, nonce, verifier, redirectURI string) (string, error) {
 	return "", errors.New("not supported")

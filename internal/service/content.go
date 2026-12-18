@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -266,6 +267,120 @@ func repoURLFromPush(push map[string]any) string {
 	return ""
 }
 
+// pushLooksGitLab reports whether a normalized push payload carries GitLab characteristics.
+func pushLooksGitLab(push map[string]any) bool {
+	if push == nil {
+		return false
+	}
+	for _, key := range []string{"project", "object_kind"} {
+		if _, ok := push[key]; ok {
+			return true
+		}
+	}
+	if repo, ok := push["repository"].(map[string]any); ok {
+		for _, key := range []string{"path_with_namespace", "namespace", "web_url", "visibility"} {
+			if _, ok := repo[key]; ok {
+				return true
+			}
+		}
+		// Legacy GitLab normalization copied web_url into website, matching html_url.
+		if htmlURL, _ := repo["html_url"].(string); htmlURL != "" {
+			if website, _ := repo["website"].(string); website != "" && strings.TrimRight(website, "/") == strings.TrimRight(htmlURL, "/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// detectPushPlatform resolves the hosting platform for a deployed push payload.
+// An explicit gitage_platform marker wins; otherwise infer from the repository URL
+// and payload shape (legacy deployments predate the marker). When the platform
+// cannot be determined reliably, "" is returned so callers avoid emitting wrong
+// Gitea-specific URLs and let the UI fall back to repoUrl.
+func detectPushPlatform(push map[string]any, repoURL string) string {
+	if p, ok := push["gitage_platform"].(string); ok {
+		p = strings.ToLower(strings.TrimSpace(p))
+		if model.ValidPlatform(p) {
+			return p
+		}
+	}
+	if repoURL != "" {
+		host := ""
+		if u, err := url.Parse(repoURL); err == nil && u.Host != "" {
+			host = strings.ToLower(u.Host)
+		} else {
+			host = strings.ToLower(repoURL)
+		}
+		if strings.Contains(host, "github.com") {
+			return model.PlatformGitHub
+		}
+		if strings.Contains(host, "gitlab") {
+			return model.PlatformGitLab
+		}
+		if strings.Contains(host, "gogs") {
+			return model.PlatformGogs
+		}
+		if strings.Contains(host, "gitea") {
+			return model.PlatformGitea
+		}
+	}
+	if pushLooksGitLab(push) {
+		return model.PlatformGitLab
+	}
+	return ""
+}
+
+// encodeBranchPath percent-encodes each slash-separated branch segment while preserving '/'.
+func encodeBranchPath(branch string) string {
+	parts := strings.Split(branch, "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	return strings.Join(parts, "/")
+}
+
+func branchURLFor(platformName, repoURL, branch string) string {
+	if repoURL == "" {
+		return ""
+	}
+	encoded := encodeBranchPath(branch)
+	switch platformName {
+	case model.PlatformGogs:
+		return repoURL + "/src/" + encoded
+	case model.PlatformGitLab:
+		return repoURL + "/-/tree/" + encoded
+	case model.PlatformGitHub:
+		return repoURL + "/tree/" + encoded
+	case model.PlatformGitea:
+		return repoURL + "/src/branch/" + encoded
+	default:
+		return ""
+	}
+}
+
+func editURLBaseFor(platformName, repoURL, branch, contentRoot string) string {
+	if repoURL == "" {
+		return ""
+	}
+	encoded := encodeBranchPath(branch)
+	var base string
+	switch platformName {
+	case model.PlatformGitLab:
+		base = repoURL + "/-/edit/" + encoded + "/"
+	case model.PlatformGitHub:
+		base = repoURL + "/edit/" + encoded + "/"
+	case model.PlatformGitea, model.PlatformGogs:
+		base = repoURL + "/_edit/" + encoded + "/"
+	default:
+		return ""
+	}
+	if contentRoot != "" {
+		base += contentRoot + "/"
+	}
+	return base
+}
+
 // loadBranch loads branch info from disk (no cache).
 func (c *ContentService) loadBranch(owner, repo, branchKey string) (*branchInfo, error) {
 	if err := ValidateBranchParams(owner, repo, branchKey); err != nil {
@@ -325,12 +440,16 @@ func (c *ContentService) Overview(owner, repo, branchKey string) (*model.BranchO
 
 func (c *ContentService) overviewFromInfo(bi *branchInfo) *model.BranchOverview {
 	repoURL := repoURLFromPush(bi.Push)
-	editBase := ""
-	if repoURL != "" {
-		editBase = repoURL + "/_edit/" + bi.Branch + "/"
-		if bi.ContentRoot != "" {
-			editBase += bi.ContentRoot + "/"
+	platformName := ""
+	// Prefer the real platform from the repository binding/credential; fall back
+	// to the push marker/heuristics for legacy deployments without a binding.
+	if c.Store != nil {
+		if p, err := c.Store.BindingPlatformForBranch(bi.Owner, bi.Repo, bi.BranchKey); err == nil && model.ValidPlatform(p) {
+			platformName = p
 		}
+	}
+	if platformName == "" {
+		platformName = detectPushPlatform(bi.Push, repoURL)
 	}
 	return &model.BranchOverview{
 		Owner:       bi.Owner,
@@ -342,7 +461,8 @@ func (c *ContentService) overviewFromInfo(bi *branchInfo) *model.BranchOverview 
 		PageConfig:  bi.Page,
 		Readme:      bi.Readme,
 		RepoURL:     repoURL,
-		EditURLBase: editBase,
+		BranchURL:   branchURLFor(platformName, repoURL, bi.Branch),
+		EditURLBase: editURLBaseFor(platformName, repoURL, bi.Branch, bi.ContentRoot),
 		UpdatedAt:   bi.UpdatedAt,
 	}
 }
@@ -695,7 +815,9 @@ func (c *ContentService) Catalog(owner, repo, branchKey string) ([]model.Catalog
 		return []model.CatalogNode{}, nil
 	}
 	counter := 0
-	nodes := c.buildCatalog(bi, bi.ContentAbs, "", 0, &counter)
+	var filePaths []string
+	rawNodes := c.buildCatalog(bi.ContentAbs, "", 0, &counter, &filePaths)
+	nodes := c.materializeCatalog(rawNodes, c.resolveMeta(bi, filePaths))
 	if nodes == nil {
 		nodes = []model.CatalogNode{}
 	}
@@ -705,7 +827,15 @@ func (c *ContentService) Catalog(owner, repo, branchKey string) ([]model.Catalog
 
 const catalogMaxNodes = 20000
 
-func (c *ContentService) buildCatalog(bi *branchInfo, dirAbs, relPrefix string, depth int, counter *int) []model.CatalogNode {
+type rawCatalogNode struct {
+	node     model.CatalogNode
+	filePath string
+	children []rawCatalogNode
+}
+
+// buildCatalog walks the content tree once, building node shells and collecting
+// every catalog file's relative path so metadata can be resolved in a single batch.
+func (c *ContentService) buildCatalog(dirAbs, relPrefix string, depth int, counter *int, allFilePaths *[]string) []rawCatalogNode {
 	if depth > 32 || *counter > catalogMaxNodes {
 		return nil
 	}
@@ -745,32 +875,206 @@ func (c *ContentService) buildCatalog(bi *branchInfo, dirAbs, relPrefix string, 
 	sort.SliceStable(fileEntries, func(i, j int) bool {
 		return strings.ToLower(fileEntries[i].name) < strings.ToLower(fileEntries[j].name)
 	})
-	var out []model.CatalogNode
-	var filePaths []string
-	var fileNodes []int
+	var out []rawCatalogNode
 	for _, d := range dirEntries {
-		children := c.buildCatalog(bi, d.abs, d.rel, depth+1, counter)
+		children := c.buildCatalog(d.abs, d.rel, depth+1, counter, allFilePaths)
 		if len(children) == 0 {
 			continue
 		}
 		*counter++
-		out = append(out, model.CatalogNode{Type: "dir", Name: d.name, Children: children})
+		out = append(out, rawCatalogNode{
+			node:     model.CatalogNode{Type: "dir", Name: d.name},
+			children: children,
+		})
 	}
 	for _, f := range fileEntries {
 		*counter++
-		node := model.CatalogNode{Type: "file", Name: f.name, Ext: f.ext, File: encodeURIPath(f.rel)}
-		fileNodes = append(fileNodes, len(out))
-		filePaths = append(filePaths, f.rel)
-		out = append(out, node)
+		*allFilePaths = append(*allFilePaths, f.rel)
+		out = append(out, rawCatalogNode{
+			node:     model.CatalogNode{Type: "file", Name: f.name, Ext: f.ext, File: encodeURIPath(f.rel)},
+			filePath: f.rel,
+		})
 	}
-	if len(filePaths) > 0 {
-		metas := c.resolveMeta(bi, filePaths)
-		for i, idx := range fileNodes {
-			pathKey := strings.TrimSpace(filePaths[i])
-			out[idx].Meta = metas[pathKey]
+	return out
+}
+
+func (c *ContentService) materializeCatalog(items []rawCatalogNode, metas map[string]model.FileMeta) []model.CatalogNode {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]model.CatalogNode, len(items))
+	for i := range items {
+		out[i] = items[i].node
+		if items[i].node.Type == "dir" {
+			out[i].Children = c.materializeCatalog(items[i].children, metas)
+			continue
+		}
+		if m, ok := metas[items[i].filePath]; ok {
+			out[i].Meta = m
 		}
 	}
 	return out
+}
+
+// ---- File name search ----
+
+// SearchItem is one file matched by filename search.
+type SearchItem struct {
+	Path        string `json:"path"`
+	Name        string `json:"name"`
+	Dir         string `json:"dir"`
+	Ext         string `json:"ext"`
+	PreviewType string `json:"previewType"`
+}
+
+// SearchResult is the JSON response of filename search.
+type SearchResult struct {
+	Items     []SearchItem `json:"items"`
+	Total     int          `json:"total"`
+	Truncated bool         `json:"truncated"`
+}
+
+type contentFileEntry struct {
+	path        string
+	name        string
+	dir         string
+	ext         string
+	previewType string
+}
+
+func skipSearchEntry(name string) bool {
+	if name == "" || strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".assets") || reservedArtifactNames[name] || isInternalName(name) {
+		return true
+	}
+	return false
+}
+
+// contentFiles returns all searchable files under the content root, cached per branch generation.
+func (c *ContentService) contentFiles(bi *branchInfo) []contentFileEntry {
+	full := bi.fullName()
+	cacheKey := "searchfiles|" + full + "|" + bi.ContentRoot
+	if v, ok := c.Cache.Get(cacheKey); ok {
+		if files, ok := v.([]contentFileEntry); ok {
+			return files
+		}
+	}
+	unlock := c.Locks.RLock(full)
+	defer unlock()
+	files := make([]contentFileEntry, 0)
+	if platform.DirExists(bi.ContentAbs) {
+		_ = filepath.WalkDir(bi.ContentAbs, func(abs string, d os.DirEntry, werr error) error {
+			if werr != nil {
+				return nil
+			}
+			if abs == bi.ContentAbs {
+				return nil
+			}
+			name := d.Name()
+			if d.Type()&os.ModeSymlink != 0 {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if d.IsDir() {
+				if skipSearchEntry(name) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if skipSearchEntry(name) {
+				return nil
+			}
+			rel, err := filepath.Rel(bi.ContentAbs, abs)
+			if err != nil {
+				return nil
+			}
+			rel = filepath.ToSlash(rel)
+			valid, err := ValidateContentRelPath(rel, false)
+			if err != nil {
+				return nil
+			}
+			ext := platform.ExtOf(valid)
+			dir := path.Dir(valid)
+			if dir == "." {
+				dir = ""
+			}
+			files = append(files, contentFileEntry{
+				path:        valid,
+				name:        path.Base(valid),
+				dir:         dir,
+				ext:         ext,
+				previewType: platform.PreviewTypeOf(ext),
+			})
+			return nil
+		})
+	}
+	c.Cache.Set(cacheKey, files, "branch:"+full)
+	return files
+}
+
+// SearchFiles matches files by name (case-insensitive substring) under the content root.
+// When q contains "/", the relative path is matched instead of the base name.
+func (c *ContentService) SearchFiles(owner, repo, branchKey, q string, limit int) (*SearchResult, error) {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return nil, model.ValidationField("q", "q 参数不能为空")
+	}
+	bi, err := c.loadBranch(owner, repo, branchKey)
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	files := c.contentFiles(bi)
+	lowerQ := strings.ToLower(q)
+	matchPath := strings.Contains(q, "/")
+	type matchedFile struct {
+		entry  contentFileEntry
+		prefix bool
+	}
+	matches := make([]matchedFile, 0)
+	for _, f := range files {
+		haystack := strings.ToLower(f.name)
+		if matchPath {
+			haystack = strings.ToLower(f.path)
+		}
+		if !strings.Contains(haystack, lowerQ) {
+			continue
+		}
+		matches = append(matches, matchedFile{entry: f, prefix: strings.HasPrefix(haystack, lowerQ)})
+	}
+	sort.SliceStable(matches, func(i, j int) bool {
+		if matches[i].prefix != matches[j].prefix {
+			return matches[i].prefix
+		}
+		pi := strings.ToLower(matches[i].entry.path)
+		pj := strings.ToLower(matches[j].entry.path)
+		if pi != pj {
+			return pi < pj
+		}
+		return matches[i].entry.path < matches[j].entry.path
+	})
+	total := len(matches)
+	truncated := total > limit
+	if len(matches) > limit {
+		matches = matches[:limit]
+	}
+	items := make([]SearchItem, 0, len(matches))
+	for _, m := range matches {
+		items = append(items, SearchItem{
+			Path:        m.entry.path,
+			Name:        m.entry.name,
+			Dir:         m.entry.dir,
+			Ext:         m.entry.ext,
+			PreviewType: m.entry.previewType,
+		})
+	}
+	return &SearchResult{Items: items, Total: total, Truncated: truncated}, nil
 }
 
 // encodeURIPath mimics JS encodeURI for slash-separated relative paths: keeps '/', encodes spaces/unicode/#/?.

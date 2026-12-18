@@ -42,15 +42,88 @@ func (h *Handler) clearSessionCookie(c *gin.Context) {
 func (h *Handler) registerAuthRoutes(g *gin.RouterGroup) {
 	g.GET("/auth/providers", h.apiAuthProviders)
 	g.POST("/auth/login", h.apiAuthLogin)
+	g.POST("/auth/register", h.apiAuthRegister)
 	g.POST("/auth/logout", h.apiAuthLogout)
 	g.GET("/auth/me", h.authMiddleware(), h.requireAuth(), h.apiAuthMe)
 	g.POST("/auth/login/:provider", h.apiAuthLoginProvider)
 	g.GET("/auth/login/:provider", h.apiAuthBeginRedirect)
 	g.GET("/auth/callback/:provider", h.apiAuthCallback)
+	g.GET("/setup/status", h.apiSetupStatus)
+	g.POST("/setup/init", h.apiSetupInit)
 }
 
 func (h *Handler) apiAuthProviders(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"providers": h.Auth.ProviderInfo(), "initialized": h.Auth.HasAdmin()})
+	initialized, setupRequired := h.Auth.SetupState()
+	c.JSON(http.StatusOK, gin.H{
+		"providers":           h.Auth.ProviderInfo(),
+		"providerStatuses":    h.Auth.ProviderStatuses(),
+		"initialized":         initialized,
+		"setupRequired":       setupRequired,
+		"registrationEnabled": h.Auth.RegistrationEnabled(),
+	})
+}
+
+func (h *Handler) apiSetupStatus(c *gin.Context) {
+	initialized, setupRequired := h.Auth.SetupState()
+	c.JSON(http.StatusOK, gin.H{
+		"initialized":         initialized,
+		"setupRequired":       setupRequired,
+		"registrationEnabled": h.Auth.RegistrationEnabled(),
+		"siteName":            h.Cfg.SiteSnapshot().Name,
+	})
+}
+
+func (h *Handler) apiSetupInit(c *gin.Context) {
+	if !h.Auth.SetupRequired() {
+		respondError(c, model.NewError(http.StatusForbidden, model.CodeForbidden, "系统已完成初始化，初始化页面与接口已关闭"))
+		return
+	}
+	var req struct {
+		Username    string `json:"username"`
+		Password    string `json:"password"`
+		DisplayName string `json:"displayName"`
+		Email       string `json:"email"`
+		SetupToken  string `json:"setupToken"`
+		Token       string `json:"token"`
+	}
+	if err := bindJSON(c, &req); err != nil {
+		respondError(c, err)
+		return
+	}
+	setupToken := strings.TrimSpace(req.SetupToken)
+	if setupToken == "" {
+		setupToken = strings.TrimSpace(req.Token)
+	}
+	if setupToken == "" {
+		setupToken = strings.TrimSpace(c.GetHeader("X-Setup-Token"))
+	}
+	u, token, err := h.Auth.SetupInitialAdminWithToken(req.Username, req.Password, req.DisplayName, req.Email, clientIP(c), c.GetHeader("User-Agent"), setupToken)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	h.setSessionCookie(c, token)
+	c.JSON(http.StatusCreated, gin.H{"user": u})
+}
+
+func (h *Handler) apiAuthRegister(c *gin.Context) {
+	var req struct {
+		Username    string `json:"username"`
+		Password    string `json:"password"`
+		DisplayName string `json:"displayName"`
+		Email       string `json:"email"`
+	}
+	if err := bindJSON(c, &req); err != nil {
+		respondError(c, err)
+		return
+	}
+	u, token, err := h.Auth.RegisterLocal(req.Username, req.Password, req.DisplayName, req.Email, clientIP(c), c.GetHeader("User-Agent"))
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	h.setSessionCookie(c, token)
+	c.JSON(http.StatusCreated, gin.H{"user": u})
 }
 
 func (h *Handler) apiAuthLogin(c *gin.Context) {

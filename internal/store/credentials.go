@@ -236,3 +236,17 @@ func (s *Store) ListBindings(ownerID, owner, repo string) ([]model.RepositoryBin
 func (s *Store) ListBindingsByRepo(owner, repo string) ([]model.RepositoryBinding, error) {
 	return s.ListBindings("", owner, repo)
 }
+
+// BindingPlatformForBranch returns the platform of the credential referenced by
+// the binding for owner/repo/branchKey. It returns "" when no binding exists.
+// Enabled bindings are preferred when multiple exist.
+func (s *Store) BindingPlatformForBranch(owner, repo, branchKey string) (string, error) {
+	var p string
+	err := s.DB.QueryRow(`SELECT COALESCE(c.platform, '') FROM repository_binding b LEFT JOIN platform_credential c ON c.id = b.credential_id
+		WHERE b.owner = ? AND b.repo = ? AND b.branch_key = ?
+		ORDER BY b.enabled DESC, b.updated_at DESC LIMIT 1`, owner, repo, branchKey).Scan(&p)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return p, err
+}

@@ -21,6 +21,50 @@ type HostHook struct {
 	URL string
 }
 
+// HostRepo is a repository visible to a credential.
+type HostRepo struct {
+	Owner         string
+	Repo          string
+	FullName      string
+	DefaultBranch string
+	Description   string
+	Private       bool
+	WebURL        string
+	// Unsupported marks discoverable repositories that cannot be bound yet
+	// (currently GitLab nested subgroup namespaces); SkipReason explains why.
+	Unsupported bool
+	SkipReason  string
+}
+
+// HostBranch is one branch of a repository.
+type HostBranch struct {
+	Name    string
+	Default bool
+}
+
+const (
+	// hostListPageSize is the requested page size for GitLab/GitHub listings.
+	hostListPageSize = 100
+	// hostGiteaPageSize matches Gitea/Gogs MAX_RESPONSE_ITEMS default cap (50).
+	// Requesting 100 makes servers silently truncate to 50, which previously
+	// made pagination stop after page 1 and hide repositories/branches.
+	hostGiteaPageSize = 50
+	// hostListMaxEntries caps listing pagination at 500 entries total, regardless
+	// of the per-platform page size (5 pages for 100-item platforms, 10 for 50).
+	hostListMaxEntries = 500
+	// hostListMaxPages is the 100-item-platform page equivalent (kept for clarity).
+	hostListMaxPages = hostListMaxEntries / hostListPageSize
+)
+
+func (c *HostClient) listPageSize() int {
+	switch c.Platform {
+	case model.PlatformGitea, model.PlatformGogs:
+		return hostGiteaPageSize
+	default:
+		return hostListPageSize
+	}
+}
+
 // HostClient speaks to one Git hosting platform instance using a credential.
 type HostClient struct {
 	Platform string
@@ -109,17 +153,22 @@ func StatusCode(err error) int {
 }
 
 func (c *HostClient) do(ctx context.Context, method, path string, body any) ([]byte, int, error) {
+	data, status, _, err := c.doWithHeaders(ctx, method, path, body)
+	return data, status, err
+}
+
+func (c *HostClient) doWithHeaders(ctx context.Context, method, path string, body any) ([]byte, int, http.Header, error) {
 	var reader io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, nil, err
 		}
 		reader = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.apiBase()+path, reader)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -127,22 +176,22 @@ func (c *HostClient) do(ctx context.Context, method, path string, body any) ([]b
 	c.authHeaders(req)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, 0, fmt.Errorf("请求平台失败: %w", err)
+		return nil, 0, nil, fmt.Errorf("请求平台失败: %s", RedactString(err.Error(), c.Secret))
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		return nil, resp.StatusCode, err
+		return nil, resp.StatusCode, resp.Header, err
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		return data, resp.StatusCode, nil
+		return data, resp.StatusCode, resp.Header, nil
 	}
 	msg := strings.TrimSpace(string(data))
 	if len(msg) > 300 {
 		msg = msg[:300]
 	}
 	msg = RedactString(msg, c.Secret)
-	return data, resp.StatusCode, &hostError{status: resp.StatusCode, body: msg}
+	return data, resp.StatusCode, resp.Header, &hostError{status: resp.StatusCode, body: msg}
 }
 
 // repoPath returns the platform-specific repository path segment.
@@ -211,6 +260,280 @@ func (c *HostClient) ListHooks(ctx context.Context, owner, repo string) ([]HostH
 		out = append(out, HostHook{ID: id, URL: hookURL})
 	}
 	return out, nil
+}
+
+// ---- Repository and branch listing ----
+
+func mapOf(v any) map[string]any {
+	m, _ := v.(map[string]any)
+	return m
+}
+
+func mapString(m map[string]any, keys ...string) string {
+	if m == nil {
+		return ""
+	}
+	for _, k := range keys {
+		switch v := m[k].(type) {
+		case string:
+			if strings.TrimSpace(v) != "" {
+				return v
+			}
+		case float64:
+			return fmt.Sprintf("%.0f", v)
+		}
+	}
+	return ""
+}
+
+func mapBool(m map[string]any, key string) (bool, bool) {
+	if m == nil {
+		return false, false
+	}
+	v, ok := m[key].(bool)
+	return v, ok
+}
+
+func firstNonEmptyString(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func (c *HostClient) reposListPath(page int) string {
+	pageSize := c.listPageSize()
+	switch c.Platform {
+	case model.PlatformGitLab:
+		return fmt.Sprintf("/projects?membership=true&simple=true&per_page=%d&page=%d", pageSize, page)
+	case model.PlatformGitHub:
+		return fmt.Sprintf("/user/repos?per_page=%d&page=%d&affiliation=owner,collaborator,organization_member&sort=updated", pageSize, page)
+	default: // gitea, gogs
+		return fmt.Sprintf("/user/repos?limit=%d&page=%d", pageSize, page)
+	}
+}
+
+func (c *HostClient) branchesListPath(owner, repo string, page int) string {
+	pageSize := c.listPageSize()
+	switch c.Platform {
+	case model.PlatformGitLab:
+		return fmt.Sprintf("/projects/%s/repository/branches?per_page=%d&page=%d", c.repoPath(owner, repo), pageSize, page)
+	case model.PlatformGitHub:
+		return fmt.Sprintf("/repos/%s/branches?per_page=%d&page=%d", c.repoPath(owner, repo), pageSize, page)
+	default: // gitea, gogs
+		return fmt.Sprintf("/repos/%s/branches?limit=%d&page=%d", c.repoPath(owner, repo), pageSize, page)
+	}
+}
+
+func parseTotalCountHeader(h http.Header) (int, bool) {
+	for _, key := range []string{"X-Total-Count", "X-Total"} {
+		if v := strings.TrimSpace(h.Get(key)); v != "" {
+			var n int
+			if _, err := fmt.Sscanf(v, "%d", &n); err == nil && n >= 0 {
+				return n, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func linkHeaderHasNext(h http.Header) (hasNext, present bool) {
+	links := h.Values("Link")
+	if len(links) == 0 {
+		return false, false
+	}
+	joined := strings.ToLower(strings.Join(links, ","))
+	return strings.Contains(joined, `rel="next"`) || strings.Contains(joined, "rel='next'"), true
+}
+
+func nextPageHeaderHasNext(h http.Header) (hasNext, present bool) {
+	vals := h.Values("X-Next-Page")
+	if len(vals) == 0 {
+		return false, false
+	}
+	v := strings.TrimSpace(vals[0])
+	if v == "" {
+		return false, true
+	}
+	var n int
+	if _, err := fmt.Sscanf(v, "%d", &n); err != nil {
+		return false, false
+	}
+	return n > 0, true
+}
+
+func fetchHostPages[T any](ctx context.Context, c *HostClient, pageSize int, pathForPage func(page int) string, parse func([]map[string]any) []T) ([]T, bool, error) {
+	items := make([]T, 0)
+	maxPages := (hostListMaxEntries + pageSize - 1) / pageSize
+	if maxPages < 1 {
+		maxPages = 1
+	}
+	for page := 1; page <= maxPages; page++ {
+		data, _, header, err := c.doWithHeaders(ctx, http.MethodGet, pathForPage(page), nil)
+		if err != nil {
+			return nil, false, err
+		}
+		var raw []map[string]any
+		if err := json.Unmarshal(data, &raw); err != nil {
+			return nil, false, fmt.Errorf("解析平台列表响应失败: %w", err)
+		}
+		items = append(items, parse(raw)...)
+		if len(raw) == 0 {
+			return items, false, nil
+		}
+		hasNext := false
+		if next, present := linkHeaderHasNext(header); present {
+			hasNext = next
+		} else if next, present := nextPageHeaderHasNext(header); present {
+			hasNext = next
+		} else if total, ok := parseTotalCountHeader(header); ok {
+			hasNext = page*pageSize < total
+		} else {
+			hasNext = len(raw) >= pageSize
+		}
+		if !hasNext {
+			return items, false, nil
+		}
+	}
+	// Reached the page cap with more pages indicated: report truncation.
+	return items, true, nil
+}
+
+func hostRepoOwnerRepo(platformName string, item map[string]any) (owner, repo string) {
+	if platformName == model.PlatformGitLab {
+		pathWithNS := firstNonEmptyString(mapString(item, "path_with_namespace"), mapString(item, "full_name"))
+		if pathWithNS != "" {
+			if idx := strings.LastIndex(pathWithNS, "/"); idx > 0 {
+				return pathWithNS[:idx], pathWithNS[idx+1:]
+			}
+		}
+		ns := mapOf(item["namespace"])
+		owner = mapString(ns, "full_path", "path", "name")
+		repo = mapString(item, "path", "name")
+		return owner, repo
+	}
+	full := mapString(item, "full_name")
+	if full != "" {
+		if idx := strings.Index(full, "/"); idx > 0 {
+			return full[:idx], full[idx+1:]
+		}
+	}
+	owner = mapString(mapOf(item["owner"]), "login", "username", "name")
+	repo = mapString(item, "name", "path")
+	return owner, repo
+}
+
+func parseHostRepos(platformName string, raw []map[string]any) []HostRepo {
+	out := make([]HostRepo, 0, len(raw))
+	for _, item := range raw {
+		owner, repo := hostRepoOwnerRepo(platformName, item)
+		if owner == "" || repo == "" {
+			continue
+		}
+		unsupported := false
+		skipReason := ""
+		if !model.IsValidOwnerOrRepo(owner) || !model.IsValidOwnerOrRepo(repo) {
+			// GitLab nested subgroup repositories (group/sub/repo) are discoverable
+			// but cannot be bound yet; surface an explicit unsupported entry rather
+			// than silently dropping them.
+			if platformName == model.PlatformGitLab && model.IsValidOwnerPath(owner) && model.IsValidOwnerOrRepo(repo) {
+				unsupported = true
+				skipReason = "暂不支持 GitLab 子组（嵌套命名空间）仓库，请选择单级群组仓库"
+			} else {
+				continue
+			}
+		}
+		priv, hasPriv := mapBool(item, "private")
+		if !hasPriv {
+			if vis := strings.ToLower(mapString(item, "visibility")); vis != "" {
+				priv = vis != "public"
+			} else if pub, ok := mapBool(item, "public"); ok {
+				priv = !pub
+			}
+		}
+		webURL := firstNonEmptyString(mapString(item, "html_url"), mapString(item, "web_url"))
+		out = append(out, HostRepo{
+			Owner:         owner,
+			Repo:          repo,
+			FullName:      owner + "/" + repo,
+			DefaultBranch: mapString(item, "default_branch"),
+			Description:   mapString(item, "description"),
+			Private:       priv,
+			WebURL:        strings.TrimRight(webURL, "/"),
+			Unsupported:   unsupported,
+			SkipReason:    skipReason,
+		})
+	}
+	return out
+}
+
+func parseHostBranches(raw []map[string]any) []HostBranch {
+	out := make([]HostBranch, 0, len(raw))
+	for _, item := range raw {
+		name := mapString(item, "name")
+		if name == "" {
+			continue
+		}
+		def, _ := mapBool(item, "default")
+		out = append(out, HostBranch{Name: name, Default: def})
+	}
+	return out
+}
+
+// ListRepos lists repositories visible to the credential (bounded pagination).
+// The bool result reports that the page cap was reached and the list was truncated.
+func (c *HostClient) ListRepos(ctx context.Context) ([]HostRepo, bool, error) {
+	return fetchHostPages(ctx, c, c.listPageSize(), c.reposListPath, func(raw []map[string]any) []HostRepo {
+		return parseHostRepos(c.Platform, raw)
+	})
+}
+
+// defaultBranch fetches the repository's default branch as a best-effort fallback.
+func (c *HostClient) defaultBranch(ctx context.Context, owner, repo string) string {
+	path := "/repos/" + c.repoPath(owner, repo)
+	if c.Platform == model.PlatformGitLab {
+		path = "/projects/" + c.repoPath(owner, repo)
+	}
+	data, _, err := c.do(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return ""
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(data, &obj); err != nil {
+		return ""
+	}
+	return mapString(obj, "default_branch")
+}
+
+// ListBranches lists branches of a repository (bounded pagination).
+// The bool result reports that the page cap was reached and the list was truncated.
+func (c *HostClient) ListBranches(ctx context.Context, owner, repo string) ([]HostBranch, bool, error) {
+	branches, truncated, err := fetchHostPages(ctx, c, c.listPageSize(), func(page int) string {
+		return c.branchesListPath(owner, repo, page)
+	}, parseHostBranches)
+	if err != nil {
+		return nil, false, err
+	}
+	hasDefault := false
+	for _, b := range branches {
+		if b.Default {
+			hasDefault = true
+			break
+		}
+	}
+	if !hasDefault && len(branches) > 0 {
+		if def := c.defaultBranch(ctx, owner, repo); def != "" {
+			for i := range branches {
+				if branches[i].Name == def {
+					branches[i].Default = true
+					break
+				}
+			}
+		}
+	}
+	return branches, truncated, nil
 }
 
 func (c *HostClient) hookBody(hookURL, secret string, events []string) map[string]any {

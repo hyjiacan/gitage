@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -38,7 +39,7 @@ type CredentialInput struct {
 	Secret   string `json:"secret"`
 }
 
-func validateCredentialInput(in *CredentialInput, isCreate bool) error {
+func validateCredentialInput(in *CredentialInput, isCreate bool, actor *model.User) error {
 	if !model.ValidPlatform(in.Platform) {
 		return model.ValidationField("platform", "不支持的平台，允许 gitea/gogs/gitlab/github")
 	}
@@ -50,15 +51,22 @@ func validateCredentialInput(in *CredentialInput, isCreate bool) error {
 	if err != nil {
 		return model.ValidationField("baseUrl", "平台地址格式不正确")
 	}
+	isAdmin := actor != nil && actor.Role == model.RoleAdmin
 	scheme := strings.ToLower(u.Scheme)
 	if scheme == "file" {
-		if u.Path == "" {
-			return model.ValidationField("baseUrl", "平台地址格式不正确")
+		if !isAdmin {
+			return model.ValidationField("baseUrl", "平台地址仅支持 http/https；file:// 本地镜像仅管理员可用")
+		}
+		// Allow local file paths only; reject UNC-style file://host/share URLs.
+		if u.Host != "" || u.Path == "" {
+			return model.ValidationField("baseUrl", "file:// 地址仅支持本机路径（不支持 file://host/share 形式）")
 		}
 	} else if scheme != "http" && scheme != "https" {
-		return model.ValidationField("baseUrl", "平台地址仅支持 http/https（或 file:// 本地镜像）")
+		return model.ValidationField("baseUrl", "平台地址仅支持 http/https（管理员可使用 file:// 本地镜像）")
 	} else if u.Host == "" {
 		return model.ValidationField("baseUrl", "平台地址格式不正确")
+	} else if !isAdmin && blockedNonAdminCredentialHost(u.Hostname()) {
+		return model.ValidationField("baseUrl", "平台地址不允许指向本机、链路本地或组播地址")
 	}
 	if in.AuthType == "" {
 		in.AuthType = model.AuthToken
@@ -77,6 +85,43 @@ func validateCredentialInput(in *CredentialInput, isCreate bool) error {
 		return model.ValidationField("secret", "密钥/Token 不能为空")
 	}
 	return nil
+}
+
+// blockedNonAdminCredentialHost rejects loopback/link-local/multicast targets
+// for non-admin credentials, limiting SSRF surface without blocking LAN Git hosts.
+func blockedNonAdminCredentialHost(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == "" {
+		return true
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast()
+	}
+	return false
+}
+
+// canUsePlatformFeatures distinguishes trusted accounts (admin-created users and
+// admins) from public self-registered accounts, which remain restricted until an
+// administrator promotes them.
+func canUsePlatformFeatures(actor *model.User) bool {
+	return actor != nil && actor.Enabled && (actor.Role == model.RoleAdmin || !actor.SelfRegistered)
+}
+
+func (s *PlatformService) ensurePlatformAccess(actor *model.User) error {
+	if !canUsePlatformFeatures(actor) {
+		return model.ErrForbidden("自助注册账号需管理员审批/提升为管理员后方可使用平台凭据、仓库绑定与手动部署功能")
+	}
+	return nil
+}
+
+func ownerValidationError(owner string) error {
+	if strings.Contains(owner, "/") && model.IsValidOwnerPath(owner) {
+		return model.ValidationField("owner", "暂不支持 GitLab 子组（嵌套命名空间）仓库；请选择单级群组仓库，或使用支持子组的接入方式")
+	}
+	return model.ValidationField("owner", "owner 格式非法（字母数字开头，仅含字母数字 . _ -）")
 }
 
 func (s *PlatformService) credentialView(c *model.PlatformCredential, ownerName string) *model.CredentialView {
@@ -102,7 +147,10 @@ func (s *PlatformService) credentialView(c *model.PlatformCredential, ownerName 
 
 // CreateCredential creates an encrypted credential owned by the actor.
 func (s *PlatformService) CreateCredential(actor *model.User, ip string, in CredentialInput) (*model.CredentialView, error) {
-	if err := validateCredentialInput(&in, true); err != nil {
+	if err := s.ensurePlatformAccess(actor); err != nil {
+		return nil, err
+	}
+	if err := validateCredentialInput(&in, true, actor); err != nil {
 		return nil, err
 	}
 	if !s.Box.Enabled() {
@@ -137,6 +185,9 @@ func (s *PlatformService) canManageCredential(actor *model.User, c *model.Platfo
 
 // UpdateCredential updates a credential owned by actor (or any if admin).
 func (s *PlatformService) UpdateCredential(actor *model.User, ip, id string, in CredentialInput) (*model.CredentialView, error) {
+	if err := s.ensurePlatformAccess(actor); err != nil {
+		return nil, err
+	}
 	c, err := s.Store.GetCredential(id)
 	if err != nil {
 		return nil, err
@@ -163,7 +214,7 @@ func (s *PlatformService) UpdateCredential(actor *model.User, ip, id string, in 
 		in.Username = c.Username
 	}
 	// Allow keeping existing secret when left empty.
-	if err := validateCredentialInput(&in, false); err != nil {
+	if err := validateCredentialInput(&in, false, actor); err != nil {
 		return nil, err
 	}
 	c.Platform = in.Platform
@@ -195,6 +246,9 @@ func (s *PlatformService) UpdateCredential(actor *model.User, ip, id string, in 
 
 // DeleteCredential deletes a credential if unused.
 func (s *PlatformService) DeleteCredential(actor *model.User, ip, id string) error {
+	if err := s.ensurePlatformAccess(actor); err != nil {
+		return err
+	}
 	c, err := s.Store.GetCredential(id)
 	if err != nil {
 		return err
@@ -238,6 +292,9 @@ func (s *PlatformService) ListCredentials(actor *model.User, all bool) ([]model.
 
 // GetCredentialForActor fetches a credential with ownership check.
 func (s *PlatformService) GetCredentialForActor(actor *model.User, id string) (*model.PlatformCredential, error) {
+	if err := s.ensurePlatformAccess(actor); err != nil {
+		return nil, err
+	}
 	c, err := s.Store.GetCredential(id)
 	if err != nil {
 		return nil, err
@@ -262,6 +319,9 @@ func (s *PlatformService) credClient(c *model.PlatformCredential) (*platform.Hos
 
 // TestCredential validates a stored credential against the platform API.
 func (s *PlatformService) TestCredential(actor *model.User, ip, id string) (map[string]any, error) {
+	if err := s.ensurePlatformAccess(actor); err != nil {
+		return nil, err
+	}
 	c, err := s.Store.GetCredential(id)
 	if err != nil {
 		return nil, err
@@ -285,6 +345,77 @@ func (s *PlatformService) TestCredential(actor *model.User, ip, id string) (map[
 	}
 	writeAudit(s.Store, actor.ID, actor.Username, "credential.test", c.ID, "success", ip, "")
 	return map[string]any{"ok": true, "message": "连接成功", "username": username}, nil
+}
+
+// ListCredentialRepos lists repositories visible to the credential's account.
+// The bool result reports that the platform page cap truncated the list.
+func (s *PlatformService) ListCredentialRepos(actor *model.User, credentialID string) ([]model.CredentialRepo, bool, error) {
+	cred, err := s.GetCredentialForActor(actor, credentialID)
+	if err != nil {
+		return nil, false, err
+	}
+	client, secret, err := s.credClient(cred)
+	if err != nil {
+		if errors.Is(err, model.ErrMasterKeyNeeded) {
+			return nil, false, model.ErrMasterKeyNeeded
+		}
+		return nil, false, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	repos, truncated, err := client.ListRepos(ctx)
+	if err != nil {
+		return nil, false, model.NewError(502, model.CodeInternal, "获取平台仓库列表失败: "+platform.RedactString(err.Error(), secret))
+	}
+	items := make([]model.CredentialRepo, 0, len(repos))
+	for _, r := range repos {
+		items = append(items, model.CredentialRepo{
+			Owner:         r.Owner,
+			Repo:          r.Repo,
+			FullName:      r.FullName,
+			DefaultBranch: r.DefaultBranch,
+			Description:   r.Description,
+			Private:       r.Private,
+			WebURL:        r.WebURL,
+			Unsupported:   r.Unsupported,
+			SkipReason:    r.SkipReason,
+		})
+	}
+	return items, truncated, nil
+}
+
+// ListCredentialBranches lists branches for a repository accessible via the credential.
+func (s *PlatformService) ListCredentialBranches(actor *model.User, credentialID, owner, repo string) ([]model.CredentialBranch, bool, error) {
+	cred, err := s.GetCredentialForActor(actor, credentialID)
+	if err != nil {
+		return nil, false, err
+	}
+	owner = strings.TrimSpace(owner)
+	repo = strings.TrimSpace(repo)
+	if owner == "" || !model.IsValidOwnerOrRepo(owner) {
+		return nil, false, ownerValidationError(owner)
+	}
+	if repo == "" || !model.IsValidOwnerOrRepo(repo) {
+		return nil, false, model.ValidationField("repo", "repo 格式非法（字母数字开头，仅含字母数字 . _ -）")
+	}
+	client, secret, err := s.credClient(cred)
+	if err != nil {
+		if errors.Is(err, model.ErrMasterKeyNeeded) {
+			return nil, false, model.ErrMasterKeyNeeded
+		}
+		return nil, false, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	branches, truncated, err := client.ListBranches(ctx, owner, repo)
+	if err != nil {
+		return nil, false, model.NewError(502, model.CodeInternal, "获取平台分支列表失败: "+platform.RedactString(err.Error(), secret))
+	}
+	items := make([]model.CredentialBranch, 0, len(branches))
+	for _, b := range branches {
+		items = append(items, model.CredentialBranch{Name: b.Name, Default: b.Default})
+	}
+	return items, truncated, nil
 }
 
 // ---- Bindings ----
@@ -311,6 +442,9 @@ func (s *PlatformService) canManageBinding(actor *model.User, b *model.Repositor
 
 // CreateBinding creates a repository binding with a freshly generated webhook secret.
 func (s *PlatformService) CreateBinding(actor *model.User, ip string, in BindingInput, publicURL string) (*model.RepositoryBinding, string, error) {
+	if err := s.ensurePlatformAccess(actor); err != nil {
+		return nil, "", err
+	}
 	in.Owner = strings.TrimSpace(in.Owner)
 	in.Repo = strings.TrimSpace(in.Repo)
 	in.Branch = strings.TrimSpace(in.Branch)
@@ -322,7 +456,7 @@ func (s *PlatformService) CreateBinding(actor *model.User, ip string, in Binding
 		return nil, "", err
 	}
 	if !model.IsValidOwnerOrRepo(in.Owner) {
-		return nil, "", model.ValidationField("owner", "owner 格式非法（字母数字开头，仅含字母数字 . _ -）")
+		return nil, "", ownerValidationError(in.Owner)
 	}
 	if !model.IsValidOwnerOrRepo(in.Repo) {
 		return nil, "", model.ValidationField("repo", "repo 格式非法（字母数字开头，仅含字母数字 . _ -）")
@@ -373,6 +507,9 @@ func (s *PlatformService) CreateBinding(actor *model.User, ip string, in Binding
 
 // GetBindingForActor loads a binding with ownership check.
 func (s *PlatformService) GetBindingForActor(actor *model.User, id string) (*model.RepositoryBinding, error) {
+	if err := s.ensurePlatformAccess(actor); err != nil {
+		return nil, err
+	}
 	b, err := s.Store.GetBinding(id)
 	if err != nil {
 		return nil, err

@@ -281,6 +281,9 @@ func (d *DeployService) execute(task model.DeployTask) {
 	if strings.TrimSpace(pushJSON) == "" {
 		pushJSON = "{}"
 	}
+	// Always stamp the bound credential's real platform so source/edit links stay
+	// correct even for manual deploys and retried legacy tasks.
+	pushJSON = withPushPlatform(pushJSON, cred.Platform)
 	if err := platform.WriteFileAtomic(filepath.Join(worktree, "gitage.push.json"), []byte(pushJSON), 0o644); err != nil {
 		d.failTask(&task, secret, fmt.Errorf("写入 gitage.push.json 失败: %w", err))
 		return
@@ -410,6 +413,9 @@ func (d *DeployService) publish(staging, target, owner, repo, branchKey string) 
 
 // TriggerManual creates a manual deploy task for a binding.
 func (d *DeployService) TriggerManual(actor *model.User, ip string, b *model.RepositoryBinding) (*model.DeployTask, error) {
+	if !canUsePlatformFeatures(actor) {
+		return nil, model.ErrForbidden("自助注册账号需管理员审批/提升为管理员后方可使用平台凭据、仓库绑定与手动部署功能")
+	}
 	if !b.Enabled {
 		return nil, model.ErrConflict("仓库绑定已禁用")
 	}
@@ -448,6 +454,18 @@ func (d *DeployService) TriggerManual(actor *model.User, ip string, b *model.Rep
 		push["after"] = ""
 	}
 	push["repository"] = repoObj
+	platformName := ""
+	if b.CredentialID != "" {
+		if cred, err := d.Store.GetCredential(b.CredentialID); err == nil && cred != nil {
+			platformName = cred.Platform
+		}
+	}
+	if !model.ValidPlatform(platformName) {
+		platformName = b.Platform
+	}
+	if model.ValidPlatform(platformName) {
+		push["gitage_platform"] = platformName
+	}
 	if _, ok := push["pusher"]; !ok {
 		push["pusher"] = map[string]any{"login": actor.Username, "username": actor.Username, "full_name": actor.DisplayName}
 	}
@@ -479,6 +497,9 @@ func (d *DeployService) TriggerManual(actor *model.User, ip string, b *model.Rep
 
 // RetryTask retries a failed task; restrictOwnerID limits to a user's own bindings (admin passes "").
 func (d *DeployService) RetryTask(actor *model.User, ip, taskID, restrictOwnerID string) (*model.DeployTask, error) {
+	if !canUsePlatformFeatures(actor) {
+		return nil, model.ErrForbidden("自助注册账号需管理员审批/提升为管理员后方可使用平台凭据、仓库绑定与手动部署功能")
+	}
 	task, err := d.Store.GetDeployTask(taskID)
 	if err != nil {
 		return nil, err
@@ -524,4 +545,30 @@ func (d *DeployService) RunTaskNow(taskID string) {
 		return
 	}
 	d.execute(*task)
+}
+
+// withPushPlatform stamps gitage_platform onto a push payload using the bound
+// credential's platform. It leaves already-stamped payloads untouched.
+func withPushPlatform(raw, platformName string) string {
+	if !model.ValidPlatform(platformName) {
+		return raw
+	}
+	var obj map[string]any
+	if strings.TrimSpace(raw) != "" {
+		if err := json.Unmarshal([]byte(raw), &obj); err != nil {
+			obj = nil
+		}
+	}
+	if obj == nil {
+		obj = map[string]any{}
+	}
+	if existing, ok := obj["gitage_platform"].(string); ok && strings.EqualFold(strings.TrimSpace(existing), platformName) {
+		return raw
+	}
+	obj["gitage_platform"] = platformName
+	b, err := json.Marshal(obj)
+	if err != nil {
+		return raw
+	}
+	return string(b)
 }

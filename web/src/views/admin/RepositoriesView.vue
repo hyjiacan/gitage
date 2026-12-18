@@ -70,23 +70,120 @@
     </div>
 
     <!-- Create dialog -->
-    <el-dialog v-model="createOpen" title="新增仓库绑定" width="520px">
+    <el-dialog v-model="createOpen" title="新增仓库绑定" width="min(580px, 94vw)">
       <el-form label-position="top" @submit.prevent>
         <el-form-item label="平台凭据" required>
-          <el-select v-model="createForm.credentialId" placeholder="选择凭据" style="width: 100%">
+          <el-select v-model="createForm.credentialId" placeholder="选择凭据" style="width: 100%" @change="onCredentialChange">
             <el-option v-for="c in credentials" :key="c.id" :label="`${c.name}（${c.platform} · ${c.baseUrl}）`" :value="c.id" />
           </el-select>
           <div v-if="credentials.length === 0" class="faint">还没有凭据，请先到「{{ scope === 'admin' ? '全部凭据' : '我的凭据' }}」页面创建。</div>
         </el-form-item>
-        <el-form-item label="仓库 owner" required>
-          <el-input v-model="createForm.owner" placeholder="例如 teamcity" />
+
+        <el-form-item label="仓库来源">
+          <el-radio-group v-model="createForm.source" @change="onSourceChange">
+            <el-radio-button value="platform">从平台选择</el-radio-button>
+            <el-radio-button value="manual">手动输入</el-radio-button>
+          </el-radio-group>
+          <div class="faint source-hint">
+            {{ createForm.source === 'platform' ? '自动加载该凭据可访问的仓库与分支；若仓库不在列表中，可切换为手动输入。' : '手动填写 owner / repo / 分支，适合列表未返回或自定义分支。' }}
+          </div>
         </el-form-item>
-        <el-form-item label="仓库名 repo" required>
-          <el-input v-model="createForm.repo" placeholder="例如 docs" />
-        </el-form-item>
-        <el-form-item label="分支" required>
-          <el-input v-model="createForm.branch" placeholder="master（支持 feature/x 多级分支）" />
-        </el-form-item>
+
+        <template v-if="createForm.source === 'platform'">
+          <el-form-item label="选择仓库">
+            <el-select
+              v-model="selectedRepoFullName"
+              filterable
+              clearable
+              :loading="reposLoading"
+              placeholder="选择该凭据有权限的仓库"
+              style="width: 100%"
+              @change="onRepoSelect"
+            >
+              <el-option v-for="r in repos" :key="r.fullName" :label="r.fullName" :value="r.fullName">
+                <div class="repo-option">
+                  <span class="mono-text repo-option-name">{{ r.fullName }}</span>
+                  <span v-if="r.private" class="badge badge-24h">私有</span>
+                  <span v-if="r.description" class="faint repo-option-desc">{{ r.description }}</span>
+                </div>
+              </el-option>
+            </el-select>
+            <div v-if="!createForm.credentialId" class="faint source-hint">请先选择平台凭据。</div>
+            <div v-else-if="reposLoading" class="faint source-hint" role="status">正在加载仓库列表…</div>
+            <div v-else-if="reposError" class="error-alert repo-error" role="alert">
+              <span>仓库加载失败：{{ reposError }}（可切换为「手动输入」）</span>
+              <el-button size="small" @click="loadRepos()">重试</el-button>
+            </div>
+            <div v-else-if="reposLoadedFor === createForm.credentialId && repos.length === 0" class="faint source-hint">
+              {{ reposWarnings.length > 0 ? '该凭据下没有可绑定的仓库（部分仓库暂不支持，详见下方提示）。' : '该凭据下没有可访问的仓库，可点击重试或切换为「手动输入」。' }}
+              <el-button size="small" link type="primary" @click="loadRepos()">重试</el-button>
+            </div>
+            <div v-if="reposLoadedFor === createForm.credentialId && reposTruncated" class="warning-alert repo-warning" role="status">
+              <span>仓库列表已达到分页上限，仅显示前 {{ repos.length }} 条，可能还有更多仓库未列出；可切换为「手动输入」直接填写 owner / repo。</span>
+            </div>
+            <div v-if="reposLoadedFor === createForm.credentialId && reposWarnings.length > 0" class="warning-alert repo-warning" role="status">
+              <span v-for="(w, idx) in reposWarnings" :key="idx" class="repo-warning-line">{{ w }}</span>
+            </div>
+          </el-form-item>
+
+          <el-form-item label="仓库 owner" required>
+            <el-input v-model="createForm.owner" placeholder="例如 teamcity" />
+          </el-form-item>
+          <el-form-item label="仓库名 repo" required>
+            <el-input v-model="createForm.repo" placeholder="例如 docs" />
+          </el-form-item>
+          <el-form-item label="分支" required>
+            <el-select
+              v-model="createForm.branch"
+              filterable
+              allow-create
+              default-first-option
+              :loading="branchesLoading"
+              placeholder="选择或输入分支"
+              style="width: 100%"
+            >
+              <el-option
+                v-if="createForm.branch && !branches.some((b) => b.name === createForm.branch)"
+                :label="createForm.branch"
+                :value="createForm.branch"
+              />
+              <el-option
+                v-for="b in branches"
+                :key="b.name"
+                :label="b.name"
+                :value="b.name"
+              >
+                <span class="mono-text">{{ b.name }}</span>
+                <span v-if="b.default" class="badge badge-7d" style="margin-left: 6px">默认</span>
+              </el-option>
+            </el-select>
+            <div v-if="branchesLoading" class="faint source-hint" role="status">正在加载分支列表…</div>
+            <div v-else-if="branchesError" class="error-alert repo-error" role="alert">
+              <span>分支加载失败：{{ branchesError }}（可直接输入分支名）</span>
+              <el-button size="small" @click="loadBranches()">重试</el-button>
+            </div>
+            <div v-else-if="branchesLoadedFor && branches.length === 0" class="faint source-hint">
+              未获取到分支列表，可直接输入分支名（支持 feature/x 多级分支）。
+            </div>
+            <div v-else class="faint source-hint">支持直接输入多级分支，例如 feature/x。</div>
+            <div v-if="branchesLoadedFor && branchesTruncated" class="warning-alert repo-warning" role="status">
+              <span>分支列表已达到分页上限，仅显示前 {{ branches.length }} 条，可能还有更多分支未列出；可直接输入分支名。</span>
+            </div>
+          </el-form-item>
+        </template>
+
+        <template v-else>
+          <el-form-item label="仓库 owner" required>
+            <el-input v-model="createForm.owner" placeholder="例如 teamcity" />
+          </el-form-item>
+          <el-form-item label="仓库名 repo" required>
+            <el-input v-model="createForm.repo" placeholder="例如 docs" />
+          </el-form-item>
+          <el-form-item label="分支" required>
+            <el-input v-model="createForm.branch" placeholder="master（支持 feature/x 多级分支）" />
+          </el-form-item>
+        </template>
+
         <el-form-item>
           <el-checkbox v-model="createForm.registerHook">保存后立即在平台幂等注册 Webhook</el-checkbox>
         </el-form-item>
@@ -158,7 +255,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import type { Binding, Credential } from '@/types'
+import type { Binding, Credential, CredentialBranch, CredentialRepo } from '@/types'
 import type { Scope } from '@/api'
 import {
   createBinding,
@@ -167,6 +264,8 @@ import {
   deployBinding,
   getBindingConfig,
   listBindings,
+  listCredentialBranches,
+  listCredentialRepos,
   listCredentials,
   registerHook,
   updateBinding,
@@ -184,7 +283,29 @@ const saving = ref(false)
 const busyId = ref('')
 
 const createOpen = ref(false)
-const createForm = reactive({ credentialId: '', owner: '', repo: '', branch: 'master', registerHook: true })
+const createForm = reactive({
+  credentialId: '',
+  source: 'platform' as 'platform' | 'manual',
+  owner: '',
+  repo: '',
+  branch: 'master',
+  registerHook: true,
+})
+
+const selectedRepoFullName = ref('')
+const repos = ref<CredentialRepo[]>([])
+const reposLoading = ref(false)
+const reposError = ref('')
+const reposLoadedFor = ref('')
+const reposTruncated = ref(false)
+const reposWarnings = ref<string[]>([])
+const branches = ref<CredentialBranch[]>([])
+const branchesLoading = ref(false)
+const branchesError = ref('')
+const branchesLoadedFor = ref('')
+const branchesTruncated = ref(false)
+let reposReqSeq = 0
+let branchesReqSeq = 0
 
 const editOpen = ref(false)
 const editId = ref('')
@@ -230,13 +351,172 @@ async function load() {
   }
 }
 
+function resetBranches() {
+  branchesReqSeq++
+  branches.value = []
+  branchesError.value = ''
+  branchesLoading.value = false
+  branchesLoadedFor.value = ''
+  branchesTruncated.value = false
+}
+
+function resetRepoDiscovery() {
+  reposReqSeq++
+  selectedRepoFullName.value = ''
+  repos.value = []
+  reposError.value = ''
+  reposLoading.value = false
+  reposLoadedFor.value = ''
+  reposTruncated.value = false
+  reposWarnings.value = []
+  resetBranches()
+}
+
 function openCreate() {
+  resetRepoDiscovery()
   createForm.credentialId = credentials.value[0]?.id || ''
+  createForm.source = 'platform'
   createForm.owner = ''
   createForm.repo = ''
   createForm.branch = 'master'
   createForm.registerHook = true
   createOpen.value = true
+  if (createForm.credentialId) loadRepos()
+}
+
+async function loadRepos() {
+  const credId = createForm.credentialId
+  reposReqSeq++
+  const mySeq = reposReqSeq
+  selectedRepoFullName.value = ''
+  repos.value = []
+  reposError.value = ''
+  reposTruncated.value = false
+  reposWarnings.value = []
+  resetBranches()
+  if (!credId) {
+    reposLoading.value = false
+    reposLoadedFor.value = ''
+    return
+  }
+  reposLoading.value = true
+  reposLoadedFor.value = credId
+  try {
+    const res = await listCredentialRepos(props.scope, credId)
+    if (mySeq !== reposReqSeq || createForm.credentialId !== credId) return
+    repos.value = res.items || []
+    reposTruncated.value = !!res.truncated
+    reposWarnings.value = Array.isArray(res.warnings) ? res.warnings : []
+    const match = repos.value.find(
+      (r) => r.owner === createForm.owner.trim() && r.repo === createForm.repo.trim(),
+    )
+    if (match) {
+      selectedRepoFullName.value = match.fullName
+      if (!createForm.branch.trim()) createForm.branch = match.defaultBranch || 'master'
+      if (!branches.value.length && !branchesLoading.value) loadBranches()
+    }
+  } catch (e) {
+    if (mySeq !== reposReqSeq || createForm.credentialId !== credId) return
+    reposError.value = errorMessage(e)
+    repos.value = []
+    reposTruncated.value = false
+    reposWarnings.value = []
+  } finally {
+    if (mySeq === reposReqSeq) reposLoading.value = false
+  }
+}
+
+async function loadBranches() {
+  const credId = createForm.credentialId
+  const owner = createForm.owner.trim()
+  const repoName = createForm.repo.trim()
+  branchesReqSeq++
+  const mySeq = branchesReqSeq
+  branches.value = []
+  branchesError.value = ''
+  branchesLoadedFor.value = ''
+  branchesTruncated.value = false
+  if (!credId || !owner || !repoName) {
+    branchesLoading.value = false
+    return
+  }
+  const key = `${credId}|${owner}/${repoName}`
+  branchesLoading.value = true
+  try {
+    const res = await listCredentialBranches(props.scope, credId, owner, repoName)
+    if (mySeq !== branchesReqSeq) return
+    branches.value = res.items || []
+    branchesTruncated.value = !!res.truncated
+    const current = createForm.branch
+    if (!current || !branches.value.some((b) => b.name === current)) {
+      const def = branches.value.find((b) => b.default)?.name
+      if (def) createForm.branch = def
+      else if (!current) createForm.branch = branches.value[0]?.name || 'master'
+    }
+  } catch (e) {
+    if (mySeq !== branchesReqSeq) return
+    branchesError.value = errorMessage(e)
+    branches.value = []
+    branchesTruncated.value = false
+  } finally {
+    if (mySeq === branchesReqSeq) {
+      branchesLoading.value = false
+      branchesLoadedFor.value = key
+    }
+  }
+}
+
+function resetFormForCredential() {
+  resetRepoDiscovery()
+  createForm.owner = ''
+  createForm.repo = ''
+  createForm.branch = 'master'
+}
+
+function onCredentialChange() {
+  resetFormForCredential()
+  const cred = credentials.value.find((c) => c.id === createForm.credentialId)
+  if (cred && /^file:/i.test(cred.baseUrl || '')) {
+    // 本地路径镜像无法通过平台 API 列出仓库，自动切换为手动输入。
+    createForm.source = 'manual'
+    return
+  }
+  if (createForm.source === 'platform' && createForm.credentialId) loadRepos()
+}
+
+function onSourceChange() {
+  if (createForm.source === 'manual') {
+    selectedRepoFullName.value = ''
+    return
+  }
+  if (!createForm.credentialId) return
+  if (reposLoadedFor.value !== createForm.credentialId) {
+    loadRepos()
+    return
+  }
+  const match = repos.value.find((r) => r.owner === createForm.owner.trim() && r.repo === createForm.repo.trim())
+  if (match) {
+    selectedRepoFullName.value = match.fullName
+    if (!createForm.branch.trim()) createForm.branch = match.defaultBranch || 'master'
+    if (!branches.value.length && !branchesLoading.value) loadBranches()
+  } else {
+    selectedRepoFullName.value = ''
+  }
+}
+
+function onRepoSelect(value: string) {
+  const repo = repos.value.find((r) => r.fullName === value)
+  if (!repo) {
+    createForm.owner = ''
+    createForm.repo = ''
+    createForm.branch = 'master'
+    resetBranches()
+    return
+  }
+  createForm.owner = repo.owner
+  createForm.repo = repo.repo
+  createForm.branch = repo.defaultBranch || 'master'
+  loadBranches()
 }
 
 function showSecret(binding: Binding) {
@@ -249,7 +529,11 @@ function showSecret(binding: Binding) {
 
 async function submitCreate() {
   if (!createForm.credentialId || !createForm.owner.trim() || !createForm.repo.trim() || !createForm.branch.trim()) {
-    ElMessage.warning('请填写完整的凭据、owner、repo 与分支')
+    ElMessage.warning(
+      createForm.source === 'platform'
+        ? '请选择凭据、仓库与分支（或手动填写完整的 owner、repo 与分支）'
+        : '请填写完整的凭据、owner、repo 与分支',
+    )
     return
   }
   saving.value = true
@@ -392,6 +676,15 @@ async function submitUnlink() {
 
 onMounted(load)
 watch(() => props.scope, load)
+
+watch(
+  () => [createForm.owner, createForm.repo],
+  () => {
+    if (createForm.source !== 'platform') return
+    const match = repos.value.find((r) => r.owner === createForm.owner.trim() && r.repo === createForm.repo.trim())
+    selectedRepoFullName.value = match ? match.fullName : ''
+  },
+)
 </script>
 
 <style scoped>
@@ -406,5 +699,39 @@ watch(() => props.scope, load)
   overflow: auto;
   max-height: 420px;
   margin: 0;
+}
+.source-hint {
+  margin-top: 4px;
+  line-height: 1.5;
+}
+.repo-error {
+  margin-top: 6px;
+  margin-bottom: 0;
+  width: 100%;
+}
+.repo-warning {
+  margin-top: 6px;
+  margin-bottom: 0;
+  width: 100%;
+  font-size: 12.5px;
+}
+.repo-warning-line {
+  display: block;
+}
+.repo-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.repo-option-name {
+  flex: none;
+}
+.repo-option-desc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 </style>

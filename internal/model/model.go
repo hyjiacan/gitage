@@ -170,16 +170,20 @@ const (
 
 // User is an admin/user account.
 type User struct {
-	ID           string         `json:"id"`
-	Username     string         `json:"username"`
-	PasswordHash string         `json:"-"`
-	DisplayName  string         `json:"displayName"`
-	Email        string         `json:"email"`
-	Role         string         `json:"role"`
-	Enabled      bool           `json:"enabled"`
-	CreatedAt    time.Time      `json:"createdAt"`
-	UpdatedAt    time.Time      `json:"updatedAt"`
-	Identities   []AuthIdentity `json:"identities,omitempty"`
+	ID           string `json:"id"`
+	Username     string `json:"username"`
+	PasswordHash string `json:"-"`
+	DisplayName  string `json:"displayName"`
+	Email        string `json:"email"`
+	Role         string `json:"role"`
+	Enabled      bool   `json:"enabled"`
+	// SelfRegistered marks accounts created through public self-registration.
+	// They are untrusted by default and cannot use platform credentials/bindings
+	// until an administrator grants them trusted access (e.g. promotes to admin).
+	SelfRegistered bool           `json:"selfRegistered,omitempty"`
+	CreatedAt      time.Time      `json:"createdAt"`
+	UpdatedAt      time.Time      `json:"updatedAt"`
+	Identities     []AuthIdentity `json:"identities,omitempty"`
 }
 
 type AuthIdentity struct {
@@ -213,6 +217,27 @@ type PlatformCredential struct {
 	OwnerUserID string    `json:"ownerUserId"`
 	CreatedAt   time.Time `json:"createdAt"`
 	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+// CredentialRepo is one repository selectable when binding a credential.
+type CredentialRepo struct {
+	Owner         string `json:"owner"`
+	Repo          string `json:"repo"`
+	FullName      string `json:"fullName"`
+	DefaultBranch string `json:"defaultBranch"`
+	Description   string `json:"description"`
+	Private       bool   `json:"private"`
+	WebURL        string `json:"webUrl"`
+	// Unsupported marks repositories that are discoverable but cannot currently
+	// be bound (e.g. GitLab nested subgroup namespaces), with SkipReason explaining why.
+	Unsupported bool   `json:"unsupported,omitempty"`
+	SkipReason  string `json:"skipReason,omitempty"`
+}
+
+// CredentialBranch is one branch selectable when binding a credential repository.
+type CredentialBranch struct {
+	Name    string `json:"name"`
+	Default bool   `json:"default"`
 }
 
 // CredentialView is the masked API representation.
@@ -331,6 +356,7 @@ type BranchOverview struct {
 	PageConfig  PageConfig     `json:"pageConfig"`
 	Readme      string         `json:"readme"`
 	RepoURL     string         `json:"repoUrl"`
+	BranchURL   string         `json:"branchUrl"`
 	EditURLBase string         `json:"editUrlBase"`
 	UpdatedAt   time.Time      `json:"updatedAt"`
 }
@@ -408,6 +434,20 @@ func IsValidOwnerOrRepo(s string) bool {
 		c := s[i]
 		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
 		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// IsValidOwnerPath validates a multi-segment owner path (used to recognise
+// GitLab nested subgroup namespaces such as "group/sub").
+func IsValidOwnerPath(s string) bool {
+	if s == "" || len(s) > 255 {
+		return false
+	}
+	for _, seg := range strings.Split(s, "/") {
+		if !IsValidOwnerOrRepo(seg) {
 			return false
 		}
 	}

@@ -21,25 +21,23 @@ func (h *Handler) registerPublicRoutes(g *gin.RouterGroup) {
 	g.GET("/projects/:user/:project/:branch/file-meta", h.apiBranchFileMeta)
 	g.GET("/projects/:user/:project/:branch/deploy-status", h.apiBranchDeployStatus)
 	g.GET("/projects/:user/:project/:branch/recent-updates", h.apiBranchRecentUpdates)
+	g.GET("/projects/:user/:project/:branch/search", h.apiBranchSearch)
 }
 
 func (h *Handler) apiMeta(c *gin.Context) {
 	mode := h.Cfg.FileInfo.Mode
-	providers := []string{"local"}
-	for name, p := range h.Auth.Providers {
-		if p.Enabled() {
-			providers = append(providers, name)
-		}
-	}
+	providers := h.Auth.ProviderNames()
+	site := h.Cfg.SiteSnapshot()
+	preview := h.Cfg.PreviewSnapshot()
 	c.JSON(http.StatusOK, model.MetaResponse{
-		Name:           h.Cfg.Site.Name,
-		Description:    h.Cfg.Site.Description,
-		KKFileViewURL:  h.Cfg.Preview.KKFileViewURL,
+		Name:           site.Name,
+		Description:    site.Description,
+		KKFileViewURL:  preview.KKFileViewURL,
 		EnableFileInfo: mode != model.FileInfoOff,
 		FileInfoMode:   mode,
 		Features: map[string]any{
 			"authProviders": providers,
-			"previewOffice": h.Cfg.Preview.KKFileViewURL != "",
+			"previewOffice": preview.KKFileViewURL != "",
 			"fileInfoModes": []string{model.FileInfoOff, model.FileInfoLazy, model.FileInfoIndexed},
 		},
 		Version: h.Version,
@@ -159,4 +157,22 @@ func (h *Handler) apiBranchRecentUpdates(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+func (h *Handler) apiBranchSearch(c *gin.Context) {
+	limit := 50
+	if raw := strings.TrimSpace(c.Query("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			if n > 200 {
+				n = 200
+			}
+			limit = n
+		}
+	}
+	res, err := h.Content.SearchFiles(c.Param("user"), c.Param("project"), c.Param("branch"), c.Query("q"), limit)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, res)
 }

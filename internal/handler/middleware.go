@@ -84,8 +84,7 @@ func (h *Handler) csrfMiddleware() gin.HandlerFunc {
 			respondError(c, model.ErrForbidden("缺少 Origin/Referer，无法校验请求来源"))
 			return
 		}
-		expected := h.expectedOrigin(c)
-		if normalizeOrigin(origin) != normalizeOrigin(expected) {
+		if !h.originAcceptable(c, origin) {
 			respondError(c, model.ErrForbidden("请求来源校验失败"))
 			return
 		}
@@ -94,9 +93,6 @@ func (h *Handler) csrfMiddleware() gin.HandlerFunc {
 }
 
 func (h *Handler) expectedOrigin(c *gin.Context) string {
-	if h.Cfg.Server.PublicURL != "" {
-		return h.Cfg.Server.PublicURL
-	}
 	scheme := "http"
 	if c.Request.TLS != nil {
 		scheme = "https"
@@ -105,6 +101,89 @@ func (h *Handler) expectedOrigin(c *gin.Context) string {
 		scheme = proto
 	}
 	return scheme + "://" + c.Request.Host
+}
+
+// originAcceptable accepts either the origin derived from the actual request
+// (Host/TLS) or the configured public URL, so deployments reachable via both
+// LAN IP and localhost/proxy keep CSRF checks working.
+func (h *Handler) originAcceptable(c *gin.Context, origin string) bool {
+	o := normalizeOrigin(origin)
+	reqO := normalizeOrigin(h.expectedOrigin(c))
+	if o == reqO {
+		return true
+	}
+	pubO := ""
+	if h.Cfg.Server.PublicURL != "" {
+		pubO = normalizeOrigin(h.Cfg.Server.PublicURL)
+		if o == pubO {
+			return true
+		}
+	}
+	// Loopback host aliases (localhost / 127.0.0.1 / [::1]) are interchangeable on the same scheme+port.
+	if loopbackOriginEquivalent(o, reqO) || (pubO != "" && loopbackOriginEquivalent(o, pubO)) {
+		return true
+	}
+	// When the service is reachable on the public URL's scheme+port, also accept a loopback
+	// Origin from a local browser (e.g. public_url=http://172.16.3.50:1997 and
+	// Origin: http://localhost:1997 targeting the same port).
+	if pubO != "" && isLoopbackOrigin(o) && sameSchemePort(o, pubO) && sameSchemePort(reqO, pubO) {
+		return true
+	}
+	return false
+}
+
+type originParts struct {
+	scheme   string
+	host     string
+	port     string
+	loopback bool
+}
+
+func parseOriginParts(o string) (originParts, bool) {
+	u, err := url.Parse(strings.TrimSpace(o))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return originParts{}, false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if port == "" {
+		switch scheme {
+		case "http":
+			port = "80"
+		case "https":
+			port = "443"
+		}
+	}
+	return originParts{
+		scheme:   scheme,
+		host:     host,
+		port:     port,
+		loopback: host == "localhost" || host == "127.0.0.1" || host == "::1",
+	}, true
+}
+
+func loopbackOriginEquivalent(a, b string) bool {
+	pa, oka := parseOriginParts(a)
+	pb, okb := parseOriginParts(b)
+	if !oka || !okb || !pa.loopback || !pb.loopback {
+		return false
+	}
+	return pa.scheme == pb.scheme && pa.port == pb.port
+}
+
+func isLoopbackOrigin(o string) bool {
+	p, ok := parseOriginParts(o)
+	return ok && p.loopback
+}
+
+func sameSchemePort(a, b string) bool {
+	pa, oka := parseOriginParts(a)
+	pb, okb := parseOriginParts(b)
+	if !oka || !okb {
+		return false
+	}
+	return pa.scheme == pb.scheme && pa.port == pb.port
 }
 
 func normalizeOrigin(o string) string {

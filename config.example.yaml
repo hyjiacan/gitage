@@ -42,7 +42,11 @@ security:
 
 auth:
   local:
-    enabled: true             # 管理员通过 `gitage init-admin` 创建，无默认密码
+    enabled: true             # 管理员通过初始化页面或 `gitage init-admin` 创建，无默认密码
+    # 安全提示：自助注册默认关闭。开启后任何能访问站点的人都可注册账号；
+    # 自助注册账号默认不可创建平台凭据、仓库绑定或手动部署（避免 SSRF/本地仓库泄露），
+    # 需由管理员在用户管理中提升为管理员后才可使用平台功能。
+    registration_enabled: false
   oidc:
     enabled: false
     issuer_url: ""

@@ -1,8 +1,5 @@
 <template>
   <div class="page-container">
-    <h1 class="page-title">{{ meta?.name || 'Gitage' }}</h1>
-    <p class="page-subtitle">{{ meta?.description || 'Git 驱动的内网静态站点与文档服务' }}</p>
-
     <div v-if="error" class="error-alert">
       <span>加载失败：{{ error }}</span>
       <el-button size="small" @click="load">重试</el-button>
@@ -67,14 +64,13 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import type { MetaInfo, ProjectItem, RecentItem } from '@/types'
+import type { ProjectItem, RecentItem } from '@/types'
 import { errorMessage } from '@/api/client'
-import { getMeta, getRecentUpdates, listProjects } from '@/api'
+import { getRecentUpdates, listProjects } from '@/api'
 import { encodePath, publicProjectPath } from '@/utils/path'
 import RelativeTime from '@/components/RelativeTime.vue'
 import UpdateBadge from '@/components/UpdateBadge.vue'
 import EmptyState from '@/components/EmptyState.vue'
-import { isWithinHours } from '@/utils/time'
 
 interface AggregatedUpdate extends RecentItem {
   owner: string
@@ -83,7 +79,6 @@ interface AggregatedUpdate extends RecentItem {
   branchKey: string
 }
 
-const meta = ref<MetaInfo | null>(null)
 const projects = ref<ProjectItem[]>([])
 const recentUpdates = ref<AggregatedUpdate[]>([])
 const loading = ref(true)
@@ -114,8 +109,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [m, list] = await Promise.all([getMeta().catch(() => null), listProjects({ sort: 'updatedAt', page: 1, pageSize: 16 })])
-    meta.value = m
+    const list = await listProjects({ sort: 'updatedAt', page: 1, pageSize: 16 })
     projects.value = list.items
     // Aggregate recent updates for top branches with bounded concurrency (max 4) and silent fallback.
     const targets = list.items.slice(0, 8)
@@ -149,6 +143,9 @@ onMounted(load)
 <style scoped>
 .home-section {
   margin-top: 28px;
+}
+.home-section:first-child {
+  margin-top: 0;
 }
 .section-head {
   display: flex;

@@ -192,6 +192,10 @@ var migrations = [][]string{
 			PRIMARY KEY (owner, repo, branch_key)
 		)`,
 	},
+	// Version 2: distinguish self-registered accounts from admin-created users.
+	{
+		`ALTER TABLE admin_user ADD COLUMN self_registered INTEGER NOT NULL DEFAULT 0`,
+	},
 }
 
 func (s *Store) migrate() error {

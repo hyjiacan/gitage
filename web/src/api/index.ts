@@ -1,10 +1,15 @@
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from './client'
 import type {
   AuditLog,
+  AuthProvidersResponse,
   Binding,
   BranchOverview,
   CatalogNode,
   Credential,
+  CredentialBranch,
+  CredentialBranchesResponse,
+  CredentialRepo,
+  CredentialReposResponse,
   DeployStatus,
   DeployTask,
   FileContentResponse,
@@ -13,8 +18,10 @@ import type {
   MetaInfo,
   MetaItem,
   ProjectItem,
-  ProviderInfo,
   RecentItem,
+  RegisterInput,
+  SearchResult,
+  SetupStatus,
   TreeNode,
   User,
 } from '@/types'
@@ -39,9 +46,14 @@ export const getDeployStatus = (owner: string, repo: string, branchKey: string) 
   apiGet<DeployStatus>(`/projects/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branchKey)}/deploy-status`)
 export const getRecentUpdates = (owner: string, repo: string, branchKey: string, limit = 50) =>
   apiGet<{ items: RecentItem[] }>(`/projects/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branchKey)}/recent-updates`, { limit })
+export const searchFiles = (owner: string, repo: string, branchKey: string, q: string, limit = 50) =>
+  apiGet<SearchResult>(`/projects/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branchKey)}/search`, { q, limit })
 
 // Auth
-export const getAuthProviders = () => apiGet<{ providers: ProviderInfo[]; initialized: boolean }>('/auth/providers')
+export const getAuthProviders = () => apiGet<AuthProvidersResponse>('/auth/providers')
+export const getSetupStatus = () => apiGet<SetupStatus>('/setup/status')
+export const setupInit = (data: RegisterInput) => apiPost<{ user: User }>('/setup/init', data)
+export const registerLocal = (data: RegisterInput) => apiPost<{ user: User }>('/auth/register', data)
 export const loginLocal = (username: string, password: string) => apiPost<{ user: User }>('/auth/login', { username, password })
 export const loginLdap = (username: string, password: string) => apiPost<{ user: User }>('/auth/login/ldap', { username, password })
 export const logoutApi = () => apiPost<void>('/auth/logout')
@@ -81,6 +93,10 @@ export const updateCredential = (scope: Scope, id: string, data: CredentialInput
 export const deleteCredential = (scope: Scope, id: string) => apiDelete<void>(`${scopeBase(scope)}/credentials/${encodeURIComponent(id)}`)
 export const testCredential = (scope: Scope, id: string) =>
   apiPost<{ ok: boolean; message: string; username?: string }>(`${scopeBase(scope)}/credentials/${encodeURIComponent(id)}/test`)
+export const listCredentialRepos = (scope: Scope, id: string) =>
+  apiGet<CredentialReposResponse>(`${scopeBase(scope)}/credentials/${encodeURIComponent(id)}/repos`)
+export const listCredentialBranches = (scope: Scope, id: string, owner: string, repo: string) =>
+  apiGet<CredentialBranchesResponse>(`${scopeBase(scope)}/credentials/${encodeURIComponent(id)}/branches`, { owner, repo })
 
 export interface BindingInput {
   credentialId: string

@@ -169,3 +169,15 @@
   font-family: var(--font-mono);
   font-size: 12.5px;
 }
+
+.el-dialog {
+  max-width: calc(100vw - 24px);
+}
+
+.el-message-box {
+  max-width: calc(100vw - 24px);
+}
+
+.el-drawer {
+  max-width: 100vw;
+}

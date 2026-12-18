@@ -120,6 +120,31 @@ function useKkFileView(url, contentElement) {
   window.open(window.kkfileview + '/onlinePreview?url=' + encodeURIComponent(Base64.encode(decodeURI(url))), 'preview')
 }
 
+function loadHtml(content) {
+  if (!content) {
+    return
+  }
+  // 移除markdown代码块标记
+  var temp = content.split('\n')
+  if (temp.length > 0) {
+    if (temp[0][0] === '`') {
+      temp.shift()
+    }
+  }
+  if (temp.length > 0) {
+    if (temp[temp.length - 1][0] === '`') {
+      temp.pop()
+    }
+  }
+  content = temp.join('\n')
+  content.replace('<head>', '<base path="/raw/" /><head>')
+  var iframe = document.createElement('iframe')
+  iframe.name = 'preview'
+  iframe.id = 'iframe-preview'
+  iframe.srcdoc = content
+  $('#content').empty().append(iframe)
+}
+
 const markdownRender = initMarked()
 
 function loadFile(url, file) {
@@ -141,6 +166,11 @@ function loadFile(url, file) {
       var contentType = xhr.getResponseHeader('content-type')
       if (Object.prototype.toString.call(content) === '[object XMLDocument]') {
         contentElement.empty().append(content.documentElement)
+        return
+      }
+  
+      if (ext === 'html') {
+        loadHtml(content)
         return
       }
 

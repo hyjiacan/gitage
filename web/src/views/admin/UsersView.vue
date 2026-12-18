@@ -52,7 +52,16 @@
               <el-button size="small" @click="openEdit(row)">编辑</el-button>
               <el-button size="small" @click="openReset(row)">重置密码</el-button>
               <el-button size="small" @click="toggle(row)">{{ row.enabled ? '禁用' : '启用' }}</el-button>
-              <el-button size="small" type="danger" link @click="remove(row)">删除</el-button>
+              <el-button
+                size="small"
+                type="danger"
+                link
+                :disabled="row.id === auth.user?.id"
+                :title="row.id === auth.user?.id ? '不能删除当前登录的账号' : '删除用户'"
+                @click="remove(row)"
+              >
+                删除
+              </el-button>
             </div>
           </template>
         </el-table-column>
@@ -134,7 +143,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import type { User } from '@/types'
 import { adminCreateUser, adminDeleteUser, adminListUsers, adminResetPassword, adminToggleUser, adminUpdateUser } from '@/api'
 import { errorMessage } from '@/api/client'
+import { useAuthStore } from '@/stores/auth'
 
+const auth = useAuthStore()
 const items = ref<User[]>([])
 const total = ref(0)
 const page = ref(1)

@@ -73,6 +73,7 @@ export function prepare({ build = true } = {}) {
 
   const now = new Date().toISOString()
   const pushMeta = {
+    gitage_platform: 'gitea',
     ref: 'refs/heads/master',
     before: '0000000000000000000000000000000000000000',
     after: '1111111111111111111111111111111111111111',

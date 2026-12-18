@@ -2,10 +2,13 @@ package service
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
 	"gitage/internal/model"
+	"gitage/internal/store"
 )
 
 func TestPasswordHashing(t *testing.T) {
@@ -230,6 +233,151 @@ func TestSessionSlidingRenewal(t *testing.T) {
 	}
 }
 
+func TestSetupInitialAdminAndRegistration(t *testing.T) {
+	cfg := testConfig(t)
+	st := testStore(t, cfg)
+	box := testBox(t, cfg)
+	auth := NewAuthService(st, cfg, box, testLogger())
+
+	if !auth.SetupRequired() || auth.Initialized() || auth.HasAdmin() {
+		t.Fatalf("fresh state wrong: setupRequired=%v initialized=%v hasAdmin=%v", auth.SetupRequired(), auth.Initialized(), auth.HasAdmin())
+	}
+	// Registration is rejected before the system is initialized.
+	if _, _, err := auth.RegisterLocal("alice", "password1", "", "", "1.1.1.1", "ua"); err == nil || model.AsAPIError(err).HTTPStatus != 403 {
+		t.Fatalf("register before setup should 403: %v", err)
+	}
+	// Setup input validation does not initialize the system.
+	if _, _, err := auth.SetupInitialAdmin("a", "rootpass1", "", "", "127.0.0.1", "ua"); err == nil || model.AsAPIError(err).HTTPStatus != 400 {
+		t.Errorf("short setup username should 400: %v", err)
+	}
+	if _, _, err := auth.SetupInitialAdmin("root", "short", "", "", "127.0.0.1", "ua"); err == nil || model.AsAPIError(err).HTTPStatus != 400 {
+		t.Errorf("short setup password should 400: %v", err)
+	}
+	if _, _, err := auth.SetupInitialAdmin("root", "rootpass1", "", "not-an-email", "127.0.0.1", "ua"); err == nil || model.AsAPIError(err).HTTPStatus != 400 {
+		t.Errorf("bad setup email should 400: %v", err)
+	}
+	if !auth.SetupRequired() {
+		t.Fatal("failed setup validation must not initialize")
+	}
+
+	admin, token, err := auth.SetupInitialAdmin("root", "rootpass1", "Root", "root@example.com", "127.0.0.1", "ua")
+	if err != nil || admin == nil || admin.Role != model.RoleAdmin || !admin.Enabled || admin.Email != "root@example.com" || token == "" {
+		t.Fatalf("setup initial admin: %+v %q %v", admin, token, err)
+	}
+	if auth.SetupRequired() || !auth.Initialized() || !auth.HasAdmin() {
+		t.Fatalf("initialized state wrong: setupRequired=%v initialized=%v hasAdmin=%v", auth.SetupRequired(), auth.Initialized(), auth.HasAdmin())
+	}
+	if u, sess, err := auth.ValidateSession(token); err != nil || u == nil || u.ID != admin.ID || sess == nil {
+		t.Fatalf("setup session invalid: %+v %v", u, err)
+	}
+
+	// Once any user exists the setup endpoint is permanently closed.
+	if _, _, err := auth.SetupInitialAdmin("root2", "rootpass2", "", "", "1.1.1.1", "ua"); err == nil || model.AsAPIError(err).HTTPStatus != 403 {
+		t.Fatalf("second setup should 403: %v", err)
+	}
+	if n, _ := st.CountUsers(); n != 1 {
+		t.Fatalf("users after rejected setup = %d, want 1", n)
+	}
+
+	// Self-registration is opt-in: disabled by default until enabled.
+	trueVal := true
+	falseVal := false
+	if auth.RegistrationEnabled() {
+		t.Fatal("self-registration should be disabled by default")
+	}
+	cfg.Auth.Local.RegistrationEnabled = &trueVal
+	// Self-registration works after setup and logs the user in as role=user.
+	user, userToken, err := auth.RegisterLocal("alice", "alicepass1", "Alice", "alice@example.com", "2.2.2.2", "ua")
+	if err != nil || user == nil || user.Role != model.RoleUser || !user.Enabled || user.DisplayName != "Alice" || userToken == "" {
+		t.Fatalf("register: %+v %q %v", user, userToken, err)
+	}
+	if !user.SelfRegistered {
+		t.Fatal("self-registered user should be flagged SelfRegistered")
+	}
+	if got, _, err := auth.ValidateSession(userToken); err != nil || got == nil || got.ID != user.ID {
+		t.Fatalf("register session invalid: %+v %v", got, err)
+	}
+	if _, _, err := auth.RegisterLocal("alice", "alicepass2", "", "", "2.2.2.2", "ua"); err == nil || model.AsAPIError(err).HTTPStatus != 409 {
+		t.Errorf("duplicate register should 409: %v", err)
+	}
+	if _, _, err := auth.RegisterLocal("bob", "short", "", "", "2.2.2.2", "ua"); err == nil || model.AsAPIError(err).HTTPStatus != 400 {
+		t.Errorf("short register password should 400: %v", err)
+	}
+	if _, _, err := auth.RegisterLocal("bob", "bobpass12", "", "not-an-email", "2.2.2.2", "ua"); err == nil || model.AsAPIError(err).HTTPStatus != 400 {
+		t.Errorf("bad register email should 400: %v", err)
+	}
+
+	// Registration disabled -> 403.
+	cfg.Auth.Local.RegistrationEnabled = &falseVal
+	if _, _, err := auth.RegisterLocal("bob", "bobpass12", "", "", "2.2.2.2", "ua"); err == nil || model.AsAPIError(err).HTTPStatus != 403 {
+		t.Errorf("registration disabled should 403: %v", err)
+	}
+	cfg.Auth.Local.RegistrationEnabled = &trueVal
+	// Local login disabled -> 403.
+	cfg.Auth.Local.Enabled = &falseVal
+	if _, _, err := auth.RegisterLocal("bob", "bobpass12", "", "", "2.2.2.2", "ua"); err == nil || model.AsAPIError(err).HTTPStatus != 403 {
+		t.Errorf("local auth disabled should 403: %v", err)
+	}
+	cfg.Auth.Local.Enabled = &trueVal
+	// Registration still works with local login disabled state restored.
+	if _, _, err := auth.RegisterLocal("bob", "bobpass12", "", "bob@example.com", "2.2.2.2", "ua"); err != nil {
+		t.Fatalf("register after re-enable: %v", err)
+	}
+
+	logs, _, _ := st.ListAuditLogs(store.AuditFilter{Page: 1, PageSize: 100})
+	actions := map[string]bool{}
+	for _, l := range logs {
+		actions[l.Action] = true
+	}
+	if !actions["user.init_admin"] || !actions["auth.register"] {
+		t.Errorf("audit actions missing: %+v", actions)
+	}
+}
+
+func TestSetupInitialAdminConcurrent(t *testing.T) {
+	cfg := testConfig(t)
+	st := testStore(t, cfg)
+	box := testBox(t, cfg)
+	auth := NewAuthService(st, cfg, box, testLogger())
+
+	const n = 6
+	var wg sync.WaitGroup
+	errs := make(chan error, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			// Distinct loopback IPs avoid the per-IP setup rate limiter while still
+			// exercising the concurrent last/initial-admin guard.
+			ip := fmt.Sprintf("127.0.0.%d", i+1)
+			_, _, err := auth.SetupInitialAdmin(fmt.Sprintf("root%d", i), "rootpass1", "", "", ip, "ua")
+			errs <- err
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	success, forbidden := 0, 0
+	for err := range errs {
+		switch {
+		case err == nil:
+			success++
+		case model.AsAPIError(err).HTTPStatus == 403:
+			forbidden++
+		default:
+			t.Errorf("unexpected setup error: %v", err)
+		}
+	}
+	if success != 1 || forbidden != n-1 {
+		t.Fatalf("concurrent setup results: success=%d forbidden=%d", success, forbidden)
+	}
+	if users, _ := st.CountUsers(); users != 1 {
+		t.Errorf("users after concurrent setup = %d, want 1", users)
+	}
+	if admins, _ := st.CountAdmins(); admins != 1 {
+		t.Errorf("admins after concurrent setup = %d, want 1", admins)
+	}
+}
+
 func TestProviderInfo(t *testing.T) {
 	cfg := testConfig(t)
 	st := testStore(t, cfg)
@@ -243,5 +391,71 @@ func TestProviderInfo(t *testing.T) {
 	_, _ = auth.CreateAdmin("admin", "admin12345", "", "")
 	if _, _, err := auth.LoginLDAP(context.Background(), "u", "p", "1.1.1.1", "ua"); err == nil || model.AsAPIError(err).HTTPStatus != 404 {
 		t.Fatalf("expected 404 for disabled ldap, got %v", err)
+	}
+}
+
+func TestRegisterRateLimit(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.Auth.Local.RegistrationEnabled = boolPtr(true)
+	st := testStore(t, cfg)
+	box := testBox(t, cfg)
+	auth := NewAuthService(st, cfg, box, testLogger())
+	if _, err := auth.CreateAdmin("admin", "admin12345", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	// The argon2-cost registration endpoint has a low per-IP limit (default 5).
+	for i := 0; i < 5; i++ {
+		// Validation failures still count as attempts to protect argon2 CPU/memory.
+		_, _, err := auth.RegisterLocal(fmt.Sprintf("spam%d", i), "short", "", "", "203.0.113.9", "ua")
+		if err == nil {
+			t.Fatalf("attempt %d unexpectedly succeeded", i)
+		}
+		if status := model.AsAPIError(err).HTTPStatus; status != 400 {
+			t.Fatalf("attempt %d status = %d, want 400: %v", i, status, err)
+		}
+	}
+	if _, _, err := auth.RegisterLocal("validuser", "validpass1", "", "", "203.0.113.9", "ua"); err == nil || model.AsAPIError(err).HTTPStatus != 429 {
+		t.Fatalf("6th register attempt should be rate limited (429), got %v", err)
+	}
+	// Another IP is unaffected.
+	if _, _, err := auth.RegisterLocal("validuser", "validpass1", "", "", "203.0.113.10", "ua"); err != nil {
+		t.Fatalf("other IP should still register: %v", err)
+	}
+}
+
+func TestSetupRemoteRequiresTokenAndRateLimit(t *testing.T) {
+	cfg := testConfig(t)
+	st := testStore(t, cfg)
+	box := testBox(t, cfg)
+	auth := NewAuthService(st, cfg, box, testLogger())
+	token := auth.SetupToken()
+	if token == "" {
+		t.Fatal("expected generated setup token")
+	}
+	remoteIP := "198.51.100.7"
+	if _, _, err := auth.SetupInitialAdminWithToken("root", "rootpass1", "", "", remoteIP, "ua", ""); err == nil || model.AsAPIError(err).HTTPStatus != 403 {
+		t.Fatalf("remote setup without token should 403: %v", err)
+	}
+	if _, _, err := auth.SetupInitialAdminWithToken("root", "rootpass1", "", "", remoteIP, "ua", "wrong-token"); err == nil || model.AsAPIError(err).HTTPStatus != 403 {
+		t.Fatalf("remote setup with wrong token should 403: %v", err)
+	}
+	// 3 attempts above did not initialize the system.
+	if !auth.SetupRequired() {
+		t.Fatal("failed remote setup must not initialize")
+	}
+	// Correct token succeeds (and loopback is allowed without token in other tests).
+	u, sess, err := auth.SetupInitialAdminWithToken("root", "rootpass1", "Root", "", remoteIP, "ua", token)
+	if err != nil || u == nil || u.Role != model.RoleAdmin || sess == "" {
+		t.Fatalf("remote setup with valid token failed: %+v %q %v", u, sess, err)
+	}
+	// Setup limiter caps attempts per IP.
+	cfg2 := testConfig(t)
+	st2 := testStore(t, cfg2)
+	auth2 := NewAuthService(st2, cfg2, box, testLogger())
+	for i := 0; i < 5; i++ {
+		_, _, _ = auth2.SetupInitialAdminWithToken("root", "short", "", "", "198.51.100.8", "ua", "nope")
+	}
+	if _, _, err := auth2.SetupInitialAdminWithToken("root", "rootpass1", "", "", "198.51.100.8", "ua", auth2.SetupToken()); err == nil || model.AsAPIError(err).HTTPStatus != 429 {
+		t.Fatalf("setup rate limit should return 429, got %v", err)
 	}
 }

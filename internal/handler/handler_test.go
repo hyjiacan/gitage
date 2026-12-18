@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -43,6 +44,16 @@ type testApp struct {
 }
 
 func newTestApp(t *testing.T) *testApp {
+	t.Helper()
+	return newTestAppWithAdmin(t, true)
+}
+
+func newTestAppNoAdmin(t *testing.T) *testApp {
+	t.Helper()
+	return newTestAppWithAdmin(t, false)
+}
+
+func newTestAppWithAdmin(t *testing.T, withAdmin bool) *testApp {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := platform.DefaultConfig()
@@ -98,11 +109,13 @@ func newTestApp(t *testing.T) *testApp {
 		handler: h, ts: ts,
 		client: &http.Client{Jar: jar, Timeout: 30 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }},
 	}
-	admin, err := auth.CreateAdmin("admin", "admin12345", "管理员", "admin@example.com")
-	if err != nil {
-		t.Fatal(err)
+	if withAdmin {
+		admin, err := auth.CreateAdmin("admin", "admin12345", "管理员", "admin@example.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		app.admin = admin
 	}
-	app.admin = admin
 	t.Cleanup(func() {
 		ts.Close()
 		_ = st.Close()
@@ -119,6 +132,7 @@ type reqOpts struct {
 	noCSRF      bool
 	noOrigin    bool
 	origin      string
+	host        string
 	client      *http.Client
 	cookie      string
 	contentType string
@@ -169,6 +183,9 @@ func (a *testApp) do(opts reqOpts) testResp {
 			ct = opts.contentType
 		}
 		req.Header.Set("Content-Type", ct)
+	}
+	if opts.host != "" {
+		req.Host = opts.host
 	}
 	if method != http.MethodGet && method != http.MethodHead && strings.HasPrefix(opts.path, "/api/") && !opts.noCSRF {
 		req.Header.Set("X-Requested-With", "XMLHttpRequest")
@@ -528,6 +545,30 @@ func newFakePlatform(t *testing.T) *fakePlatform {
 			w.WriteHeader(204)
 		case r.URL.Path == "/api/v1/repos/o/r/contents/gitage.config.json":
 			_ = json.NewEncoder(w).Encode(map[string]any{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(`{"type":"markdown","path":"docs"}`))})
+		case r.Method == "GET" && r.URL.Path == "/api/v1/user/repos":
+			if r.Header.Get("Authorization") != "token pat-123456" {
+				w.WriteHeader(401)
+				return
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"full_name": "o/r", "name": "r", "owner": map[string]any{"login": "o"},
+					"default_branch": "master", "description": "demo repo", "private": false,
+					"html_url": "https://git.local/o/r",
+				},
+			})
+		case r.Method == "GET" && r.URL.Path == "/api/v1/repos/o/r/branches":
+			if r.Header.Get("Authorization") != "token pat-123456" {
+				w.WriteHeader(401)
+				return
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{{"name": "dev"}, {"name": "master"}})
+		case r.Method == "GET" && r.URL.Path == "/api/v1/repos/o/r":
+			if r.Header.Get("Authorization") != "token pat-123456" {
+				w.WriteHeader(401)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"default_branch": "master"})
 		default:
 			w.WriteHeader(404)
 		}
@@ -572,6 +613,57 @@ func TestCredentialsBindingsHooksAPI(t *testing.T) {
 	r = app.do(reqOpts{method: "POST", path: "/api/v1/me/credentials/" + credID + "/test"})
 	if r.Status != 200 || !strings.Contains(r.String(), `"ok":true`) || !strings.Contains(r.String(), `"username":"hookuser"`) {
 		t.Fatalf("test credential: %d %s", r.Status, r.Body)
+	}
+	// Credential repository and branch discovery.
+	r = app.do(reqOpts{path: "/api/v1/me/credentials/" + credID + "/repos"})
+	if r.Status != 200 {
+		t.Fatalf("credential repos: %d %s", r.Status, r.Body)
+	}
+	repoResp := r.JSON(t)
+	if repoResp["total"].(float64) != 1 {
+		t.Fatalf("credential repos total: %s", r.Body)
+	}
+	repoItems, _ := repoResp["items"].([]any)
+	if len(repoItems) != 1 {
+		t.Fatalf("credential repos items: %s", r.Body)
+	}
+	repoItem := repoItems[0].(map[string]any)
+	if repoItem["owner"] != "o" || repoItem["repo"] != "r" || repoItem["fullName"] != "o/r" ||
+		repoItem["defaultBranch"] != "master" || repoItem["description"] != "demo repo" ||
+		repoItem["private"] != false || repoItem["webUrl"] != "https://git.local/o/r" {
+		t.Fatalf("credential repo item wrong: %v", repoItem)
+	}
+	r = app.do(reqOpts{path: "/api/v1/me/credentials/" + credID + "/branches?owner=o&repo=r"})
+	if r.Status != 200 {
+		t.Fatalf("credential branches: %d %s", r.Status, r.Body)
+	}
+	branchResp := r.JSON(t)
+	if branchResp["total"].(float64) != 2 {
+		t.Fatalf("credential branches total: %s", r.Body)
+	}
+	branchItems, _ := branchResp["items"].([]any)
+	if len(branchItems) != 2 {
+		t.Fatalf("credential branches items: %s", r.Body)
+	}
+	seenBranches := map[string]bool{}
+	for _, raw := range branchItems {
+		bi := raw.(map[string]any)
+		name := bi["name"].(string)
+		seenBranches[name] = true
+		if (name == "master") != (bi["default"] == true) {
+			t.Errorf("branch default flag wrong: %v", bi)
+		}
+	}
+	if !seenBranches["master"] || !seenBranches["dev"] {
+		t.Fatalf("credential branches wrong: %s", r.Body)
+	}
+	r = app.do(reqOpts{path: "/api/v1/admin/credentials/" + credID + "/repos"})
+	if r.Status != 200 || !strings.Contains(r.String(), `"total":1`) {
+		t.Fatalf("admin credential repos: %d %s", r.Status, r.Body)
+	}
+	r = app.do(reqOpts{path: "/api/v1/me/credentials/" + credID + "/branches?owner=o"})
+	if r.Status != 400 {
+		t.Fatalf("branches missing repo should 400: %d %s", r.Status, r.Body)
 	}
 	// Update credential (name only).
 	r = app.do(reqOpts{method: "PUT", path: "/api/v1/me/credentials/" + credID, body: map[string]any{"name": "fake2"}})
@@ -641,6 +733,14 @@ func TestCredentialsBindingsHooksAPI(t *testing.T) {
 	r = app.do(reqOpts{method: "POST", path: "/api/v1/me/credentials/" + credID + "/test", client: otherClient})
 	if r.Status != 403 {
 		t.Fatalf("other test credential should 403: %d", r.Status)
+	}
+	r = app.do(reqOpts{path: "/api/v1/me/credentials/" + credID + "/repos", client: otherClient})
+	if r.Status != 403 {
+		t.Fatalf("other credential repos should 403: %d %s", r.Status, r.Body)
+	}
+	r = app.do(reqOpts{path: "/api/v1/me/credentials/" + credID + "/branches?owner=o&repo=r", client: otherClient})
+	if r.Status != 403 {
+		t.Fatalf("other credential branches should 403: %d %s", r.Status, r.Body)
 	}
 	// Delete hook.
 	r = app.do(reqOpts{method: "DELETE", path: "/api/v1/me/repositories/" + bindID + "/hook"})
@@ -899,7 +999,8 @@ func TestWebhookDeployAndRawEndToEnd(t *testing.T) {
 		t.Errorf("unknown user: %d", r.Status)
 	}
 	r = app.do(reqOpts{path: "/api/v1/projects/o/r/master"})
-	if r.Status != 200 || !strings.Contains(r.String(), `"contentRoot":"docs"`) || !strings.Contains(r.String(), `"hasIndex":true`) {
+	if r.Status != 200 || !strings.Contains(r.String(), `"contentRoot":"docs"`) || !strings.Contains(r.String(), `"hasIndex":true`) ||
+		!strings.Contains(r.String(), `"branchUrl":"https://git.local/o/r/src/branch/master"`) || !strings.Contains(r.String(), `"editUrlBase":"https://git.local/o/r/_edit/master/docs/"`) {
 		t.Fatalf("overview: %d %s", r.Status, r.Body)
 	}
 	r = app.do(reqOpts{path: "/api/v1/projects/o/r/master/tree"})
@@ -946,6 +1047,44 @@ func TestWebhookDeployAndRawEndToEnd(t *testing.T) {
 	if r.Status != 200 || !strings.Contains(r.String(), `"items"`) {
 		t.Fatalf("recent updates: %d %s", r.Status, r.Body)
 	}
+	// Filename search API.
+	r = app.do(reqOpts{path: "/api/v1/projects/o/r/master/search?q=index"})
+	if r.Status != 200 || !strings.Contains(r.String(), `"path":"index.md"`) || !strings.Contains(r.String(), `"total":1`) || !strings.Contains(r.String(), `"truncated":false`) {
+		t.Fatalf("search index: %d %s", r.Status, r.Body)
+	}
+	r = app.do(reqOpts{path: "/api/v1/projects/o/r/master/search?q=page"})
+	if r.Status != 200 {
+		t.Fatalf("search page: %d %s", r.Status, r.Body)
+	}
+	var searchResp map[string]any
+	_ = json.Unmarshal(r.Body, &searchResp)
+	if int(searchResp["total"].(float64)) != 2 || searchResp["truncated"] != false {
+		t.Fatalf("search page payload: %s", r.Body)
+	}
+	searchItems := searchResp["items"].([]any)
+	if len(searchItems) != 2 || searchItems[0].(map[string]any)["path"] != "page.html" || searchItems[1].(map[string]any)["path"] != "sub/page.md" {
+		t.Fatalf("search page ordering: %s", r.Body)
+	}
+	r = app.do(reqOpts{path: "/api/v1/projects/o/r/master/search?q=sub/page"})
+	if r.Status != 200 || !strings.Contains(r.String(), `"path":"sub/page.md"`) || !strings.Contains(r.String(), `"dir":"sub"`) || !strings.Contains(r.String(), `"previewType":"markdown"`) || !strings.Contains(r.String(), `"total":1`) {
+		t.Fatalf("search path: %d %s", r.Status, r.Body)
+	}
+	r = app.do(reqOpts{path: "/api/v1/projects/o/r/master/search?q=md&limit=1"})
+	if r.Status != 200 || !strings.Contains(r.String(), `"truncated":true`) || !strings.Contains(r.String(), `"total":2`) || !strings.Contains(r.String(), `"path":"index.md"`) {
+		t.Fatalf("search truncated: %d %s", r.Status, r.Body)
+	}
+	r = app.do(reqOpts{path: "/api/v1/projects/o/r/master/search?q="})
+	if r.Status != 400 || r.JSON(t)["error"].(map[string]any)["code"] != "VALIDATION_ERROR" {
+		t.Fatalf("search empty q: %d %s", r.Status, r.Body)
+	}
+	r = app.do(reqOpts{path: "/api/v1/projects/o/r/master/search"})
+	if r.Status != 400 {
+		t.Fatalf("search missing q: %d %s", r.Status, r.Body)
+	}
+	r = app.do(reqOpts{path: "/api/v1/projects/o/r/nope/search?q=md"})
+	if r.Status != 404 {
+		t.Fatalf("search missing branch: %d %s", r.Status, r.Body)
+	}
 
 	// Active deploy window: insert queued task -> /raw returns 503 with Retry-After.
 	queued := &model.DeployTask{ID: platform.NewID("task"), RepositoryBindingID: bindID, Event: "manual", Ref: "refs/heads/master", Branch: "master", Status: model.TaskQueued}
@@ -962,4 +1101,469 @@ func TestWebhookDeployAndRawEndToEnd(t *testing.T) {
 	}
 	// Clean up queued task to avoid worker processing it later.
 	_, _ = app.st.DB.Exec(`UPDATE deploy_task SET status='success' WHERE id=?`, queued.ID)
+}
+
+func TestSetupAndRegistrationHTTP(t *testing.T) {
+	app := newTestAppNoAdmin(t)
+
+	// Status before initialization.
+	r := app.do(reqOpts{path: "/api/v1/setup/status"})
+	if r.Status != 200 {
+		t.Fatalf("setup status: %d %s", r.Status, r.Body)
+	}
+	st := r.JSON(t)
+	if st["initialized"] != false || st["setupRequired"] != true || st["registrationEnabled"] != false || st["siteName"] != "Gitage" {
+		t.Fatalf("setup status fields wrong: %+v", st)
+	}
+	r = app.do(reqOpts{path: "/api/v1/auth/providers"})
+	if r.Status != 200 || !strings.Contains(r.String(), `"initialized":false`) || !strings.Contains(r.String(), `"setupRequired":true`) || !strings.Contains(r.String(), `"registrationEnabled":false`) {
+		t.Fatalf("providers before setup: %d %s", r.Status, r.Body)
+	}
+
+	// Registration is blocked before initialization.
+	r = app.do(reqOpts{method: "POST", path: "/api/v1/auth/register", body: map[string]any{"username": "alice", "password": "alicepass1"}})
+	if r.Status != 403 {
+		t.Fatalf("register before setup should 403: %d %s", r.Status, r.Body)
+	}
+	// Invalid setup payload is 400 and does not close the setup flow.
+	r = app.do(reqOpts{method: "POST", path: "/api/v1/setup/init", body: map[string]any{"username": "root", "password": "short"}})
+	if r.Status != 400 {
+		t.Fatalf("invalid setup should 400: %d %s", r.Status, r.Body)
+	}
+	r = app.do(reqOpts{path: "/api/v1/setup/status"})
+	if r.JSON(t)["setupRequired"] != true {
+		t.Fatalf("setup should still be required after validation failure: %s", r.Body)
+	}
+
+	// Create the first admin; response sets a session cookie.
+	r = app.do(reqOpts{method: "POST", path: "/api/v1/setup/init", body: map[string]any{
+		"username": "root", "password": "rootpass1", "displayName": "Root", "email": "root@example.com",
+	}})
+	if r.Status != 201 {
+		t.Fatalf("setup init: %d %s", r.Status, r.Body)
+	}
+	user := r.JSON(t)["user"].(map[string]any)
+	if user["username"] != "root" || user["role"] != "admin" {
+		t.Fatalf("setup user wrong: %+v", user)
+	}
+	cookies := r.Header.Values("Set-Cookie")
+	if len(cookies) == 0 || !strings.Contains(cookies[0], "gitage_session=") || !strings.Contains(cookies[0], "HttpOnly") {
+		t.Fatalf("setup cookie missing: %v", cookies)
+	}
+	if r = app.do(reqOpts{path: "/api/v1/auth/me"}); r.Status != 200 {
+		t.Fatalf("setup auto-login failed: %d %s", r.Status, r.Body)
+	}
+
+	// Status flips and the setup endpoint is permanently closed.
+	r = app.do(reqOpts{path: "/api/v1/setup/status"})
+	st = r.JSON(t)
+	if st["initialized"] != true || st["setupRequired"] != false {
+		t.Fatalf("setup status after init: %+v", st)
+	}
+	r = app.do(reqOpts{method: "POST", path: "/api/v1/setup/init", body: map[string]any{"username": "root2", "password": "rootpass2"}})
+	if r.Status != 403 {
+		t.Fatalf("second setup should 403: %d %s", r.Status, r.Body)
+	}
+	errObj := r.JSON(t)["error"].(map[string]any)
+	if errObj["code"] != "FORBIDDEN" || !strings.Contains(errObj["message"].(string), "已完成初始化") {
+		t.Fatalf("second setup error wrong: %+v", errObj)
+	}
+
+	// Self-registration succeeds and auto-logs in as normal user (explicitly enabled).
+	trueVal := true
+	falseVal := false
+	app.cfg.Auth.Local.RegistrationEnabled = &trueVal
+	newClient := app.newJarClient()
+	r = app.do(reqOpts{method: "POST", path: "/api/v1/auth/register", client: newClient, body: map[string]any{
+		"username": "alice", "password": "alicepass1", "displayName": "Alice", "email": "alice@example.com",
+	}})
+	if r.Status != 201 {
+		t.Fatalf("register: %d %s", r.Status, r.Body)
+	}
+	regUser := r.JSON(t)["user"].(map[string]any)
+	if regUser["username"] != "alice" || regUser["role"] != "user" || regUser["selfRegistered"] != true {
+		t.Fatalf("registered user wrong: %+v", regUser)
+	}
+	if r = app.do(reqOpts{path: "/api/v1/auth/me", client: newClient}); r.Status != 200 {
+		t.Fatalf("register auto-login failed: %d %s", r.Status, r.Body)
+	}
+	// Self-registered accounts are untrusted: platform credential/binding creation is forbidden.
+	r = app.do(reqOpts{method: "POST", path: "/api/v1/me/credentials", client: newClient, body: map[string]any{
+		"platform": "gitea", "baseUrl": "https://git.example.com", "name": "self-cred", "secret": "secret123",
+	}})
+	if r.Status != 403 {
+		t.Fatalf("self-registered credential create should 403: %d %s", r.Status, r.Body)
+	}
+	// Duplicate username -> 409.
+	r = app.do(reqOpts{method: "POST", path: "/api/v1/auth/register", body: map[string]any{"username": "alice", "password": "alicepass1"}})
+	if r.Status != 409 {
+		t.Fatalf("duplicate register should 409: %d %s", r.Status, r.Body)
+	}
+	// Invalid email -> 400.
+	r = app.do(reqOpts{method: "POST", path: "/api/v1/auth/register", body: map[string]any{"username": "bob", "password": "bobpass12", "email": "bad"}})
+	if r.Status != 400 {
+		t.Fatalf("invalid register email should 400: %d %s", r.Status, r.Body)
+	}
+
+	// Disabling registration returns a clear 403.
+	app.cfg.Auth.Local.RegistrationEnabled = &falseVal
+	r = app.do(reqOpts{method: "POST", path: "/api/v1/auth/register", body: map[string]any{"username": "bob", "password": "bobpass12"}})
+	if r.Status != 403 || !strings.Contains(r.String(), "注册") {
+		t.Fatalf("registration disabled: %d %s", r.Status, r.Body)
+	}
+	app.cfg.Auth.Local.RegistrationEnabled = &trueVal
+
+	logs, _, _ := app.st.ListAuditLogs(store.AuditFilter{Page: 1, PageSize: 100})
+	actions := map[string]bool{}
+	for _, l := range logs {
+		actions[l.Action] = true
+	}
+	if !actions["user.init_admin"] || !actions["auth.register"] {
+		t.Errorf("audit actions missing: %+v", actions)
+	}
+}
+
+func TestCSRFOriginHostAndPublicURL(t *testing.T) {
+	app := newTestApp(t)
+	loginBody := map[string]any{"username": "admin", "password": "admin12345"}
+
+	// LAN host + matching Origin passes CSRF.
+	r := app.do(reqOpts{method: "POST", path: "/api/v1/auth/login", host: "172.16.3.50:1997", origin: "http://172.16.3.50:1997", body: loginBody})
+	if r.Status != 200 {
+		t.Fatalf("LAN origin login: %d %s", r.Status, r.Body)
+	}
+	// localhost host + matching Origin passes CSRF.
+	r = app.do(reqOpts{method: "POST", path: "/api/v1/auth/login", host: "localhost:1997", origin: "http://localhost:1997", body: loginBody})
+	if r.Status != 200 {
+		t.Fatalf("localhost origin login: %d %s", r.Status, r.Body)
+	}
+
+	// When public_url is set, requests via another Host with the public_url Origin pass.
+	origPublic := app.cfg.Server.PublicURL
+	app.cfg.Server.PublicURL = "http://172.16.3.50:1997"
+	r = app.do(reqOpts{method: "POST", path: "/api/v1/auth/login", host: "localhost:1997", origin: "http://172.16.3.50:1997", body: loginBody})
+	if r.Status != 200 {
+		t.Fatalf("public_url origin login: %d %s", r.Status, r.Body)
+	}
+	// LAN host with a loopback Origin on the same scheme+port also passes.
+	r = app.do(reqOpts{method: "POST", path: "/api/v1/auth/login", host: "172.16.3.50:1997", origin: "http://localhost:1997", body: loginBody})
+	if r.Status != 200 {
+		t.Fatalf("LAN host with localhost origin login: %d %s", r.Status, r.Body)
+	}
+	// Loopback host aliases (localhost vs 127.0.0.1) are interchangeable on the same port.
+	r = app.do(reqOpts{method: "POST", path: "/api/v1/auth/login", host: "localhost:1997", origin: "http://127.0.0.1:1997", body: loginBody})
+	if r.Status != 200 {
+		t.Fatalf("loopback alias origin login: %d %s", r.Status, r.Body)
+	}
+	// Cross-site Origin is still rejected.
+	r = app.do(reqOpts{method: "POST", path: "/api/v1/auth/login", host: "localhost:1997", origin: "http://evil.example", body: loginBody})
+	if r.Status != 403 || r.JSON(t)["error"].(map[string]any)["code"] != "FORBIDDEN" {
+		t.Fatalf("evil origin should 403: %d %s", r.Status, r.Body)
+	}
+	app.cfg.Server.PublicURL = origPublic
+
+	// PATCH via localhost Origin passes.
+	r = app.do(reqOpts{method: "PATCH", path: "/api/v1/admin/config", host: "localhost:1997", origin: "http://localhost:1997", body: map[string]any{"site.description": "csrf-ok"}})
+	if r.Status != 200 || app.cfg.Site.Description != "csrf-ok" {
+		t.Fatalf("PATCH localhost origin: %d %s", r.Status, r.Body)
+	}
+	// PATCH via LAN Origin passes.
+	r = app.do(reqOpts{method: "PATCH", path: "/api/v1/admin/config", host: "172.16.3.50:1997", origin: "http://172.16.3.50:1997", body: map[string]any{"site.description": "csrf-ok-2"}})
+	if r.Status != 200 || app.cfg.Site.Description != "csrf-ok-2" {
+		t.Fatalf("PATCH LAN origin: %d %s", r.Status, r.Body)
+	}
+
+	// Login with the default test host so the cookie jar has a session there too.
+	if r = app.login("admin", "admin12345"); r.Status != 200 {
+		t.Fatalf("default host login: %d %s", r.Status, r.Body)
+	}
+
+	// DELETE via LAN Origin passes CSRF.
+	r = app.do(reqOpts{method: "POST", path: "/api/v1/admin/users", body: map[string]any{"username": "delme", "password": "delmepass1", "role": "user"}})
+	if r.Status != 201 {
+		t.Fatalf("create delme: %d %s", r.Status, r.Body)
+	}
+	userID := r.JSON(t)["id"].(string)
+	r = app.do(reqOpts{method: "DELETE", path: "/api/v1/admin/users/" + userID, host: "172.16.3.50:1997", origin: "http://172.16.3.50:1997"})
+	if r.Status != 204 {
+		t.Fatalf("DELETE LAN origin: %d %s", r.Status, r.Body)
+	}
+	// DELETE with cross-site Origin is rejected.
+	r = app.do(reqOpts{method: "POST", path: "/api/v1/admin/users", body: map[string]any{"username": "delme2", "password": "delmepass1", "role": "user"}})
+	if r.Status != 201 {
+		t.Fatalf("create delme2: %d %s", r.Status, r.Body)
+	}
+	userID2 := r.JSON(t)["id"].(string)
+	r = app.do(reqOpts{method: "DELETE", path: "/api/v1/admin/users/" + userID2, host: "localhost:1997", origin: "http://evil.example"})
+	if r.Status != 403 {
+		t.Fatalf("DELETE evil origin should 403: %d %s", r.Status, r.Body)
+	}
+	// Logout with cross-site Origin is also rejected.
+	r = app.do(reqOpts{method: "POST", path: "/api/v1/auth/logout", host: "localhost:1997", origin: "http://evil.example"})
+	if r.Status != 403 {
+		t.Fatalf("logout evil origin should 403: %d", r.Status)
+	}
+}
+
+func TestAdminConfigAuthRuntimeHTTP(t *testing.T) {
+	app := newTestApp(t)
+	if r := app.login("admin", "admin12345"); r.Status != 200 {
+		t.Fatalf("login: %d %s", r.Status, r.Body)
+	}
+	r := app.do(reqOpts{path: "/api/v1/admin/config"})
+	if r.Status != 200 {
+		t.Fatalf("config get: %d %s", r.Status, r.Body)
+	}
+	cfgMap := r.JSON(t)["auth"].(map[string]any)
+	local := cfgMap["local"].(map[string]any)
+	if _, ok := local["registrationEnabled"]; !ok {
+		t.Errorf("auth.local.registrationEnabled missing: %+v", local)
+	}
+	if _, ok := cfgMap["oauth2"].(map[string]any)["usernameField"]; !ok {
+		t.Errorf("auth.oauth2.usernameField missing: %+v", cfgMap["oauth2"])
+	}
+	if _, ok := cfgMap["ldap"].(map[string]any)["displayNameAttr"]; !ok {
+		t.Errorf("auth.ldap.displayNameAttr missing: %+v", cfgMap["ldap"])
+	}
+
+	patch := map[string]any{
+		"auth.local.registration_enabled":   false,
+		"auth.oauth2.enabled":               true,
+		"auth.oauth2.auth_url":              "https://oauth.example/auth",
+		"auth.oauth2.token_url":             "https://oauth.example/token",
+		"auth.oauth2.userinfo_url":          "https://oauth.example/userinfo",
+		"auth.oauth2.client_id":             "cid",
+		"auth.oauth2.client_secret":         "handler-secret-value",
+		"auth.oauth2.allowed_email_domains": []any{"corp.example"},
+	}
+	r = app.do(reqOpts{method: "PATCH", path: "/api/v1/admin/config", body: patch})
+	if r.Status != 200 {
+		t.Fatalf("config patch: %d %s", r.Status, r.Body)
+	}
+	if strings.Contains(r.String(), "handler-secret-value") {
+		t.Fatal("config patch response leaked secret")
+	}
+	if r.JSON(t)["auth"].(map[string]any)["oauth2"].(map[string]any)["clientSecret"] != "***" {
+		t.Errorf("client secret not masked: %s", r.Body)
+	}
+	if r.JSON(t)["auth"].(map[string]any)["local"].(map[string]any)["registrationEnabled"] != false {
+		t.Errorf("registrationEnabled not updated: %s", r.Body)
+	}
+	// Providers endpoint reflects the runtime change immediately.
+	r = app.do(reqOpts{path: "/api/v1/auth/providers"})
+	if r.Status != 200 || !strings.Contains(r.String(), `"name":"oauth2"`) || !strings.Contains(r.String(), `"registrationEnabled":false`) {
+		t.Fatalf("providers after patch: %d %s", r.Status, r.Body)
+	}
+	// Invalid auth patch -> 400 VALIDATION_ERROR.
+	r = app.do(reqOpts{method: "PATCH", path: "/api/v1/admin/config", body: map[string]any{"auth.oidc.enabled": true}})
+	if r.Status != 400 || r.JSON(t)["error"].(map[string]any)["code"] != "VALIDATION_ERROR" {
+		t.Fatalf("invalid auth patch: %d %s", r.Status, r.Body)
+	}
+}
+
+func TestLastAdminProtectedHTTP(t *testing.T) {
+	app := newTestApp(t)
+	if r := app.login("admin", "admin12345"); r.Status != 200 {
+		t.Fatalf("login: %d %s", r.Status, r.Body)
+	}
+	// Deleting the logged-in / last admin returns 409 CONFLICT.
+	r := app.do(reqOpts{method: "DELETE", path: "/api/v1/admin/users/" + app.admin.ID})
+	if r.Status != 409 || r.JSON(t)["error"].(map[string]any)["code"] != "CONFLICT" {
+		t.Fatalf("self delete: %d %s", r.Status, r.Body)
+	}
+	// Toggling the last admin off returns 409.
+	r = app.do(reqOpts{method: "POST", path: "/api/v1/admin/users/" + app.admin.ID + "/toggle"})
+	if r.Status != 409 {
+		t.Fatalf("self toggle: %d %s", r.Status, r.Body)
+	}
+	// Self demotion returns 409.
+	r = app.do(reqOpts{method: "PATCH", path: "/api/v1/admin/users/" + app.admin.ID, body: map[string]any{"role": "user"}})
+	if r.Status != 409 {
+		t.Fatalf("self demote: %d %s", r.Status, r.Body)
+	}
+	u, _ := app.st.GetUser(app.admin.ID)
+	if u == nil || u.Role != model.RoleAdmin || !u.Enabled {
+		t.Fatalf("admin was modified: %+v", u)
+	}
+}
+
+func TestAdminHealthResourceMetricsHTTP(t *testing.T) {
+	app := newTestApp(t)
+	if r := app.login("admin", "admin12345"); r.Status != 200 {
+		t.Fatalf("login: %d %s", r.Status, r.Body)
+	}
+	r := app.do(reqOpts{path: "/api/v1/admin/health"})
+	if r.Status != 200 {
+		t.Fatalf("health: %d %s", r.Status, r.Body)
+	}
+	m := r.JSON(t)
+	for _, k := range []string{"status", "database", "paths", "deploy", "fileInfo", "version", "uptimeSeconds", "process", "disk"} {
+		if _, ok := m[k]; !ok {
+			t.Errorf("health missing %q: %s", k, r.Body)
+		}
+	}
+	proc, ok := m["process"].(map[string]any)
+	if !ok {
+		t.Fatalf("process metrics not an object: %+v", m["process"])
+	}
+	for _, k := range []string{"cpuPercent", "rssBytes", "heapAllocBytes", "heapSysBytes", "sysBytes", "numGC", "goroutines"} {
+		if _, ok := proc[k].(float64); !ok {
+			t.Errorf("process.%s missing or not numeric: %+v", k, proc[k])
+		}
+	}
+	if g := proc["goroutines"].(float64); g <= 0 {
+		t.Errorf("goroutines = %v, want > 0", g)
+	}
+	if cpu := proc["cpuPercent"].(float64); cpu < 0 {
+		t.Errorf("cpuPercent = %v, want >= 0", cpu)
+	}
+	disk, ok := m["disk"].(map[string]any)
+	if !ok {
+		t.Fatalf("disk metrics not an object: %+v", m["disk"])
+	}
+	dirs, ok := disk["directories"].([]any)
+	if !ok || len(dirs) != 4 {
+		t.Fatalf("disk.directories = %+v, want 4 entries", disk["directories"])
+	}
+	wantNames := []string{"projects", "repos", "logs", "data"}
+	for i, raw := range dirs {
+		d := raw.(map[string]any)
+		if d["name"] != wantNames[i] {
+			t.Errorf("disk.directories[%d].name = %v, want %s", i, d["name"], wantNames[i])
+		}
+		if p, ok := d["path"].(string); !ok || p == "" {
+			t.Errorf("disk.directories[%d].path missing: %+v", i, d)
+		}
+		if _, ok := d["sizeBytes"].(float64); !ok {
+			t.Errorf("disk.directories[%d].sizeBytes missing: %+v", i, d)
+		}
+	}
+	fs, ok := disk["filesystem"].(map[string]any)
+	if !ok {
+		t.Fatalf("disk.filesystem not an object: %+v", disk["filesystem"])
+	}
+	for _, k := range []string{"path", "totalBytes", "usedBytes", "freeBytes", "usedPercent"} {
+		if _, ok := fs[k]; !ok {
+			t.Errorf("disk.filesystem.%s missing: %+v", k, fs)
+		}
+	}
+	if fs["usageUnsupported"] != true {
+		if total := fs["totalBytes"].(float64); total <= 0 {
+			t.Errorf("disk.filesystem.totalBytes = %v, want > 0", total)
+		}
+	}
+}
+
+func TestCredentialDiscoveryTruncatedAndSkippedHints(t *testing.T) {
+	app := newTestApp(t)
+	if r := app.login("admin", "admin12345"); r.Status != 200 {
+		t.Fatalf("login: %d %s", r.Status, r.Body)
+	}
+	// Gitea/Gogs server returns 50 items per page forever, so 5 pages hit the cap.
+	giteaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/user":
+			_ = json.NewEncoder(w).Encode(map[string]any{"login": "alice"})
+		case r.URL.Path == "/api/v1/user/repos":
+			page := 1
+			_, _ = fmt.Sscanf(r.URL.Query().Get("page"), "%d", &page)
+			items := make([]map[string]any, 0, 50)
+			for i := 0; i < 50; i++ {
+				idx := page*1000 + i
+				owner := fmt.Sprintf("o%d", idx)
+				repo := fmt.Sprintf("r%d", idx)
+				items = append(items, map[string]any{
+					"full_name": owner + "/" + repo, "name": repo, "owner": map[string]any{"login": owner},
+					"default_branch": "master", "html_url": "https://git.local/" + owner + "/" + repo,
+				})
+			}
+			_ = json.NewEncoder(w).Encode(items)
+		case r.URL.Path == "/api/v1/repos/o/r/branches":
+			page := 1
+			_, _ = fmt.Sscanf(r.URL.Query().Get("page"), "%d", &page)
+			items := make([]map[string]any, 0, 50)
+			for i := 0; i < 50; i++ {
+				items = append(items, map[string]any{"name": fmt.Sprintf("b%d_%d", page, i)})
+			}
+			_ = json.NewEncoder(w).Encode(items)
+		case r.URL.Path == "/api/v1/repos/o/r":
+			_ = json.NewEncoder(w).Encode(map[string]any{"default_branch": "master"})
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer giteaSrv.Close()
+	r := app.do(reqOpts{method: "POST", path: "/api/v1/me/credentials", body: map[string]any{
+		"platform": "gitea", "baseUrl": giteaSrv.URL, "name": "trunc", "secret": "pat-123456",
+	}})
+	if r.Status != 201 {
+		t.Fatalf("create gitea cred: %d %s", r.Status, r.Body)
+	}
+	credID := r.JSON(t)["id"].(string)
+	r = app.do(reqOpts{path: "/api/v1/me/credentials/" + credID + "/repos"})
+	if r.Status != 200 {
+		t.Fatalf("repos: %d %s", r.Status, r.Body)
+	}
+	reposResp := r.JSON(t)
+	if reposResp["truncated"] != true || int(reposResp["total"].(float64)) != 500 {
+		t.Fatalf("repos truncated flag wrong: %s", r.Body)
+	}
+	r = app.do(reqOpts{path: "/api/v1/me/credentials/" + credID + "/branches?owner=o&repo=r"})
+	if r.Status != 200 {
+		t.Fatalf("branches: %d %s", r.Status, r.Body)
+	}
+	branchResp := r.JSON(t)
+	if branchResp["truncated"] != true || int(branchResp["total"].(float64)) != 500 {
+		t.Fatalf("branches truncated flag wrong: %s", r.Body)
+	}
+
+	// GitLab nested subgroup repo is reported via skipped/warnings, not dropped silently.
+	gitlabSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.EscapedPath() {
+		case "/api/v4/user":
+			_ = json.NewEncoder(w).Encode(map[string]any{"username": "bob"})
+		case "/api/v4/projects":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"name": "docs", "path": "docs", "path_with_namespace": "group/sub/docs",
+					"default_branch": "main", "web_url": "https://gitlab.local/group/sub/docs",
+					"namespace": map[string]any{"full_path": "group/sub"},
+				},
+				{
+					"name": "app", "path": "app", "path_with_namespace": "group/app",
+					"default_branch": "main", "web_url": "https://gitlab.local/group/app",
+					"namespace": map[string]any{"full_path": "group"},
+				},
+			})
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer gitlabSrv.Close()
+	r = app.do(reqOpts{method: "POST", path: "/api/v1/me/credentials", body: map[string]any{
+		"platform": "gitlab", "baseUrl": gitlabSrv.URL, "name": "gl", "secret": "glpat-123456",
+	}})
+	if r.Status != 201 {
+		t.Fatalf("create gitlab cred: %d %s", r.Status, r.Body)
+	}
+	glID := r.JSON(t)["id"].(string)
+	r = app.do(reqOpts{path: "/api/v1/me/credentials/" + glID + "/repos"})
+	if r.Status != 200 {
+		t.Fatalf("gitlab repos: %d %s", r.Status, r.Body)
+	}
+	glResp := r.JSON(t)
+	if int(glResp["total"].(float64)) != 1 || glResp["truncated"] != false {
+		t.Fatalf("gitlab supported repo count/truncated wrong: %s", r.Body)
+	}
+	skipped, _ := glResp["skipped"].([]any)
+	if len(skipped) != 1 || skipped[0].(map[string]any)["fullName"] != "group/sub/docs" {
+		t.Fatalf("gitlab skipped nested repo missing: %s", r.Body)
+	}
+	warnings, _ := glResp["warnings"].([]any)
+	if len(warnings) == 0 || !strings.Contains(warnings[0].(string), "嵌套") {
+		t.Fatalf("gitlab skipped warning missing: %s", r.Body)
+	}
+	if r = app.do(reqOpts{path: "/api/v1/me/credentials/" + glID + "/branches?owner=group/sub&repo=docs"}); r.Status != 400 || !strings.Contains(r.String(), "子组") {
+		t.Fatalf("gitlab nested branches should return explicit 400: %d %s", r.Status, r.Body)
+	}
 }

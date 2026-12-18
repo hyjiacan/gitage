@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 
@@ -27,6 +28,12 @@ type Config struct {
 
 	// ConfigDir is the directory of the loaded config file (or cwd if none).
 	ConfigDir string `yaml:"-"`
+
+	// Runtime mutation guards. Pointers are shared across shallow copies of Config
+	// (including the default-seeded YAML unmarshal copy) so all readers observe
+	// the same synchronisation domain.
+	runtimeMu       *sync.RWMutex
+	runtimeUpdateMu *sync.Mutex
 }
 
 type SiteConfig struct {
@@ -72,10 +79,15 @@ type AuthConfig struct {
 	OIDC   OIDCConfig      `yaml:"oidc"`
 	OAuth2 OAuth2Config    `yaml:"oauth2"`
 	LDAP   LDAPConfig      `yaml:"ldap"`
+
+	// SecretLoadErrors records runtime secret settings that exist but could not
+	// be decrypted (keyed by setting name). It is runtime-only and never serialized.
+	SecretLoadErrors map[string]string `yaml:"-"`
 }
 
 type LocalAuthConfig struct {
-	Enabled *bool `yaml:"enabled"`
+	Enabled             *bool `yaml:"enabled"`
+	RegistrationEnabled *bool `yaml:"registration_enabled"`
 }
 
 type OIDCConfig struct {
@@ -127,6 +139,9 @@ type FileInfoConfig struct {
 func DefaultConfig() *Config {
 	enabled := true
 	secure := true
+	// Self-registration is opt-in: exposing it widens the attack surface
+	// (untrusted accounts, SSRF via credentials) unless deliberately enabled.
+	regEnabled := false
 	return &Config{
 		Site:   SiteConfig{Name: "Gitage", Description: "Git 驱动的内网静态站点与文档服务"},
 		Server: ServerConfig{Host: "0.0.0.0", Port: 1997},
@@ -139,7 +154,7 @@ func DefaultConfig() *Config {
 		Log:      LogConfig{Level: "info", File: true},
 		Security: SecurityConfig{CookieSecure: &secure, SessionTTLHours: 168, LoginRateLimit: 10},
 		Auth: AuthConfig{
-			Local: LocalAuthConfig{Enabled: &enabled},
+			Local: LocalAuthConfig{Enabled: &enabled, RegistrationEnabled: &regEnabled},
 			OIDC:  OIDCConfig{Scopes: []string{"openid", "profile", "email"}},
 			OAuth2: OAuth2Config{
 				UsernameField:    "login",
@@ -153,8 +168,10 @@ func DefaultConfig() *Config {
 				EmailAttr:       "mail",
 			},
 		},
-		Deploy:   DeployConfig{MaxConcurrent: 3},
-		FileInfo: FileInfoConfig{Mode: model.FileInfoIndexed, InitialScanDays: 365, InitialScanMaxCommits: 1000},
+		Deploy:          DeployConfig{MaxConcurrent: 3},
+		FileInfo:        FileInfoConfig{Mode: model.FileInfoIndexed, InitialScanDays: 365, InitialScanMaxCommits: 1000},
+		runtimeMu:       &sync.RWMutex{},
+		runtimeUpdateMu: &sync.Mutex{},
 	}
 }
 
@@ -231,6 +248,11 @@ func applyEnvOverrides(cfg *Config) {
 			cfg.Auth.Local.Enabled = &b
 		}
 	}
+	if v, ok := os.LookupEnv("GITAGE_AUTH_LOCAL_REGISTRATION_ENABLED"); ok {
+		if b, err := strconv.ParseBool(v); err == nil {
+			cfg.Auth.Local.RegistrationEnabled = &b
+		}
+	}
 }
 
 // NormalizeAndValidate resolves relative paths against ConfigDir and validates values.
@@ -300,12 +322,128 @@ func (c *Config) CookieSecureEnabled() bool {
 	return *c.Security.CookieSecure
 }
 
+// RuntimeConfigSnapshot is a consistent copy of runtime-mutable configuration.
+type RuntimeConfigSnapshot struct {
+	Site    SiteConfig
+	Preview PreviewConfig
+	Auth    AuthConfig
+}
+
+func (c *Config) locks() (*sync.RWMutex, *sync.Mutex) {
+	if c.runtimeMu != nil && c.runtimeUpdateMu != nil {
+		return c.runtimeMu, c.runtimeUpdateMu
+	}
+	// Fallback for zero-value Config values (not produced by DefaultConfig).
+	c.runtimeMu = &sync.RWMutex{}
+	c.runtimeUpdateMu = &sync.Mutex{}
+	return c.runtimeMu, c.runtimeUpdateMu
+}
+
+// CloneAuthConfig returns a deep copy of an AuthConfig.
+func CloneAuthConfig(in AuthConfig) AuthConfig {
+	out := in
+	if in.Local.Enabled != nil {
+		v := *in.Local.Enabled
+		out.Local.Enabled = &v
+	}
+	if in.Local.RegistrationEnabled != nil {
+		v := *in.Local.RegistrationEnabled
+		out.Local.RegistrationEnabled = &v
+	}
+	out.OIDC.Scopes = append([]string{}, in.OIDC.Scopes...)
+	out.OIDC.AllowedEmailDomains = append([]string{}, in.OIDC.AllowedEmailDomains...)
+	out.OAuth2.AllowedEmailDomains = append([]string{}, in.OAuth2.AllowedEmailDomains...)
+	out.LDAP.AllowedEmailDomains = append([]string{}, in.LDAP.AllowedEmailDomains...)
+	if in.SecretLoadErrors != nil {
+		out.SecretLoadErrors = make(map[string]string, len(in.SecretLoadErrors))
+		for k, v := range in.SecretLoadErrors {
+			out.SecretLoadErrors[k] = v
+		}
+	}
+	return out
+}
+
+// LockRuntimeUpdate serialises runtime read-modify-write cycles across callers
+// sharing this Config. The returned function releases the lock.
+func (c *Config) LockRuntimeUpdate() func() {
+	_, updateMu := c.locks()
+	updateMu.Lock()
+	return updateMu.Unlock
+}
+
+func cloneSiteConfig(in SiteConfig) SiteConfig          { return in }
+func clonePreviewConfig(in PreviewConfig) PreviewConfig { return in }
+
+// RuntimeSnapshot returns a consistent snapshot of runtime-mutable config.
+func (c *Config) RuntimeSnapshot() RuntimeConfigSnapshot {
+	mu, _ := c.locks()
+	mu.RLock()
+	defer mu.RUnlock()
+	return RuntimeConfigSnapshot{
+		Site:    cloneSiteConfig(c.Site),
+		Preview: clonePreviewConfig(c.Preview),
+		Auth:    CloneAuthConfig(c.Auth),
+	}
+}
+
+// AuthSnapshot returns a deep copy of the current runtime auth configuration.
+func (c *Config) AuthSnapshot() AuthConfig {
+	mu, _ := c.locks()
+	mu.RLock()
+	defer mu.RUnlock()
+	return CloneAuthConfig(c.Auth)
+}
+
+// SiteSnapshot returns a copy of the current site configuration.
+func (c *Config) SiteSnapshot() SiteConfig {
+	mu, _ := c.locks()
+	mu.RLock()
+	defer mu.RUnlock()
+	return cloneSiteConfig(c.Site)
+}
+
+// PreviewSnapshot returns a copy of the current preview configuration.
+func (c *Config) PreviewSnapshot() PreviewConfig {
+	mu, _ := c.locks()
+	mu.RLock()
+	defer mu.RUnlock()
+	return clonePreviewConfig(c.Preview)
+}
+
+// ApplyRuntimeSnapshot atomically replaces runtime-mutable configuration fields
+// after the corresponding settings have been persisted successfully.
+func (c *Config) ApplyRuntimeSnapshot(site *SiteConfig, preview *PreviewConfig, auth *AuthConfig) {
+	mu, _ := c.locks()
+	mu.Lock()
+	defer mu.Unlock()
+	if site != nil {
+		c.Site = cloneSiteConfig(*site)
+	}
+	if preview != nil {
+		c.Preview = clonePreviewConfig(*preview)
+	}
+	if auth != nil {
+		c.Auth = CloneAuthConfig(*auth)
+	}
+}
+
 // LocalAuthEnabled reports whether local username/password login is enabled.
 func (c *Config) LocalAuthEnabled() bool {
-	if c.Auth.Local.Enabled == nil {
+	a := c.AuthSnapshot()
+	if a.Local.Enabled == nil {
 		return true
 	}
-	return *c.Auth.Local.Enabled
+	return *a.Local.Enabled
+}
+
+// LocalRegistrationEnabled reports whether public self-registration is enabled.
+// Defaults to false (opt-in) for safety.
+func (c *Config) LocalRegistrationEnabled() bool {
+	a := c.AuthSnapshot()
+	if a.Local.RegistrationEnabled == nil {
+		return false
+	}
+	return *a.Local.RegistrationEnabled
 }
 
 // EnsureDirs creates runtime directories.

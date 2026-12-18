@@ -1,34 +1,58 @@
 <template>
   <ul class="catalog-tree">
-    <li v-for="node in items" :key="nodeKey(node)">
-      <template v-if="node.type === 'dir'">
-        <details class="catalog-dir" open>
-          <summary>
-            <span class="caret" aria-hidden="true"></span>
-            <span class="dir-name">{{ node.name }}</span>
-          </summary>
-          <CatalogTree :items="node.children || []" :current-path="currentPath" @select="$emit('select', $event)" />
-        </details>
-      </template>
-      <template v-else>
-        <button
-          type="button"
-          class="catalog-file"
-          :class="{ active: isActive(node) }"
-          :title="fileTitle(node)"
-          @click="select(node)"
-        >
-          <span class="file-name">{{ node.name }}</span>
-          <span v-if="node.meta && node.meta.date" class="meta-dot" :class="dotClass(node.meta.date)" :title="metaTitle(node.meta)"></span>
-        </button>
-      </template>
+    <li
+      v-for="row in visibleRows"
+      :key="row.key"
+      class="catalog-row"
+      :style="{ paddingLeft: `${row.depth * 12}px` }"
+    >
+      <button
+        v-if="row.isDir"
+        type="button"
+        class="catalog-dir"
+        :aria-expanded="isExpanded(row.key)"
+        @click="toggle(row.key)"
+      >
+        <span class="caret" aria-hidden="true"></span>
+        <span class="dir-name">{{ row.node.name }}</span>
+      </button>
+      <button
+        v-else
+        type="button"
+        class="catalog-file"
+        :class="{ active: isActive(row) }"
+        :aria-current="isActive(row) ? 'location' : undefined"
+        :title="fileTitle(row.node)"
+        @click="select(row)"
+      >
+        <span class="file-name">{{ row.node.name }}</span>
+        <span
+          v-if="row.node.meta && row.node.meta.date"
+          class="meta-dot"
+          :class="dotClass(row.node.meta.date)"
+          :title="metaTitle(row.node.meta)"
+        ></span>
+      </button>
     </li>
   </ul>
 </template>
 
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue'
 import type { CatalogNode, FileMeta } from '@/types'
 import { absoluteTime, relativeTime, updateLevel } from '@/utils/time'
+
+interface FlatNode {
+  key: string
+  node: CatalogNode
+  depth: number
+  isDir: boolean
+  path: string
+}
+
+// Trees larger than this default to collapsed directories (except the current
+// file's ancestors) so thousands of nodes do not render thousands of rows.
+const AUTO_EXPAND_LIMIT = 300
 
 const props = defineProps<{ items: CatalogNode[]; currentPath: string }>()
 const emit = defineEmits<{ (e: 'select', path: string): void }>()
@@ -42,17 +66,103 @@ function decodeFile(file?: string): string {
   }
 }
 
-function nodeKey(node: CatalogNode): string {
-  return `${node.type}:${node.type === 'dir' ? node.name : decodeFile(node.file)}`
+function flattenNodes(items: CatalogNode[], parentPath = '', depth = 0, out: FlatNode[] = []): FlatNode[] {
+  for (const node of items) {
+    if (node.type === 'dir') {
+      const dirPath = parentPath ? `${parentPath}/${node.name}` : node.name
+      out.push({ key: `d:${dirPath}`, node, depth, isDir: true, path: dirPath })
+      flattenNodes(node.children || [], dirPath, depth + 1, out)
+    } else {
+      const filePath = decodeFile(node.file)
+      out.push({
+        key: `f:${filePath || `${parentPath}/${node.name}`}#${out.length}`,
+        node,
+        depth,
+        isDir: false,
+        path: filePath,
+      })
+    }
+  }
+  return out
 }
 
-function isActive(node: CatalogNode): boolean {
-  return decodeFile(node.file) === props.currentPath
+const flatNodes = computed(() => flattenNodes(props.items))
+const isLargeTree = computed(() => flatNodes.value.length > AUTO_EXPAND_LIMIT)
+const expanded = ref<Set<string>>(new Set())
+
+function ancestorKeys(path: string): string[] {
+  if (!path) return []
+  const keys: string[] = []
+  for (const row of flatNodes.value) {
+    if (row.isDir && path.startsWith(`${row.path}/`)) keys.push(row.key)
+  }
+  return keys
 }
 
-function select(node: CatalogNode) {
-  const p = decodeFile(node.file)
-  if (p) emit('select', p)
+function resetExpanded() {
+  const next = new Set<string>()
+  if (!isLargeTree.value) {
+    for (const row of flatNodes.value) {
+      if (row.isDir) next.add(row.key)
+    }
+  }
+  for (const key of ancestorKeys(props.currentPath)) next.add(key)
+  expanded.value = next
+}
+
+function expandAncestors(path: string) {
+  const keys = ancestorKeys(path)
+  if (keys.length === 0) return
+  let changed = false
+  const next = new Set(expanded.value)
+  for (const key of keys) {
+    if (!next.has(key)) {
+      next.add(key)
+      changed = true
+    }
+  }
+  if (changed) expanded.value = next
+}
+
+function isExpanded(key: string): boolean {
+  return expanded.value.has(key)
+}
+
+function toggle(key: string) {
+  const next = new Set(expanded.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  expanded.value = next
+}
+
+const visibleRows = computed(() => {
+  const out: FlatNode[] = []
+  let hideDeeperThan = -1
+  for (const row of flatNodes.value) {
+    if (hideDeeperThan >= 0) {
+      if (row.depth > hideDeeperThan) continue
+      hideDeeperThan = -1
+    }
+    out.push(row)
+    if (row.isDir && !expanded.value.has(row.key)) {
+      hideDeeperThan = row.depth
+    }
+  }
+  return out
+})
+
+watch(() => props.items, resetExpanded, { immediate: true })
+watch(
+  () => props.currentPath,
+  (path) => expandAncestors(path),
+)
+
+function isActive(row: FlatNode): boolean {
+  return row.path !== '' && row.path === props.currentPath
+}
+
+function select(row: FlatNode) {
+  if (row.path) emit('select', row.path)
 }
 
 function fileTitle(node: CatalogNode): string {
@@ -80,28 +190,33 @@ function dotClass(date: string): string {
   padding-left: 0;
   font-size: 13.5px;
 }
-.catalog-tree .catalog-tree {
-  padding-left: 12px;
-  margin-left: 5px;
-  border-left: 1px solid var(--border);
-}
-li {
+.catalog-row {
   margin: 1px 0;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 28px;
 }
-.catalog-dir > summary {
-  list-style: none;
-  cursor: pointer;
+.catalog-dir,
+.catalog-file {
+  appearance: none;
+  background: transparent;
+  border: none;
+  width: 100%;
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 4px;
+  padding: 3px 6px;
   border-radius: var(--radius-sm);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.catalog-dir {
   color: var(--text);
   font-weight: 500;
   user-select: none;
 }
-.catalog-dir > summary::-webkit-details-marker {
-  display: none;
+.catalog-dir:hover {
+  background: var(--surface-muted);
 }
 .caret {
   display: inline-block;
@@ -114,27 +229,18 @@ li {
   transition: transform 0.15s;
   flex: none;
 }
-details[open] > summary .caret {
+.catalog-dir[aria-expanded='true'] .caret {
   transform: rotate(0deg);
 }
-.catalog-dir > summary:hover {
-  background: var(--surface-muted);
+.dir-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .catalog-file {
-  appearance: none;
-  background: transparent;
-  border: none;
-  width: 100%;
-  text-align: left;
-  display: flex;
-  align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 3px 6px 3px 14px;
-  border-radius: var(--radius-sm);
   color: var(--text-muted);
-  font: inherit;
-  cursor: pointer;
   border-left: 2px solid transparent;
 }
 .catalog-file:hover {

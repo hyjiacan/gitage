@@ -1,7 +1,8 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { useAuthStore } from '@/stores/auth'
+import { clearSessionHint, hasSessionHint, useAuthStore } from '@/stores/auth'
 import LoginView from '@/views/admin/LoginView.vue'
+import SetupView from '@/views/admin/SetupView.vue'
 import AdminLayout from '@/components/AdminLayout.vue'
 import ProfileView from '@/views/admin/ProfileView.vue'
 import CredentialsView from '@/views/admin/CredentialsView.vue'
@@ -13,6 +14,7 @@ import AuditLogsView from '@/views/admin/AuditLogsView.vue'
 
 const routes: RouteRecordRaw[] = [
   { path: '/manage/login', name: 'admin-login', component: LoginView, meta: { public: true, title: '登录' } },
+  { path: '/manage/setup', name: 'admin-setup', component: SetupView, meta: { public: true, title: '初始化' } },
   {
     path: '/manage',
     component: AdminLayout,
@@ -58,10 +60,31 @@ const router = createRouter({
 
 router.beforeEach(async (to) => {
   const auth = useAuthStore()
+  // Load (or refresh on the public entry pages) setup/provider state.
+  if (!auth.providersLoaded || to.path === '/manage/login' || to.path === '/manage/setup') {
+    await auth.fetchProviders(true)
+  }
+
+  // First-run setup: every route is funneled into the initialization page.
+  if (auth.setupRequired) {
+    if (to.path === '/manage/setup') return true
+    return { path: '/manage/setup' }
+  }
+
+  // Setup page is permanently closed once initialization is complete.
+  if (to.path === '/manage/setup') {
+    if (!auth.loaded && hasSessionHint()) await auth.fetchMe()
+    return { path: auth.user ? '/manage/profile' : '/manage/login' }
+  }
+
   if (to.meta.public) {
-    if (auth.loaded && auth.user) return { path: '/manage/profile' }
+    // On the login page avoid an extra 401 probe for anonymous visitors; only
+    // verify the session when a login has been recorded in this browser.
+    if (!auth.loaded && hasSessionHint()) await auth.fetchMe()
+    if (auth.user) return { path: '/manage/profile' }
     return true
   }
+
   if (!auth.loaded) await auth.fetchMe()
   if (!auth.user) {
     return { path: '/manage/login', query: { redirect: to.fullPath } }
@@ -82,8 +105,10 @@ export function installUnauthorizedHandler() {
   window.addEventListener('gitage:unauthorized', () => {
     const auth = useAuthStore()
     if (!auth.loaded) return
-    if (router.currentRoute.value.path === '/manage/login') return
+    const current = router.currentRoute.value.path
+    if (current === '/manage/login' || current === '/manage/setup') return
     auth.user = null
+    clearSessionHint()
     ElMessage.warning('会话已失效，请重新登录')
     router.replace({ path: '/manage/login', query: { redirect: router.currentRoute.value.fullPath } })
   })

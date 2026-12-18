@@ -8,14 +8,15 @@
     <footer class="public-footer">
       <div class="page-container footer-inner">
         <span>Gitage · Git 驱动的内网静态站点与文档服务</span>
-        <span class="faint">静态内容来自 <code>/projects</code>，原始文件由 <code>/raw</code> 提供</span>
       </div>
     </footer>
+    <BackToTop />
   </div>
 </template>
 
 <script setup lang="ts">
 import AppHeader from '@/components/AppHeader.vue'
+import BackToTop from '@/components/BackToTop.vue'
 </script>
 
 <style scoped>

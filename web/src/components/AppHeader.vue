@@ -14,7 +14,7 @@
         <router-link to="/about" active-class="active" @click="menuOpen = false">关于</router-link>
       </nav>
       <div class="header-right">
-        <a class="manage-link" href="/manage">管理</a>
+        <a class="manage-link" href="/manage/login">登录 / 注册</a>
       </div>
     </div>
   </header>
@@ -91,6 +91,7 @@ const menuOpen = ref(false)
   color: var(--text);
   font-size: 13px;
   text-decoration: none;
+  white-space: nowrap;
 }
 .manage-link:hover {
   border-color: var(--primary);
