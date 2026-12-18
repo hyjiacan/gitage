@@ -290,3 +290,62 @@ export interface SearchResult {
   total: number
   truncated: boolean
 }
+
+export interface DiskDirMetrics {
+  key?: string
+  name: string
+  path: string
+  sizeBytes: number
+  exists?: boolean
+  cacheable?: boolean
+}
+
+export interface DiskFilesystemMetrics {
+  path: string
+  totalBytes: number
+  usedBytes: number
+  freeBytes: number
+  usedPercent: number
+  usageUnsupported?: boolean
+}
+
+export interface DiskMetrics {
+  directories: DiskDirMetrics[]
+  breakdown?: DiskDirMetrics[]
+  totalBytes?: number
+  filesystem: DiskFilesystemMetrics
+}
+
+export interface ProcessMetrics {
+  cpuPercent: number
+  rssBytes: number
+  heapAllocBytes: number
+  heapSysBytes: number
+  sysBytes: number
+  numGC: number
+  goroutines: number
+  cpuUnsupported?: boolean
+  rssUnsupported?: boolean
+}
+
+export interface HealthResponse {
+  status: string
+  database: {
+    ok: boolean
+    path: string
+  }
+  paths?: Record<string, { path: string; writable: boolean }>
+  deploy?: {
+    running: number
+    queued: number
+    maxConcurrent: number
+  }
+  fileInfo?: {
+    mode: string
+    indexedBranches: number
+  }
+  process?: ProcessMetrics
+  disk?: DiskMetrics
+  version?: string
+  uptimeSeconds?: number
+}

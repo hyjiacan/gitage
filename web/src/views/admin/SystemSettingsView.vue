@@ -2,7 +2,7 @@
   <div>
     <div class="admin-view-head">
       <div>
-        <h1 class="page-title">系统配置</h1>
+        <h1 class="page-title">系统设置</h1>
         <p class="page-subtitle">运行期可修改站点信息、预览地址与外部身份认证配置；路径等只读展示（来自配置文件与环境变量）。</p>
       </div>
       <el-button :loading="loading" @click="loadAll">刷新</el-button>
@@ -17,7 +17,7 @@
       <span v-for="(w, idx) in configWarnings" :key="idx">{{ w }}</span>
     </div>
 
-    <div v-if="loading && !config" class="loading-block">正在加载系统配置…</div>
+    <div v-if="loading && !config" class="loading-block">正在加载系统设置…</div>
 
     <template v-if="config">
       <div class="admin-section">
@@ -196,7 +196,6 @@
           <table class="kv-table">
             <tr><th>监听地址</th><td class="mono-text">{{ config.server?.host }}:{{ config.server?.port }}</td></tr>
             <tr><th>对外地址 (PUBLIC_URL)</th><td class="mono-text">{{ config.server?.publicUrl || '未配置（Webhook 注册与外部登录回调需要配置）' }}</td></tr>
-            <tr><th>版本</th><td class="mono-text">{{ health?.version || '—' }}</td></tr>
           </table>
         </div>
 
@@ -255,100 +254,6 @@
           </table>
         </div>
       </div>
-
-      <div class="admin-section">
-        <div class="section-head-row">
-          <h2>健康状态</h2>
-          <div class="actions-row">
-            <span v-if="healthUpdatedAt" class="faint">最近刷新 {{ healthUpdatedAt }}</span>
-            <el-button size="small" :loading="healthLoading" @click="loadHealth">刷新健康状态</el-button>
-            <el-button size="small" type="primary" :loading="rebuilding" @click="rebuild">重建缓存与元信息索引</el-button>
-          </div>
-        </div>
-        <template v-if="health">
-          <p class="faint health-note">进程资源随健康状态实时采样；磁盘目录大小与文件系统用量由服务端缓存约 60 秒。</p>
-          <table class="kv-table">
-            <tr>
-              <th>总体状态</th>
-              <td><span class="status-pill" :class="health.status === 'ok' ? 'status-success' : 'status-failed'"><span class="dot"></span>{{ health.status }}</span></td>
-            </tr>
-            <tr><th>数据库</th><td>{{ health.database?.ok ? '正常' : '异常' }} <span class="faint mono-text">{{ health.database?.path }}</span></td></tr>
-            <tr><th>部署队列</th><td>运行中 {{ health.deploy?.running }} · 排队 {{ health.deploy?.queued }} · 并发上限 {{ health.deploy?.maxConcurrent }}</td></tr>
-            <tr><th>文件元信息</th><td>模式 {{ health.fileInfo?.mode }} · 已就绪索引分支 {{ health.fileInfo?.indexedBranches }}</td></tr>
-            <tr><th>运行时长</th><td>{{ health.uptimeSeconds }} 秒</td></tr>
-          </table>
-
-          <div class="health-sub">
-            <h3>进程资源</h3>
-            <div class="metric-grid">
-              <div class="metric">
-                <span class="metric-label">CPU 使用率</span>
-                <span class="metric-value">{{ health.process?.cpuUnsupported ? '—' : formatPercent(health.process?.cpuPercent) }}</span>
-              </div>
-              <div class="metric">
-                <span class="metric-label">进程内存（RSS）</span>
-                <span class="metric-value">{{ health.process?.rssUnsupported ? '—' : formatBytes(health.process?.rssBytes) }}</span>
-              </div>
-              <div class="metric">
-                <span class="metric-label">Go Heap（Alloc / Sys）</span>
-                <span class="metric-value">{{ formatBytes(health.process?.heapAllocBytes) }} / {{ formatBytes(health.process?.heapSysBytes) }}</span>
-              </div>
-              <div class="metric">
-                <span class="metric-label">Go Sys</span>
-                <span class="metric-value">{{ formatBytes(health.process?.sysBytes) }}</span>
-              </div>
-              <div class="metric">
-                <span class="metric-label">Goroutines</span>
-                <span class="metric-value">{{ formatNumber(health.process?.goroutines) }}</span>
-              </div>
-              <div class="metric">
-                <span class="metric-label">GC 次数</span>
-                <span class="metric-value">{{ formatNumber(health.process?.numGC) }}</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="health-sub">
-            <h3>磁盘占用</h3>
-            <div class="disk-grid">
-              <table class="kv-table">
-                <tr v-for="(dir, idx) in diskDirectories" :key="dir.name || idx">
-                  <th>{{ dir.name || '目录' }}</th>
-                  <td>
-                    {{ formatBytes(dir.sizeBytes) }}
-                    <span class="faint mono-text">{{ dir.path || '' }}</span>
-                  </td>
-                </tr>
-                <tr v-if="diskDirectories.length === 0">
-                  <th>目录占用</th>
-                  <td>—</td>
-                </tr>
-              </table>
-              <div class="fs-card">
-                <div class="fs-head">
-                  <span>文件系统</span>
-                  <span class="faint mono-text">{{ diskFilesystem?.path || '—' }}</span>
-                </div>
-                <div class="fs-usage">
-                  <span>总 {{ diskUsageAvailable ? formatBytes(diskFilesystem?.totalBytes) : '—' }}</span>
-                  <span>已用 {{ diskUsageAvailable ? formatBytes(diskFilesystem?.usedBytes) : '—' }}</span>
-                  <span>可用 {{ diskUsageAvailable ? formatBytes(diskFilesystem?.freeBytes) : '—' }}</span>
-                  <span>使用率 {{ diskUsageAvailable ? formatPercent(diskFilesystem?.usedPercent) : '—' }}</span>
-                </div>
-                <el-progress
-                  v-if="hasDiskUsage"
-                  :percentage="diskUsedPercent"
-                  :stroke-width="10"
-                  :show-text="false"
-                  :status="diskUsedPercent >= 90 ? 'exception' : ''"
-                />
-                <div v-else class="faint">—</div>
-              </div>
-            </div>
-          </div>
-        </template>
-        <div v-else class="hint">健康状态加载中…</div>
-      </div>
     </template>
   </div>
 </template>
@@ -356,33 +261,14 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { adminGetConfig, adminHealth, adminPatchConfig, adminRebuildCache } from '@/api'
+import { adminGetConfig, adminPatchConfig } from '@/api'
 import { errorMessage } from '@/api/client'
 
-interface DiskDirectory {
-  name?: string
-  path?: string
-  sizeBytes?: number
-}
-
-interface DiskFilesystem {
-  path?: string
-  totalBytes?: number
-  usedBytes?: number
-  freeBytes?: number
-  usedPercent?: number
-  usageUnsupported?: boolean
-}
-
 const config = ref<Record<string, any> | null>(null)
-const health = ref<Record<string, any> | null>(null)
 const loading = ref(true)
-const healthLoading = ref(false)
 const saving = ref(false)
 const savingAuth = ref(false)
-const rebuilding = ref(false)
 const error = ref('')
-const healthUpdatedAt = ref('')
 const authTab = ref<'oidc' | 'oauth2' | 'ldap'>('oidc')
 
 const form = reactive({ siteName: '', siteDescription: '', kkFileViewUrl: '' })
@@ -450,37 +336,6 @@ const callbackBase = computed(() => {
   const raw = String(config.value?.server?.publicUrl || '').trim()
   const base = raw || (typeof window !== 'undefined' ? window.location.origin : '')
   return base.replace(/\/+$/, '')
-})
-
-const diskDirectories = computed<DiskDirectory[]>(() => {
-  const dirs = health.value?.disk?.directories
-  return Array.isArray(dirs) ? (dirs as DiskDirectory[]) : []
-})
-
-const diskFilesystem = computed<DiskFilesystem | null>(() => {
-  const fs = health.value?.disk?.filesystem
-  return fs && typeof fs === 'object' ? (fs as DiskFilesystem) : null
-})
-
-const diskUsageAvailable = computed(() => {
-  const fs = diskFilesystem.value
-  if (!fs || fs.usageUnsupported) return false
-  const total = toNumber(fs.totalBytes)
-  return total !== null && total > 0
-})
-
-const hasDiskUsage = computed(() => diskUsageAvailable.value)
-
-const diskUsedPercent = computed(() => {
-  const fs = diskFilesystem.value
-  if (!fs) return 0
-  let p = toNumber(fs.usedPercent)
-  if (p === null) {
-    const total = toNumber(fs.totalBytes)
-    const used = toNumber(fs.usedBytes)
-    p = total && total > 0 && used !== null ? (used / total) * 100 : 0
-  }
-  return Math.max(0, Math.min(100, Number(p.toFixed(1))))
 })
 
 function listToText(value: unknown): string {
@@ -562,37 +417,6 @@ function diffSecret(patch: Record<string, unknown>, key: string, value: string) 
   if (trimmed !== '' && trimmed !== '***') patch[key] = value
 }
 
-function toNumber(v: unknown): number | null {
-  return typeof v === 'number' && Number.isFinite(v) ? v : null
-}
-
-function formatNumber(v: unknown): string {
-  const n = toNumber(v)
-  if (n === null) return '—'
-  return Math.round(n).toLocaleString('zh-CN')
-}
-
-function formatPercent(v: unknown): string {
-  const n = toNumber(v)
-  if (n === null) return '—'
-  return `${n.toFixed(1)}%`
-}
-
-function formatBytes(v: unknown): string {
-  const n = toNumber(v)
-  if (n === null || n < 0) return '—'
-  if (n < 1024) return `${Math.round(n)} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
-  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
-  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`
-}
-
-function clockText(): string {
-  const d = new Date()
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
-}
-
 async function loadAll() {
   loading.value = true
   error.value = ''
@@ -603,23 +427,10 @@ async function loadAll() {
     form.siteDescription = cfg.site?.description || ''
     form.kkFileViewUrl = cfg.preview?.kkfileviewUrl || ''
     applyAuthForm(cfg)
-    await loadHealth()
   } catch (e) {
     error.value = errorMessage(e)
   } finally {
     loading.value = false
-  }
-}
-
-async function loadHealth() {
-  healthLoading.value = true
-  try {
-    health.value = await adminHealth()
-    healthUpdatedAt.value = clockText()
-  } catch (e) {
-    ElMessage.error(errorMessage(e))
-  } finally {
-    healthLoading.value = false
   }
 }
 
@@ -717,19 +528,6 @@ async function saveAuthConfig() {
   }
 }
 
-async function rebuild() {
-  rebuilding.value = true
-  try {
-    const res = await adminRebuildCache()
-    ElMessage.success(`缓存已重建：${res.projects} 个项目 / ${res.branches} 个分支，耗时 ${res.elapsedMs} ms`)
-    await loadHealth()
-  } catch (e) {
-    ElMessage.error(errorMessage(e))
-  } finally {
-    rebuilding.value = false
-  }
-}
-
 onMounted(loadAll)
 </script>
 
@@ -793,80 +591,8 @@ onMounted(loadAll)
   padding: 1px 4px;
   font-size: 12px;
 }
-.health-note {
-  margin: 0 0 10px;
-}
-.health-sub {
-  margin-top: 16px;
-}
-.health-sub h3 {
-  font-size: 13.5px;
-  font-weight: 600;
-  margin: 0 0 8px;
-  color: var(--text);
-}
-.metric-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 10px;
-}
-.metric {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface-muted);
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.metric-label {
-  font-size: 12px;
-  color: var(--text-muted);
-}
-.metric-value {
-  font-size: 13.5px;
-  font-weight: 600;
-  font-family: var(--font-mono);
-  overflow-wrap: anywhere;
-}
-.disk-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 16px;
-  align-items: start;
-}
-.fs-card {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface-muted);
-  padding: 10px 12px;
-  min-width: 0;
-}
-.fs-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: 13px;
-  font-weight: 600;
-  margin-bottom: 6px;
-  overflow-wrap: anywhere;
-}
-.fs-usage {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  font-size: 12.5px;
-  color: var(--text-muted);
-  margin-bottom: 8px;
-}
 @media (max-width: 767px) {
   .config-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .disk-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .section-head-row {

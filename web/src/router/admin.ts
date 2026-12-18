@@ -9,7 +9,8 @@ import CredentialsView from '@/views/admin/CredentialsView.vue'
 import RepositoriesView from '@/views/admin/RepositoriesView.vue'
 import DeploysView from '@/views/admin/DeploysView.vue'
 import UsersView from '@/views/admin/UsersView.vue'
-import SystemConfigView from '@/views/admin/SystemConfigView.vue'
+import SystemSettingsView from '@/views/admin/SystemSettingsView.vue'
+import SystemStatusView from '@/views/admin/SystemStatusView.vue'
 import AuditLogsView from '@/views/admin/AuditLogsView.vue'
 
 const routes: RouteRecordRaw[] = [
@@ -46,7 +47,9 @@ const routes: RouteRecordRaw[] = [
         props: { scope: 'admin' },
         meta: { title: '全部部署任务', requiresAdmin: true },
       },
-      { path: 'system/config', name: 'sys-config', component: SystemConfigView, meta: { title: '系统配置', requiresAdmin: true } },
+      { path: 'system/settings', name: 'sys-settings', component: SystemSettingsView, meta: { title: '系统设置', requiresAdmin: true } },
+      { path: 'system/status', name: 'sys-status', component: SystemStatusView, meta: { title: '系统状态', requiresAdmin: true } },
+      { path: 'system/config', redirect: '/manage/system/settings' },
       { path: 'system/audit-logs', name: 'sys-audit', component: AuditLogsView, meta: { title: '审计日志', requiresAdmin: true } },
     ],
   },

@@ -14,6 +14,7 @@ import type {
   DeployTask,
   FileContentResponse,
   FileMeta,
+  HealthResponse,
   ListResponse,
   MetaInfo,
   MetaItem,
@@ -142,7 +143,7 @@ export const adminListAudit = (params: { action?: string; actor?: string; result
   apiGet<ListResponse<AuditLog>>('/admin/audit-logs', params)
 export const adminExportAudit = (params: { action?: string; actor?: string; result?: string }) =>
   apiGet<{ items: AuditLog[]; total: number }>('/admin/audit-logs/export', params)
-export const adminHealth = () => apiGet<Record<string, any>>('/admin/health')
+export const adminHealth = () => apiGet<HealthResponse>('/admin/health')
 export const adminRebuildCache = () => apiPost<Record<string, any>>('/admin/cache/rebuild')
 
 export type { FileMeta }

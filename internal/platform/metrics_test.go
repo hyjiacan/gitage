@@ -110,3 +110,62 @@ func TestDirSizeAndCollectDiskMetrics(t *testing.T) {
 		t.Errorf("unsupported filesystem should report zero capacity: %+v", fs)
 	}
 }
+
+func TestDirSizeExcludingAndFilesSize(t *testing.T) {
+	root := t.TempDir()
+	projects := filepath.Join(root, "projects")
+	staging := filepath.Join(projects, ".staging")
+	checkout := filepath.Join(projects, "checkout")
+	write := func(p string, size int) {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, make([]byte, size), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(projects, "index.html"), 100)
+	write(filepath.Join(projects, "sub", "guide.md"), 20)
+	write(filepath.Join(staging, "tmp.bin"), 40)
+	write(filepath.Join(checkout, "c.bin"), 30)
+
+	size, exists := DirSizeExcluding(projects, []string{staging, checkout}, nil)
+	if !exists || size != 120 {
+		t.Errorf("DirSizeExcluding with dir exclusions = (%d, %v), want (120, true)", size, exists)
+	}
+	// Exclude a single file.
+	excludeFile := filepath.Join(projects, "index.html")
+	size, exists = DirSizeExcluding(projects, []string{staging, checkout}, []string{excludeFile})
+	if !exists || size != 20 {
+		t.Errorf("DirSizeExcluding with file exclusion = (%d, %v), want (20, true)", size, exists)
+	}
+	// Missing and empty paths are safe.
+	if size, exists := DirSizeExcluding(filepath.Join(root, "missing"), nil, nil); size != 0 || exists {
+		t.Errorf("DirSizeExcluding(missing) = (%d, %v), want (0, false)", size, exists)
+	}
+	if size, exists := DirSizeExcluding("", nil, nil); size != 0 || exists {
+		t.Errorf("DirSizeExcluding(empty) = (%d, %v), want (0, false)", size, exists)
+	}
+
+	db := filepath.Join(root, "data", "gitage.db")
+	write(db, 11)
+	write(db+"-wal", 7)
+	// -shm intentionally missing.
+	total, exists := FilesSize([]string{db, db + "-wal", db + "-shm"})
+	if !exists || total != 18 {
+		t.Errorf("FilesSize = (%d, %v), want (18, true)", total, exists)
+	}
+	if total, exists := FilesSize([]string{"", filepath.Join(root, "nope.db")}); total != 0 || exists {
+		t.Errorf("FilesSize(missing) = (%d, %v), want (0, false)", total, exists)
+	}
+
+	if !IsPathWithin(projects, staging) || !IsPathStrictlyWithin(projects, staging) {
+		t.Error("expected staging strictly within projects")
+	}
+	if IsPathStrictlyWithin(projects, projects) || !IsPathWithin(projects, projects) {
+		t.Error("equal path should be within but not strictly within")
+	}
+	if IsPathWithin(projects, root) {
+		t.Error("parent should not be within child")
+	}
+}

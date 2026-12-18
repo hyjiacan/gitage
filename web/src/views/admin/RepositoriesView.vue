@@ -91,23 +91,36 @@
 
         <template v-if="createForm.source === 'platform'">
           <el-form-item label="选择仓库">
-            <el-select
+            <el-select-v2
               v-model="selectedRepoFullName"
+              :options="repoSelectOptions"
               filterable
               clearable
               :loading="reposLoading"
+              :filter-method="filterRepos"
+              :item-height="34"
+              :height="288"
+              popper-class="repo-select-popper"
+              no-data-text="没有可访问的仓库"
+              no-match-text="没有匹配的仓库，请调整关键词"
               placeholder="选择该凭据有权限的仓库"
               style="width: 100%"
               @change="onRepoSelect"
             >
-              <el-option v-for="r in repos" :key="r.fullName" :label="r.fullName" :value="r.fullName">
+              <template #loading>
+                <span>正在加载仓库列表…</span>
+              </template>
+              <template #empty>
+                <span>{{ repoEmptyText }}</span>
+              </template>
+              <template #default="{ item }">
                 <div class="repo-option">
-                  <span class="mono-text repo-option-name">{{ r.fullName }}</span>
-                  <span v-if="r.private" class="badge badge-24h">私有</span>
-                  <span v-if="r.description" class="faint repo-option-desc">{{ r.description }}</span>
+                  <span class="mono-text repo-option-name" :title="item.label">{{ item.label }}</span>
+                  <span v-if="item.private" class="badge badge-24h repo-option-badge">私有</span>
+                  <span v-if="item.description" class="faint repo-option-desc" :title="item.description">{{ item.description }}</span>
                 </div>
-              </el-option>
-            </el-select>
+              </template>
+            </el-select-v2>
             <div v-if="!createForm.credentialId" class="faint source-hint">请先选择平台凭据。</div>
             <div v-else-if="reposLoading" class="faint source-hint" role="status">正在加载仓库列表…</div>
             <div v-else-if="reposError" class="error-alert repo-error" role="alert">
@@ -117,6 +130,10 @@
             <div v-else-if="reposLoadedFor === createForm.credentialId && repos.length === 0" class="faint source-hint">
               {{ reposWarnings.length > 0 ? '该凭据下没有可绑定的仓库（部分仓库暂不支持，详见下方提示）。' : '该凭据下没有可访问的仓库，可点击重试或切换为「手动输入」。' }}
               <el-button size="small" link type="primary" @click="loadRepos()">重试</el-button>
+            </div>
+            <div v-else-if="reposLoadedFor === createForm.credentialId && repos.length > 0" class="faint source-hint repo-count-hint" role="status">
+              共 {{ repos.length }} 个仓库，可输入名称或描述筛选
+              <template v-if="repoQuery.trim()">（当前匹配 {{ repoSelectOptions.length }} 个）</template>
             </div>
             <div v-if="reposLoadedFor === createForm.credentialId && reposTruncated" class="warning-alert repo-warning" role="status">
               <span>仓库列表已达到分页上限，仅显示前 {{ repos.length }} 条，可能还有更多仓库未列出；可切换为「手动输入」直接填写 owner / repo。</span>
@@ -133,30 +150,28 @@
             <el-input v-model="createForm.repo" placeholder="例如 docs" />
           </el-form-item>
           <el-form-item label="分支" required>
-            <el-select
+            <el-select-v2
               v-model="createForm.branch"
+              :options="branchSelectOptions"
               filterable
               allow-create
               default-first-option
               :loading="branchesLoading"
+              :item-height="34"
+              :height="240"
+              no-data-text="未获取到分支列表，可直接输入分支名"
+              no-match-text="无匹配分支，按回车直接使用输入的分支名"
               placeholder="选择或输入分支"
               style="width: 100%"
             >
-              <el-option
-                v-if="createForm.branch && !branches.some((b) => b.name === createForm.branch)"
-                :label="createForm.branch"
-                :value="createForm.branch"
-              />
-              <el-option
-                v-for="b in branches"
-                :key="b.name"
-                :label="b.name"
-                :value="b.name"
-              >
-                <span class="mono-text">{{ b.name }}</span>
-                <span v-if="b.default" class="badge badge-7d" style="margin-left: 6px">默认</span>
-              </el-option>
-            </el-select>
+              <template #loading>
+                <span>正在加载分支列表…</span>
+              </template>
+              <template #default="{ item }">
+                <span class="mono-text">{{ item.label }}</span>
+                <span v-if="item.default" class="badge badge-7d branch-option-default">默认</span>
+              </template>
+            </el-select-v2>
             <div v-if="branchesLoading" class="faint source-hint" role="status">正在加载分支列表…</div>
             <div v-else-if="branchesError" class="error-alert repo-error" role="alert">
               <span>分支加载失败：{{ branchesError }}（可直接输入分支名）</span>
@@ -299,6 +314,7 @@ const reposError = ref('')
 const reposLoadedFor = ref('')
 const reposTruncated = ref(false)
 const reposWarnings = ref<string[]>([])
+const repoQuery = ref('')
 const branches = ref<CredentialBranch[]>([])
 const branchesLoading = ref(false)
 const branchesError = ref('')
@@ -306,6 +322,41 @@ const branchesLoadedFor = ref('')
 const branchesTruncated = ref(false)
 let reposReqSeq = 0
 let branchesReqSeq = 0
+
+// el-select-v2 uses virtual scrolling for large repository lists. Its
+// filter-method is a hook (not a predicate): we filter the option list here and
+// expose the resulting options while keeping fullName as the value/label.
+const repoSelectOptions = computed(() => {
+  const q = repoQuery.value.trim().toLowerCase()
+  const list = q
+    ? repos.value.filter((r) =>
+        [r.fullName, r.owner, r.repo, r.description].some((v) => (v || '').toLowerCase().includes(q)),
+      )
+    : repos.value
+  return list.map((r) => ({
+    value: r.fullName,
+    label: r.fullName,
+    private: r.private,
+    description: r.description || '',
+  }))
+})
+
+const repoEmptyText = computed(() => {
+  if (repos.value.length === 0) return '没有可访问的仓库'
+  return repoQuery.value.trim() ? '没有匹配的仓库，请调整关键词' : '没有可访问的仓库'
+})
+
+const branchSelectOptions = computed(() => {
+  const options = branches.value.map((b) => ({ value: b.name, label: b.name, default: !!b.default }))
+  if (createForm.branch && !options.some((o) => o.value === createForm.branch)) {
+    options.unshift({ value: createForm.branch, label: createForm.branch, default: false })
+  }
+  return options
+})
+
+function filterRepos(query: string) {
+  repoQuery.value = query || ''
+}
 
 const editOpen = ref(false)
 const editId = ref('')
@@ -369,6 +420,7 @@ function resetRepoDiscovery() {
   reposLoadedFor.value = ''
   reposTruncated.value = false
   reposWarnings.value = []
+  repoQuery.value = ''
   resetBranches()
 }
 
@@ -393,6 +445,7 @@ async function loadRepos() {
   reposError.value = ''
   reposTruncated.value = false
   reposWarnings.value = []
+  repoQuery.value = ''
   resetBranches()
   if (!credId) {
     reposLoading.value = false
@@ -504,8 +557,9 @@ function onSourceChange() {
   }
 }
 
-function onRepoSelect(value: string) {
-  const repo = repos.value.find((r) => r.fullName === value)
+function onRepoSelect(value: string | undefined) {
+  repoQuery.value = ''
+  const repo = value ? repos.value.find((r) => r.fullName === value) : undefined
   if (!repo) {
     createForm.owner = ''
     createForm.repo = ''
@@ -723,15 +777,44 @@ watch(
   align-items: center;
   gap: 6px;
   min-width: 0;
+  width: 100%;
   max-width: 100%;
+  overflow: hidden;
+  line-height: 1.4;
 }
 .repo-option-name {
+  flex: 0 1 auto;
+  max-width: 62%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.repo-option-badge {
   flex: none;
 }
 .repo-option-desc {
+  flex: 1 1 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+}
+.branch-option-default {
+  margin-left: 6px;
+}
+</style>
+
+<style>
+/* The select-v2 popper is teleported to body, so these rules must be global. */
+.repo-select-popper {
+  width: auto;
+  max-width: min(560px, 92vw);
+}
+.repo-select-popper .el-select-dropdown__list {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.repo-select-popper .el-select-dropdown__item {
+  overflow: hidden;
 }
 </style>

@@ -28,8 +28,7 @@ const platformServer = http.createServer((req, res) => {
     }
     if (req.method === 'GET' && p === '/api/v1/user/repos') {
       if (req.headers.authorization !== 'token mock-pat-token') return json(res, 401, { message: 'bad token' })
-      res.setHeader('X-Total-Count', '2')
-      return json(res, 200, [
+      const repos = [
         {
           id: 1,
           full_name: 'mockorg/mockrepo',
@@ -50,7 +49,50 @@ const platformServer = http.createServer((req, res) => {
           description: 'Mock static site',
           html_url: 'http://127.0.0.1:18198/mockorg/site',
         },
-      ])
+        {
+          id: 3,
+          full_name: 'mockorg/extreme-long-repository-name-for-dropdown-width-and-ellipsis-check',
+          name: 'extreme-long-repository-name-for-dropdown-width-and-ellipsis-check',
+          owner: { login: 'mockorg', username: 'mockorg' },
+          private: true,
+          default_branch: 'main',
+          description:
+            '超长描述用于验证下拉弹层宽度限制与单行省略：这是一个非常非常长的仓库描述，包含大量中文说明以及很长的英文段落，目的在于确保仓库绑定对话框中的仓库选择下拉不会被过长的 description 文本撑宽，同时仓库全名仍然保持可见，悬停时可以通过 title 查看完整描述内容。',
+          html_url: 'http://127.0.0.1:18198/mockorg/extreme-long-repository-name-for-dropdown-width-and-ellipsis-check',
+        },
+        {
+          id: 4,
+          full_name: 'mockorg/archive-site',
+          name: 'archive-site',
+          owner: { login: 'mockorg', username: 'mockorg' },
+          private: false,
+          default_branch: 'main',
+          description: 'Legacy 归档站点（archive-keyword 用于按描述筛选验证）',
+          html_url: 'http://127.0.0.1:18198/mockorg/archive-site',
+        },
+        {
+          id: 5,
+          full_name: 'mockorg/docs',
+          name: 'docs',
+          owner: { login: 'mockorg', username: 'mockorg' },
+          private: true,
+          default_branch: 'main',
+          description: '内部文档仓库',
+          html_url: 'http://127.0.0.1:18198/mockorg/docs',
+        },
+        {
+          id: 6,
+          full_name: 'mockorg/tools',
+          name: 'tools',
+          owner: { login: 'mockorg', username: 'mockorg' },
+          private: false,
+          default_branch: 'master',
+          description: '',
+          html_url: 'http://127.0.0.1:18198/mockorg/tools',
+        },
+      ]
+      res.setHeader('X-Total-Count', String(repos.length))
+      return json(res, 200, repos)
     }
     if (req.method === 'GET' && p === '/api/v1/repos/mockorg/mockrepo/branches') {
       if (req.headers.authorization !== 'token mock-pat-token') return json(res, 401, { message: 'bad token' })

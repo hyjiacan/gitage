@@ -19,7 +19,8 @@
           <router-link to="/manage/system/credentials" active-class="active" @click="sideOpen = false">全部凭据</router-link>
           <router-link to="/manage/system/repositories" active-class="active" @click="sideOpen = false">全部仓库绑定</router-link>
           <router-link to="/manage/system/deploys" active-class="active" @click="sideOpen = false">全部部署任务</router-link>
-          <router-link to="/manage/system/config" active-class="active" @click="sideOpen = false">系统配置</router-link>
+          <router-link to="/manage/system/settings" active-class="active" @click="sideOpen = false">系统设置</router-link>
+          <router-link to="/manage/system/status" active-class="active" @click="sideOpen = false">系统状态</router-link>
           <router-link to="/manage/system/audit-logs" active-class="active" @click="sideOpen = false">审计日志</router-link>
         </template>
       </nav>

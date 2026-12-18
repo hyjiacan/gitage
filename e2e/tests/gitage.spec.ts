@@ -261,8 +261,30 @@ test('3. 管理后台：登录、凭据、仓库 Hook、手动部署与发布验
   dialog = page.locator('.el-dialog')
   await dialog.locator('.el-select').first().click()
   await page.locator('.el-select-dropdown__item', { hasText: 'e2e-platform' }).click()
-  // 从平台仓库列表选择（按凭据加载有权限的仓库）
-  await dialog.locator('.el-form-item', { hasText: '选择仓库' }).locator('.el-select').click()
+  // 从平台仓库列表选择（按凭据加载有权限的仓库；el-select-v2 虚拟滚动 + 自定义过滤）
+  const repoFormItem = dialog.locator('.el-form-item', { hasText: '选择仓库' })
+  await repoFormItem.getByText('共 6 个仓库，可输入名称或描述筛选').waitFor()
+  await repoFormItem.locator('.el-select').click()
+  const repoPopper = page.locator('.repo-select-popper')
+  await expect(repoPopper).toBeVisible()
+  await expect(repoPopper.locator('.el-select-dropdown__item', { hasText: 'mockorg/mockrepo' })).toBeVisible()
+  // 下拉弹层宽度受 max-width 限制，长描述单行省略且 title 保留全文
+  const popperBox = await repoPopper.boundingBox()
+  expect(popperBox?.width ?? 0).toBeGreaterThan(0)
+  expect(popperBox?.width ?? 0).toBeLessThanOrEqual(561)
+  const longRepoOption = repoPopper.locator('.el-select-dropdown__item', { hasText: 'extreme-long-repository-name' })
+  await expect(longRepoOption).toBeVisible()
+  const longDesc = longRepoOption.locator('.repo-option-desc')
+  await expect(longDesc).toHaveAttribute('title', /超长描述用于验证下拉弹层宽度限制/)
+  await expect(longRepoOption.locator('.repo-option-name')).toHaveAttribute('title', /extreme-long-repository-name/)
+  expect(await longDesc.evaluate((el) => el.scrollWidth > el.clientWidth)).toBeTruthy()
+  // 按描述筛选（大小写不敏感，匹配 owner/repo/描述）
+  const repoFilterInput = repoFormItem.locator('.el-select input')
+  await repoFilterInput.fill('ARCHIVE-KEYWORD')
+  await expect(repoPopper.locator('.el-select-dropdown__item', { hasText: 'mockorg/archive-site' })).toBeVisible()
+  await expect(repoPopper.locator('.el-select-dropdown__item', { hasText: 'mockorg/mockrepo' })).toHaveCount(0)
+  await expect(repoFormItem).toContainText('当前匹配 1 个')
+  await repoFilterInput.fill('mockrepo')
   await page.locator('.el-select-dropdown__item', { hasText: 'mockorg/mockrepo' }).click()
   await expect(dialog.getByPlaceholder('例如 teamcity')).toHaveValue('mockorg')
   await expect(dialog.getByPlaceholder('例如 docs')).toHaveValue('mockrepo')
@@ -355,17 +377,18 @@ test('4. 系统管理、审计、响应式与错误页', async ({ page }) => {
   await expect(page.getByText('用户已更新')).toBeVisible()
   await expect(page.locator('.el-table__row', { hasText: 'e2euser' })).toContainText('E2E User Edited')
 
-  // 系统配置：主密钥状态、健康、运行期配置与缓存重建
-  await page.getByRole('link', { name: '系统配置' }).click()
-  await expect(page.locator('h1.page-title')).toHaveText('系统配置')
+  // 系统设置：主密钥/安全状态、运行期配置与外部身份认证
+  await page.getByRole('link', { name: '系统设置' }).click()
+  await expect(page).toHaveURL(/\/manage\/system\/settings$/)
+  await expect(page.locator('h1.page-title')).toHaveText('系统设置')
+  await expect(page).toHaveTitle(/系统设置 · 管理 · Gitage/)
   await expect(page.locator('.admin-section', { hasText: '安全与认证' })).toContainText('已配置')
-  await expect(page.locator('.admin-section', { hasText: '健康状态' })).toContainText('ok')
+  await expect(page.locator('.admin-section', { hasText: '外部身份认证' })).toBeVisible()
+  await expect(page.getByText('密钥类字段为只写')).toBeVisible()
   const siteNameInput = page.locator('.el-form-item', { hasText: '站点名称' }).locator('input')
   await siteNameInput.fill('Gitage E2E 站点')
   await page.getByRole('button', { name: '保存运行期配置' }).click()
   await expect(page.getByText('运行期配置已保存')).toBeVisible()
-  await page.getByRole('button', { name: '重建缓存与元信息索引' }).click()
-  await expect(page.getByText(/缓存已重建/)).toBeVisible({ timeout: 15000 })
   // 站点名称生效（首页不再展示顶部标题，通过 meta 接口确认运行期配置已写入）
   const metaResp = await page.request.get(`${BASE}/api/v1/meta`)
   expect(metaResp.status()).toBe(200)
@@ -373,6 +396,32 @@ test('4. 系统管理、审计、响应式与错误页', async ({ page }) => {
   await page.goto('/')
   await expect(page.locator('.app-header .brand')).toHaveText('Gitage')
   await expect(page.locator('h1.page-title')).toHaveCount(0)
+
+  // 旧路径 /manage/system/config 重定向到系统设置
+  await page.goto('/manage/system/config')
+  await expect(page).toHaveURL(/\/manage\/system\/settings$/)
+  await expect(page.locator('h1.page-title')).toHaveText('系统设置')
+
+  // 系统状态：健康、进程、分维度资源占用与缓存重建
+  await page.getByRole('link', { name: '系统状态' }).click()
+  await expect(page).toHaveURL(/\/manage\/system\/status$/)
+  await expect(page.locator('h1.page-title')).toHaveText('系统状态')
+  await expect(page).toHaveTitle(/系统状态 · 管理 · Gitage/)
+  const healthSection = page.locator('.admin-section', { hasText: '健康状态' })
+  await expect(healthSection).toContainText('ok')
+  await expect(healthSection).toContainText('进程资源')
+  await expect(healthSection).toContainText('CPU 使用率')
+  const usageSection = page.locator('.admin-section', { hasText: '本地数据占用' })
+  await expect(usageSection).toContainText('本程序运行数据合计')
+  await expect(usageSection.locator('.total-value')).toHaveText(/\d+(\.\d+)?\s*(B|KB|MB|GB)/)
+  await expect(usageSection.locator('.breakdown-table tbody tr')).toHaveCount(6)
+  for (const label of ['项目内容', '发布暂存', '仓库检出缓存', '日志', '数据库', '其他数据']) {
+    await expect(usageSection.locator('.breakdown-table')).toContainText(label)
+  }
+  await expect(usageSection.locator('.breakdown-table')).toContainText('缓存 · 可重建')
+  await expect(usageSection).toContainText('文件系统')
+  await page.getByRole('button', { name: '重建缓存与元信息索引' }).click()
+  await expect(page.getByText(/缓存已重建/)).toBeVisible({ timeout: 15000 })
 
   // 返回管理：审计日志
   await page.goto('/manage/system/audit-logs')

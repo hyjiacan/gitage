@@ -209,6 +209,16 @@ func TestAdminConfigAndHealth(t *testing.T) {
 			t.Errorf("disk directory[%d] = %+v", i, d)
 		}
 	}
+	if len(disk.Breakdown) != 6 {
+		t.Fatalf("disk breakdown = %d, want 6: %+v", len(disk.Breakdown), disk.Breakdown)
+	}
+	var breakdownSum int64
+	for _, d := range disk.Breakdown {
+		breakdownSum += d.SizeBytes
+	}
+	if disk.TotalBytes != breakdownSum {
+		t.Errorf("disk totalBytes = %d, want sum of breakdown %d", disk.TotalBytes, breakdownSum)
+	}
 	if !disk.Filesystem.UsageUnsupported {
 		if disk.Filesystem.TotalBytes == 0 {
 			t.Errorf("filesystem totalBytes = 0: %+v", disk.Filesystem)
@@ -899,6 +909,144 @@ func TestLastAdminProtection(t *testing.T) {
 	}
 	if n, _ := st.CountAdmins(); n != 1 {
 		t.Errorf("admin count = %d, want 1", n)
+	}
+}
+
+func TestAdminDiskBreakdown(t *testing.T) {
+	cfg := testConfig(t)
+	writeFile(t, filepath.Join(cfg.Paths.ProjectRoot, "a.txt"), strings.Repeat("a", 100))
+	writeFile(t, filepath.Join(cfg.Paths.ProjectRoot, ".staging", "s.tmp"), strings.Repeat("s", 40))
+	writeFile(t, filepath.Join(cfg.Paths.CheckoutRoot, "c.bin"), strings.Repeat("c", 30))
+	writeFile(t, filepath.Join(cfg.Paths.LogDir, "gitage.log"), strings.Repeat("l", 20))
+	writeFile(t, cfg.Database.Path, strings.Repeat("d", 10))
+	writeFile(t, cfg.Database.Path+"-wal", strings.Repeat("w", 5))
+	writeFile(t, cfg.Database.Path+"-shm", strings.Repeat("m", 3))
+	writeFile(t, filepath.Join(cfg.Paths.DataDir, "other.dat"), strings.Repeat("o", 7))
+
+	adm := &AdminService{Cfg: cfg}
+	disk := adm.diskMetrics()
+	want := []struct {
+		key       string
+		name      string
+		size      int64
+		exists    bool
+		cacheable bool
+	}{
+		{"project_content", "项目内容", 100, true, false},
+		{"staging", "发布暂存", 40, true, true},
+		{"checkout_cache", "仓库检出缓存", 30, true, true},
+		{"logs", "日志", 20, true, false},
+		{"database", "数据库", 18, true, false},
+		{"data", "其他数据", 7, true, false},
+	}
+	if len(disk.Breakdown) != len(want) {
+		t.Fatalf("breakdown len = %d, want %d: %+v", len(disk.Breakdown), len(want), disk.Breakdown)
+	}
+	var sum int64
+	for i, w := range want {
+		got := disk.Breakdown[i]
+		if got.Key != w.key || got.Name != w.name || got.Path == "" {
+			t.Errorf("breakdown[%d] = %+v, want key=%s name=%s", i, got, w.key, w.name)
+		}
+		if got.SizeBytes != w.size || got.Exists != w.exists || got.Cacheable != w.cacheable {
+			t.Errorf("breakdown[%s] = %+v, want size=%d exists=%v cacheable=%v", w.key, got, w.size, w.exists, w.cacheable)
+		}
+		sum += got.SizeBytes
+	}
+	if disk.TotalBytes != 215 || disk.TotalBytes != sum {
+		t.Errorf("totalBytes = %d, want 215 (sum %d)", disk.TotalBytes, sum)
+	}
+	// Legacy directories are preserved (projects includes .staging).
+	if len(disk.Directories) != 4 {
+		t.Fatalf("directories len = %d, want 4", len(disk.Directories))
+	}
+	for _, d := range disk.Directories {
+		if d.Name == "projects" && (d.SizeBytes != 140 || !d.Exists) {
+			t.Errorf("directories projects = %+v, want size 140 exists true", d)
+		}
+	}
+
+	// Missing staging + missing database + database outside data_dir.
+	cfgOutside := testConfig(t)
+	// Remove the empty staging assumption by not creating it; place the DB outside data_dir.
+	dbDir := filepath.Join(filepath.Dir(cfgOutside.Paths.DataDir), "db-extra")
+	outsideDB := filepath.Join(dbDir, "gitage.db")
+	cfgOutside.Database.Path = outsideDB
+	writeFile(t, outsideDB, strings.Repeat("b", 10))
+	writeFile(t, outsideDB+"-wal", strings.Repeat("w", 4))
+	writeFile(t, filepath.Join(cfgOutside.Paths.DataDir, "payload.dat"), strings.Repeat("p", 9))
+	admOut := &AdminService{Cfg: cfgOutside}
+	dOut := admOut.diskMetrics()
+	byKey := map[string]platform.DiskDirMetrics{}
+	for _, d := range dOut.Breakdown {
+		byKey[d.Key] = d
+	}
+	if got := byKey["staging"]; got.Exists || got.SizeBytes != 0 {
+		t.Errorf("missing staging = %+v, want size 0 exists false", got)
+	}
+	if got := byKey["database"]; !got.Exists || got.SizeBytes != 14 || got.Path != outsideDB {
+		t.Errorf("external database = %+v, want size 14 exists true", got)
+	}
+	// DB lives outside data_dir, so the complete data_dir is counted as other data.
+	if got := byKey["data"]; !got.Exists || got.SizeBytes != 9 {
+		t.Errorf("data with external db = %+v, want size 9 exists true", got)
+	}
+
+	// Nested managed roots are excluded from their parent (no double counting).
+	cfgNested := testConfig(t)
+	nestedCheckout := filepath.Join(cfgNested.Paths.ProjectRoot, "nested-repos")
+	cfgNested.Paths.CheckoutRoot = nestedCheckout
+	writeFile(t, filepath.Join(cfgNested.Paths.ProjectRoot, "app.txt"), strings.Repeat("a", 100))
+	writeFile(t, filepath.Join(nestedCheckout, "repo.bin"), strings.Repeat("r", 25))
+	admNested := &AdminService{Cfg: cfgNested}
+	dNested := admNested.diskMetrics()
+	nestedByKey := map[string]platform.DiskDirMetrics{}
+	for _, d := range dNested.Breakdown {
+		nestedByKey[d.Key] = d
+	}
+	if got := nestedByKey["project_content"]; got.SizeBytes != 100 {
+		t.Errorf("nested project_content = %+v, want 100", got)
+	}
+	if got := nestedByKey["checkout_cache"]; got.SizeBytes != 25 {
+		t.Errorf("nested checkout_cache = %+v, want 25", got)
+	}
+	if dNested.TotalBytes != 125 {
+		t.Errorf("nested totalBytes = %d, want 125", dNested.TotalBytes)
+	}
+
+	// Empty/missing paths are safe and report zero.
+	cfgEmpty := platform.DefaultConfig()
+	cfgEmpty.Paths = platform.PathsConfig{}
+	cfgEmpty.Database.Path = ""
+	admEmpty := &AdminService{Cfg: cfgEmpty}
+	dEmpty := admEmpty.diskMetrics()
+	if len(dEmpty.Breakdown) != 6 || dEmpty.TotalBytes != 0 {
+		t.Fatalf("empty config breakdown = %+v total=%d", dEmpty.Breakdown, dEmpty.TotalBytes)
+	}
+	for _, d := range dEmpty.Breakdown {
+		if d.Exists || d.SizeBytes != 0 || d.Path != "" {
+			t.Errorf("empty config dimension = %+v", d)
+		}
+	}
+
+	// Equal roots: the first dimension owns the size so totalBytes is not doubled.
+	cfgEqual := testConfig(t)
+	cfgEqual.Paths.LogDir = cfgEqual.Paths.DataDir
+	writeFile(t, filepath.Join(cfgEqual.Paths.DataDir, "shared.dat"), strings.Repeat("x", 12))
+	admEqual := &AdminService{Cfg: cfgEqual}
+	dEqual := admEqual.diskMetrics()
+	equalByKey := map[string]platform.DiskDirMetrics{}
+	for _, d := range dEqual.Breakdown {
+		equalByKey[d.Key] = d
+	}
+	if got := equalByKey["logs"]; got.SizeBytes != 12 {
+		t.Errorf("equal root logs = %+v, want 12", got)
+	}
+	if got := equalByKey["data"]; got.SizeBytes != 0 || !got.Exists {
+		t.Errorf("equal root data = %+v, want size 0 exists true", got)
+	}
+	if dEqual.TotalBytes != 12 {
+		t.Errorf("equal root totalBytes = %d, want 12", dEqual.TotalBytes)
 	}
 }
 

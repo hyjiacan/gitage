@@ -1422,7 +1422,114 @@ func (a *AdminService) processMetrics() platform.ProcessMetrics {
 	return sampler.Sample()
 }
 
-// diskMetrics returns cached directory sizes and filesystem usage (60s TTL).
+type diskDirDimension struct {
+	key       string
+	name      string
+	root      string
+	cacheable bool
+}
+
+// collectDiskBreakdown builds non-overlapping usage dimensions:
+//   - project content: project_root excluding .staging (and nested managed dirs)
+//   - publish staging: <project_root>/.staging (cacheable)
+//   - checkout cache: checkout_root (cacheable)
+//   - logs: log_dir
+//   - database: SQLite db file plus -wal/-shm sidecars
+//   - other data: data_dir excluding database files and nested managed dirs
+//
+// Nested configured roots are excluded from their parent dimension so files are
+// attributed to the most specific dimension only. When two dimensions share the
+// exact same root path, the first dimension in the fixed order owns the size and
+// later duplicates report 0 (still reporting exists) to keep TotalBytes free of
+// double counting. Empty/missing paths contribute 0 and exists=false.
+func (a *AdminService) collectDiskBreakdown() ([]platform.DiskDirMetrics, int64) {
+	paths := a.Cfg.Paths
+	projectRoot := strings.TrimSpace(paths.ProjectRoot)
+	checkoutRoot := strings.TrimSpace(paths.CheckoutRoot)
+	logDir := strings.TrimSpace(paths.LogDir)
+	dataDir := strings.TrimSpace(paths.DataDir)
+	dbPath := strings.TrimSpace(a.Cfg.Database.Path)
+	stagingPath := ""
+	if projectRoot != "" {
+		stagingPath = filepath.Join(projectRoot, ".staging")
+	}
+	dbFiles := make([]string, 0, 3)
+	if dbPath != "" {
+		dbFiles = append(dbFiles, dbPath, dbPath+"-wal", dbPath+"-shm")
+	}
+
+	projectDim := diskDirDimension{key: "project_content", name: "项目内容", root: projectRoot}
+	stagingDim := diskDirDimension{key: "staging", name: "发布暂存", root: stagingPath, cacheable: true}
+	checkoutDim := diskDirDimension{key: "checkout_cache", name: "仓库检出缓存", root: checkoutRoot, cacheable: true}
+	logDim := diskDirDimension{key: "logs", name: "日志", root: logDir}
+	dataDim := diskDirDimension{key: "data", name: "其他数据", root: dataDir}
+	allRootDims := []diskDirDimension{projectDim, stagingDim, checkoutDim, logDim, dataDim}
+
+	seenRoots := make([]string, 0, len(allRootDims))
+	equalRoot := func(root string) bool {
+		for _, seen := range seenRoots {
+			if platform.IsPathWithin(seen, root) && platform.IsPathWithin(root, seen) {
+				return true
+			}
+		}
+		return false
+	}
+	computeDir := func(dim diskDirDimension) platform.DiskDirMetrics {
+		item := platform.DiskDirMetrics{Key: dim.key, Name: dim.name, Path: dim.root, Cacheable: dim.cacheable}
+		if dim.root == "" {
+			return item
+		}
+		if equalRoot(dim.root) {
+			item.Exists = platform.PathExists(dim.root)
+			return item
+		}
+		excludeDirs := make([]string, 0, len(allRootDims))
+		for _, other := range allRootDims {
+			if other.key == dim.key || other.root == "" {
+				continue
+			}
+			if platform.IsPathStrictlyWithin(dim.root, other.root) {
+				excludeDirs = append(excludeDirs, other.root)
+			}
+		}
+		excludeFiles := make([]string, 0, len(dbFiles))
+		for _, f := range dbFiles {
+			if platform.IsPathWithin(dim.root, f) {
+				excludeFiles = append(excludeFiles, f)
+			}
+		}
+		size, exists := platform.DirSizeExcluding(dim.root, excludeDirs, excludeFiles)
+		item.SizeBytes = size
+		item.Exists = exists
+		seenRoots = append(seenRoots, dim.root)
+		return item
+	}
+
+	breakdown := make([]platform.DiskDirMetrics, 0, 6)
+	var total int64
+	for _, dim := range []diskDirDimension{projectDim, stagingDim, checkoutDim, logDim} {
+		item := computeDir(dim)
+		breakdown = append(breakdown, item)
+		total += item.SizeBytes
+	}
+
+	dbItem := platform.DiskDirMetrics{Key: "database", Name: "数据库", Path: dbPath}
+	if dbPath != "" {
+		size, exists := platform.FilesSize(dbFiles)
+		dbItem.SizeBytes = size
+		dbItem.Exists = exists
+	}
+	breakdown = append(breakdown, dbItem)
+	total += dbItem.SizeBytes
+
+	dataItem := computeDir(dataDim)
+	breakdown = append(breakdown, dataItem)
+	total += dataItem.SizeBytes
+	return breakdown, total
+}
+
+// diskMetrics returns cached directory sizes, non-overlapping breakdown and
+// filesystem usage (60s TTL).
 func (a *AdminService) diskMetrics() platform.DiskMetrics {
 	a.metricsMu.Lock()
 	defer a.metricsMu.Unlock()
@@ -1438,11 +1545,14 @@ func (a *AdminService) diskMetrics() platform.DiskMetrics {
 		if strings.TrimSpace(fsPath) == "" {
 			fsPath = filepath.Dir(a.Cfg.Database.Path)
 		}
-		a.diskCache = platform.CollectDiskMetrics(specs, fsPath)
+		metrics := platform.CollectDiskMetrics(specs, fsPath)
+		metrics.Breakdown, metrics.TotalBytes = a.collectDiskBreakdown()
+		a.diskCache = metrics
 		a.diskCacheAt = now
 	}
 	out := a.diskCache
 	out.Directories = append([]platform.DiskDirMetrics(nil), a.diskCache.Directories...)
+	out.Breakdown = append([]platform.DiskDirMetrics(nil), a.diskCache.Breakdown...)
 	return out
 }
 

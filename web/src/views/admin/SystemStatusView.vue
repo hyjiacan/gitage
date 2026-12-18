@@ -1,0 +1,463 @@
+<template>
+  <div>
+    <div class="admin-view-head">
+      <div>
+        <h1 class="page-title">系统状态</h1>
+        <p class="page-subtitle">查看服务健康、进程资源与本地运行数据（项目内容、缓存、日志、数据库等）占用，并可刷新健康状态或重建缓存与元信息索引。</p>
+      </div>
+      <div class="actions-row">
+        <span v-if="healthUpdatedAt" class="faint">最近刷新 {{ healthUpdatedAt }}</span>
+        <el-button :loading="healthLoading" @click="loadHealth">刷新健康状态</el-button>
+      </div>
+    </div>
+
+    <div v-if="healthError" class="error-alert">
+      <span>健康状态加载失败：{{ healthError }}</span>
+      <el-button size="small" @click="loadHealth">重试</el-button>
+    </div>
+
+    <div v-if="!health && healthLoading" class="loading-block">正在加载系统状态…</div>
+
+    <template v-if="health">
+      <div class="admin-section">
+        <div class="section-head-row">
+          <h2>健康状态</h2>
+          <div class="actions-row">
+            <el-button size="small" type="primary" :loading="rebuilding" @click="rebuild">重建缓存与元信息索引</el-button>
+          </div>
+        </div>
+        <p class="faint health-note">进程资源随健康状态实时采样；磁盘目录大小、分维度占用与文件系统用量由服务端缓存约 60 秒。「重建缓存与元信息索引」会清空派生缓存并重新扫描已发布项目。</p>
+        <table class="kv-table">
+          <tr>
+            <th>总体状态</th>
+            <td><span class="status-pill" :class="health.status === 'ok' ? 'status-success' : 'status-failed'"><span class="dot"></span>{{ health.status }}</span></td>
+          </tr>
+          <tr><th>版本</th><td class="mono-text">{{ health.version || '—' }}</td></tr>
+          <tr><th>数据库</th><td>{{ health.database?.ok ? '正常' : '异常' }} <span class="faint mono-text">{{ health.database?.path }}</span></td></tr>
+          <tr><th>部署队列</th><td>运行中 {{ health.deploy?.running }} · 排队 {{ health.deploy?.queued }} · 并发上限 {{ health.deploy?.maxConcurrent }}</td></tr>
+          <tr><th>文件元信息</th><td>模式 {{ health.fileInfo?.mode }} · 已就绪索引分支 {{ health.fileInfo?.indexedBranches }}</td></tr>
+          <tr><th>运行时长</th><td>{{ health.uptimeSeconds ?? '—' }} 秒<span v-if="uptimeText" class="faint">（{{ uptimeText }}）</span></td></tr>
+        </table>
+
+        <div class="health-sub">
+          <h3>进程资源</h3>
+          <div class="metric-grid">
+            <div class="metric">
+              <span class="metric-label">CPU 使用率</span>
+              <span class="metric-value">{{ health.process?.cpuUnsupported ? '—' : formatPercent(health.process?.cpuPercent) }}</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">进程内存（RSS）</span>
+              <span class="metric-value">{{ health.process?.rssUnsupported ? '—' : formatBytes(health.process?.rssBytes) }}</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Go Heap（Alloc / Sys）</span>
+              <span class="metric-value">{{ formatBytes(health.process?.heapAllocBytes) }} / {{ formatBytes(health.process?.heapSysBytes) }}</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Go Sys</span>
+              <span class="metric-value">{{ formatBytes(health.process?.sysBytes) }}</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Goroutines</span>
+              <span class="metric-value">{{ formatNumber(health.process?.goroutines) }}</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">GC 次数</span>
+              <span class="metric-value">{{ formatNumber(health.process?.numGC) }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="admin-section">
+        <h2>本地数据占用</h2>
+        <p class="faint usage-note">展示本程序当前占用的各项本地数据，各维度互不重复计算；合计为下列维度之和。仓库检出缓存与发布暂存可重建，清理不会影响已发布项目内容。</p>
+
+        <div class="total-card">
+          <div class="total-label">本程序运行数据合计</div>
+          <div class="total-value">{{ formatBytes(diskTotalBytes) }}</div>
+          <div class="faint total-hint">共 {{ diskBreakdown.length }} 个维度；文件系统整体容量见右侧卡片</div>
+        </div>
+
+        <div class="disk-grid">
+          <table class="kv-table breakdown-table">
+            <thead>
+              <tr>
+                <th>维度</th>
+                <th>占用</th>
+                <th>路径</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(dir, idx) in diskBreakdown" :key="dir.key || dir.name || idx" :class="{ 'dim-missing': dir.exists === false }">
+                <th>
+                  <span class="dim-name">{{ dir.name || '目录' }}</span>
+                  <span v-if="isCacheable(dir)" class="badge badge-24h dim-badge">缓存 · 可重建</span>
+                  <span v-else class="badge dim-badge" :class="dimensionBadgeClass(dir)">{{ dimensionKindLabel(dir) }}</span>
+                </th>
+                <td class="dim-size">{{ formatBytes(dir.sizeBytes ?? 0) }}</td>
+                <td class="mono-text dim-path">
+                  {{ dir.path || '—' }}
+                  <span v-if="dir.exists === false || !dir.path" class="faint">（未配置或路径不存在）</span>
+                </td>
+              </tr>
+              <tr v-if="diskBreakdown.length === 0">
+                <th>占用维度</th>
+                <td colspan="2">—</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="fs-card">
+            <div class="fs-head">
+              <span>文件系统</span>
+              <span class="faint mono-text">{{ diskFilesystem?.path || '—' }}</span>
+            </div>
+            <div class="fs-usage">
+              <span>总 {{ diskUsageAvailable ? formatBytes(diskFilesystem?.totalBytes) : '—' }}</span>
+              <span>已用 {{ diskUsageAvailable ? formatBytes(diskFilesystem?.usedBytes) : '—' }}</span>
+              <span>可用 {{ diskUsageAvailable ? formatBytes(diskFilesystem?.freeBytes) : '—' }}</span>
+              <span>使用率 {{ diskUsageAvailable ? formatPercent(diskFilesystem?.usedPercent) : '—' }}</span>
+            </div>
+            <el-progress
+              v-if="hasDiskUsage"
+              :percentage="diskUsedPercent"
+              :stroke-width="10"
+              :show-text="false"
+              :status="diskUsedPercent >= 90 ? 'exception' : ''"
+            />
+            <div v-else class="faint">—</div>
+          </div>
+        </div>
+
+        <div class="usage-classification faint">
+          <span><strong>缓存 / 可重建：</strong>仓库检出缓存、发布暂存</span>
+          <span><strong>持久数据：</strong>项目内容、其他数据、日志、数据库</span>
+        </div>
+      </div>
+    </template>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { adminHealth, adminRebuildCache } from '@/api'
+import { errorMessage } from '@/api/client'
+import type { DiskDirMetrics, DiskFilesystemMetrics, HealthResponse } from '@/types'
+
+const health = ref<HealthResponse | null>(null)
+const healthLoading = ref(false)
+const healthError = ref('')
+const rebuilding = ref(false)
+const healthUpdatedAt = ref('')
+
+const diskBreakdown = computed<DiskDirMetrics[]>(() => {
+  const disk = health.value?.disk
+  if (!disk) return []
+  if (Array.isArray(disk.breakdown)) return disk.breakdown
+  return Array.isArray(disk.directories) ? disk.directories : []
+})
+
+const diskTotalBytes = computed<number | null>(() => {
+  const disk = health.value?.disk
+  if (!disk) return null
+  const total = toNumber(disk.totalBytes)
+  if (total !== null) return total
+  let sum = 0
+  for (const d of diskBreakdown.value) sum += toNumber(d.sizeBytes) ?? 0
+  return sum
+})
+
+const diskFilesystem = computed<DiskFilesystemMetrics | null>(() => {
+  const fs = health.value?.disk?.filesystem
+  return fs && typeof fs === 'object' ? fs : null
+})
+
+const diskUsageAvailable = computed(() => {
+  const fs = diskFilesystem.value
+  if (!fs || fs.usageUnsupported) return false
+  const total = toNumber(fs.totalBytes)
+  return total !== null && total > 0
+})
+
+const hasDiskUsage = computed(() => diskUsageAvailable.value)
+
+const diskUsedPercent = computed(() => {
+  const fs = diskFilesystem.value
+  if (!fs) return 0
+  let p = toNumber(fs.usedPercent)
+  if (p === null) {
+    const total = toNumber(fs.totalBytes)
+    const used = toNumber(fs.usedBytes)
+    p = total && total > 0 && used !== null ? (used / total) * 100 : 0
+  }
+  return Math.max(0, Math.min(100, Number(p.toFixed(1))))
+})
+
+const uptimeText = computed(() => {
+  const seconds = toNumber(health.value?.uptimeSeconds)
+  if (seconds === null || seconds < 60) return ''
+  const days = Math.floor(seconds / 86400)
+  const hours = Math.floor((seconds % 86400) / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const parts: string[] = []
+  if (days > 0) parts.push(`${days} 天`)
+  if (hours > 0) parts.push(`${hours} 小时`)
+  if (minutes > 0 || parts.length === 0) parts.push(`${minutes} 分钟`)
+  return parts.join(' ')
+})
+
+function isCacheable(dir: DiskDirMetrics): boolean {
+  return dir.cacheable === true || dir.key === 'checkout_cache' || dir.key === 'staging'
+}
+
+function dimensionKindLabel(dir: DiskDirMetrics): string {
+  switch (dir.key) {
+    case 'project_content':
+      return '项目'
+    case 'logs':
+      return '日志'
+    case 'database':
+    case 'data':
+      return '持久数据'
+    default:
+      return '数据'
+  }
+}
+
+function dimensionBadgeClass(dir: DiskDirMetrics): string {
+  return dir.key === 'project_content' ? 'badge-7d' : ''
+}
+
+function toNumber(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null
+}
+
+function formatNumber(v: unknown): string {
+  const n = toNumber(v)
+  if (n === null) return '—'
+  return Math.round(n).toLocaleString('zh-CN')
+}
+
+function formatPercent(v: unknown): string {
+  const n = toNumber(v)
+  if (n === null) return '—'
+  return `${n.toFixed(1)}%`
+}
+
+function formatBytes(v: unknown): string {
+  const n = toNumber(v)
+  if (n === null || n < 0) return '—'
+  if (n < 1024) return `${Math.round(n)} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
+  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`
+}
+
+function clockText(): string {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+async function loadHealth() {
+  healthLoading.value = true
+  healthError.value = ''
+  try {
+    health.value = await adminHealth()
+    healthUpdatedAt.value = clockText()
+  } catch (e) {
+    healthError.value = errorMessage(e)
+  } finally {
+    healthLoading.value = false
+  }
+}
+
+async function rebuild() {
+  rebuilding.value = true
+  try {
+    const res = await adminRebuildCache()
+    ElMessage.success(`缓存已重建：${res.projects} 个项目 / ${res.branches} 个分支，耗时 ${res.elapsedMs} ms`)
+    await loadHealth()
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  } finally {
+    rebuilding.value = false
+  }
+}
+
+onMounted(loadHealth)
+</script>
+
+<style scoped>
+.section-head-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.section-head-row h2 {
+  margin: 0;
+}
+.health-note,
+.usage-note {
+  margin: 0 0 10px;
+  line-height: 1.5;
+}
+.health-sub {
+  margin-top: 16px;
+}
+.health-sub h3 {
+  font-size: 13.5px;
+  font-weight: 600;
+  margin: 0 0 8px;
+  color: var(--text);
+}
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+.metric {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.metric-label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.metric-value {
+  font-size: 13.5px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.total-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.total-label {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.total-value {
+  font-size: 22px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  line-height: 1.3;
+}
+.total-hint {
+  font-size: 12px;
+}
+.disk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.breakdown-table {
+  table-layout: fixed;
+}
+.breakdown-table th,
+.breakdown-table td {
+  vertical-align: middle;
+}
+.breakdown-table th:first-child {
+  width: 250px;
+}
+.breakdown-table th:nth-child(2),
+.breakdown-table td:nth-child(2) {
+  width: 100px;
+}
+.breakdown-table thead th {
+  font-size: 12px;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 8px;
+}
+.dim-name {
+  margin-right: 6px;
+}
+.dim-badge {
+  margin-left: 2px;
+  vertical-align: middle;
+}
+.dim-size {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dim-path {
+  overflow-wrap: anywhere;
+}
+.dim-missing {
+  color: var(--text-faint);
+}
+.dim-missing .dim-size {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.usage-classification {
+  margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  font-size: 12.5px;
+}
+.fs-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  padding: 10px 12px;
+  min-width: 0;
+}
+.fs-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 6px;
+  overflow-wrap: anywhere;
+}
+.fs-usage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+@media (max-width: 767px) {
+  .disk-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .breakdown-table {
+    table-layout: auto;
+  }
+  .breakdown-table th:first-child {
+    width: auto;
+  }
+  .section-head-row {
+    align-items: flex-start;
+  }
+}
+</style>
