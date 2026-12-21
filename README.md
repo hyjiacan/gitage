@@ -113,7 +113,7 @@ docker compose up -d --build
 docker compose exec gitage gitage init-admin --config /app/config/config.yaml --username admin
 ```
 
-> 运行时需挂载或提供 `config.yaml`（compose 默认使用 `config.example.yaml` 同结构的内置默认 + 环境变量覆盖；生产请挂载配置文件并设置主密钥与 `public_url`）。
+> 镜像默认不读取外部配置文件：使用内置默认值 + `GITAGE_*` 环境变量启动（compose 已预设常用变量，主密钥通过 `GITAGE_MASTER_KEY` 提供，未设置时不会写入加密凭据）。如需挂载 `config.yaml`，请同时设置 `GITAGE_CONFIG=/app/config/config.yaml` 或传入 `--config /app/config/config.yaml`；生产请务必设置主密钥与 `public_url`。
 
 ## 开发
 

@@ -68,7 +68,12 @@ func (h *Handler) Router() *gin.Engine {
 	r.Any("/hook/", h.webhookHandle)
 	// Legacy /hook without trailing slash should not silently fall into SPA.
 	r.Any("/hook", func(c *gin.Context) {
-		c.Redirect(http.StatusMovedPermanently, "/hook/")
+		if c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead {
+			c.Redirect(http.StatusMovedPermanently, "/hook/")
+			return
+		}
+		// Preserve method and body for non-GET callers (webhooks always POST).
+		c.Redirect(http.StatusPermanentRedirect, "/hook/")
 	})
 
 	// Raw file endpoint (registered with and without catch-all).

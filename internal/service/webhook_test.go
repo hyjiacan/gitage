@@ -484,3 +484,31 @@ func TestClassifyAndNormalizeHelpers(t *testing.T) {
 		t.Fatalf("gogs source payload mutated: %v", gogsSrc)
 	}
 }
+
+func TestWebhookMissingConfigDoesNotForceMasterBranch(t *testing.T) {
+	// GitLab binding uses branch "main"; platform API and disk both have no config.
+	env := setupWebhookEnv(t, model.PlatformGitLab, "")
+	body, _ := json.Marshal(map[string]any{
+		"object_kind": "push",
+		"ref":         "refs/heads/main",
+		"before":      "b1",
+		"after":       "a1",
+		"project": map[string]any{
+			"id": 7, "name": "r", "path_with_namespace": "o/r",
+			"web_url": "https://gitlab.local/o/r", "default_branch": "main",
+			"namespace": map[string]any{"full_path": "o"},
+		},
+	})
+	h := http.Header{}
+	h.Set("X-Gitlab-Event", "Push Hook")
+	h.Set("X-Gitlab-Token", env.secret)
+	h.Set("X-Gitlab-Event-UUID", "no-config-1")
+	res := env.wh.Handle(context.Background(), h, "", body, "1.2.3.4")
+	if res.Status != 200 || res.Message != "" {
+		t.Fatalf("push without gitage.config.json should enqueue for binding branch main: %+v", res)
+	}
+	tasks, total, err := env.st.ListDeployTasks(store.TaskFilter{Page: 1, PageSize: 10})
+	if err != nil || total != 1 || tasks[0].Branch != "main" {
+		t.Fatalf("task not enqueued on binding branch: %+v total=%d err=%v", tasks, total, err)
+	}
+}

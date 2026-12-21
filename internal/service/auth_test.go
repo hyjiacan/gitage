@@ -459,3 +459,26 @@ func TestSetupRemoteRequiresTokenAndRateLimit(t *testing.T) {
 		t.Fatalf("setup rate limit should return 429, got %v", err)
 	}
 }
+
+func TestExternalIdentityRefreshPersisted(t *testing.T) {
+	cfg := testConfig(t)
+	st := testStore(t, cfg)
+	box := testBox(t, cfg)
+	auth := NewAuthService(st, cfg, box, testLogger())
+	_, _ = auth.CreateAdmin("admin", "admin12345", "", "")
+
+	ident := &model.AuthIdentity{Provider: "oidc", Subject: "sub-refresh", Email: "user@corp.example", DisplayName: "Original"}
+	if _, err := auth.resolveExternalIdentity("oidc", ident, []string{"corp.example"}); err != nil {
+		t.Fatalf("provision: %v", err)
+	}
+	if _, err := auth.resolveExternalIdentity("oidc", &model.AuthIdentity{Provider: "oidc", Subject: "sub-refresh", Email: "new@corp.example", DisplayName: "Renamed"}, []string{"corp.example"}); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	stored, err := st.GetIdentityBySubject("oidc", "sub-refresh")
+	if err != nil || stored == nil {
+		t.Fatalf("load identity: %+v err=%v", stored, err)
+	}
+	if stored.Email != "new@corp.example" || stored.DisplayName != "Renamed" {
+		t.Fatalf("refreshed identity attributes not persisted: %+v", stored)
+	}
+}

@@ -106,7 +106,9 @@ func (c *ContentService) lazyMeta(bi *branchInfo, rel string) model.FileMeta {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	unlock := c.LockWorktree(bi.Owner, bi.Repo, bi.BranchKey)
 	out, err := c.Git.Run(ctx, worktree, nil, "log", "-1", "--format=%an%x1f%aI%x1f%s", "--no-renames", "--", gitPath)
+	unlock()
 	m := emptyMeta()
 	if err == nil {
 		m = parseMetaLine(strings.TrimSpace(strings.SplitN(out, "\n", 2)[0]))
@@ -296,6 +298,8 @@ func parseGitLogNameStatus(output string) []gitMetaEvent {
 // IndexBranch incrementally updates the SQLite metadata index for a branch using a single git log process.
 func (c *ContentService) IndexBranch(ctx context.Context, owner, repo, branchKey string) error {
 	worktree := c.worktreeDir(owner, repo, branchKey)
+	unlock := c.LockWorktree(owner, repo, branchKey)
+	defer unlock()
 	if !platform.DirExists(filepath.Join(worktree, ".git")) {
 		return nil
 	}

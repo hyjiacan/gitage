@@ -4,111 +4,68 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Gitage is a static web server based on Git that automatically deploys web content from Git repositories when webhooks are received. It's designed to work with platforms like Gitea, Gogs, GitLab, and GitHub.
+Gitage is a Git-driven static site and documentation server: it checks out repositories on webhooks, publishes static content atomically, and serves documentation, directory browsing, file previews, and an admin console.
 
-The application serves static content from Git repositories, with special support for Markdown documentation sites. When a webhook is received, it checks out the repository, processes the content according to configuration, and makes it available via HTTP.
+This branch is the Go + Vue 3 rewrite:
 
-## Key Features
+- Backend: Go + Gin + SQLite (`modernc.org/sqlite`), system `git` CLI for deployments
+- Frontend: Vue 3 + Vite + TypeScript + Pinia + Vue Router + Element Plus (two entries: `index.html` public site, `admin.html` console), embedded into the binary via `web/embed.go`
+- The legacy Node.js implementation lives under `legacy/` for reference only and is not part of the running application.
 
-1. **Git Integration**: Automatically checks out repositories via webhooks
-2. **Static File Serving**: Serves static web content from Git repositories
-3. **Markdown Support**: Special rendering for Markdown documentation with navigation sidebar
-4. **Multiple Repository Support**: Organizes content by user/project/branch structure
-5. **File Explorer**: Provides directory browsing with file metadata
-6. **Document Processing**: Converts Word documents, Excel files, and other formats to HTML
+See `README.md` for the full feature list, configuration, API summary, and migration notes; design artifacts live under `_bmad-output/`.
 
 ## Architecture Overview
 
-### Core Components
+### Backend (`cmd/gitage/`, `internal/`)
 
-1. **HTTP Server** (`app/server.js`): Node.js HTTP server that handles all requests
-2. **Routing System** (`app/router.js`): Custom router with dynamic parameter support
-3. **Git Integration** (`app/misc/deploy.js`): Handles repository checkout and deployment
-4. **Webhook Handler** (`app/routes/hook.js`): Processes Git webhooks from various platforms
-5. **Project Serving** (`app/routes/project.js`): Serves project content with special handling for Markdown
-6. **Template Engine**: Custom template system for HTML rendering
+- `cmd/gitage/`: CLI entry points — `serve` (default), `init-admin`, `migrate`, `version`, `__askpass` (git askpass helper)
+- `internal/handler/`: Gin router, middleware (CSRF, auth, request log), raw file serving, webhooks, REST API handlers, SPA fallback
+- `internal/service/`: domain services — auth & external providers, platform credentials/bindings/hooks, webhook verification & normalization, deploy queue/publish pipeline, content indexing/serving, admin/user/config management
+- `internal/store/`: SQLite schema migrations, repositories, generation-based LRU cache
+- `internal/platform/`: config loading, structured logging, AES-256-GCM secret box, filesystem safety (`SafeJoin`, atomic writes, ignore copying), git CLI runner, git host API clients, metrics
+- `internal/model/`: entities, DTOs, error envelope/codes, branchKey encoding (stdlib only)
 
-### Directory Structure
+### Frontend (`web/src/`)
 
-- `app/`: Main application code
-  - `routes/`: Route handlers for different URL patterns
-  - `http-handlers/`: Special handlers for document formats (Word, Excel, etc.)
-  - `misc/`: Utility modules (logging, caching, deployment)
-  - `libs/`: Embedded libraries (mammoth for Word processing)
-- `web/`: Static assets and templates
-  - `templates/`: HTML templates with custom template syntax
-  - `static/`: CSS, JavaScript, and other static assets
-- `dist/`: Built application output
-- `projects/`: Deployed project content (runtime directory)
-- `repos/`: Temporary repository checkouts (runtime directory)
+- `entries/`: `public.ts` and `admin.ts` mount points
+- `views/public/` and `views/admin/`: page components; `components/`, `api/`, `router/`, `stores/`, `utils/`, `styles/`
+- `web/dist/` is the built output embedded by `web/embed.go`. Do not hand-edit it; regenerate with `cd web && yarn build` when shipping frontend changes (it is excluded from review-only changes in this workspace).
+
+### Runtime directories
+
+`projects/` (published content truth), `repos/` (git worktrees), `data/` (SQLite DB), `logs/` — configured via `config.yaml` / `GITAGE_*` env vars.
+
+## Key Conventions
+
+- URL compatibility: `/projects/:user/:project/:branchKey/...` pages, `/raw/:user/:project/:branchKey/*`, `POST /hook/`; new APIs under `/api/v1`. `branchKey` encodes `/` as `~` (literal `~` is not allowed in branch names).
+- State-changing `/api/*` requests require `X-Requested-With: XMLHttpRequest` plus a valid `Origin`/`Referer`.
+- Credentials and webhook secrets are encrypted with AES-256-GCM (`v1:<key_id>:<nonce>:<ciphertext>` with AAD) and never logged or placed in argv/URLs; git auth is injected through `GIT_ASKPASS` env vars.
+- Content access always goes through `platform.SafeJoin` / `ValidateContentRelPath`; `gitage.config.json` `path`/`index` are branch-relative and validated.
+- Deployments are serialized per `owner/repo` via a persistent SQLite queue; publishing swaps a staging directory into place under a per-branch write lock; failures keep the previous version.
+- Repository content config (`gitage.config.json`): `{ "type": "markdown", "path": "docs", "index": "index.html", "tag": true, "branch": "master", "ignore": [...] }`.
 
 ## Development Commands
 
-### Building
 ```bash
-npm run build
+# Backend
+go vet ./...
+go test ./... -count=1
+go run ./cmd/gitage --config config.yaml
+go build -o gitage ./cmd/gitage
+
+# Frontend (use yarn, never npm)
+cd web
+yarn install
+yarn type-check
+yarn build
+yarn dev    # only one dev server at a time; proxies /api /raw /hook /healthz to 127.0.0.1:1997
+
+# E2E (Playwright, uses system Chrome/Edge)
+cd e2e && yarn install && yarn test
 ```
-Packages the application into the `dist/` directory using Webpack.
-
-### Development Mode
-```bash
-npm run dev
-```
-Runs the application in development mode with auto-restart on file changes.
-
-### Production Mode
-```bash
-npm run serve
-```
-Runs the built application from the `dist/` directory.
-
-## Configuration
-
-### Server Configuration
-Create a `config` file in the root directory:
-```
-DEBUG = false
-HOST = 0.0.0.0
-PORT = 1997
-LOG_PATH = logs
-PROJECT_ROOT_PATH = projects
-LOG_LEVEL = info
-PROJECT_CHECKOUT_PATH =
-```
-
-### Repository Configuration
-Each repository should include a `gitage.config.json` file:
-```json
-{
-  "type": "markdown",
-  "path": "docs",
-  "index": "index.html",
-  "tag": true,
-  "branch": "master",
-  "ignore": ["file", "dir", "..."]
-}
-```
-
-## Key Routes
-
-- `/` - Homepage showing recent projects
-- `/projects/` - List of all projects
-- `/projects/:user/:project/:branch/` - Project content serving
-- `/raw/:user/:project/:branch/*` - Raw file serving
-- `/hook/` - Git webhook endpoint
-
-## Deployment Workflow
-
-1. Webhook received at `/hook/`
-2. Repository is checked out to temporary location
-3. Content is processed and copied to project directory
-4. Files are served via HTTP routes
-5. Cache is invalidated for affected content
 
 ## Important Notes
 
-- The application uses synchronous file operations extensively
-- Git operations are performed via command line execution
-- Template engine uses custom syntax with `<t-*>` tags
-- File metadata can be retrieved from Git history (optional)
-- Cross-platform support for file copying (Windows/Linux)
+- Runtime data (`projects/`, `repos/`, `data/`, `logs/`) is not source code.
+- Never commit real credentials or weak default master keys; `security.master_key` / `GITAGE_MASTER_KEY` is required to write encrypted credentials (fail-closed).
+- `web/dist/`, `legacy/`, and `_bmad-output/` are reference/build artifacts; avoid editing them in code changes.

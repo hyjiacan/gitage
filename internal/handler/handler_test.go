@@ -936,6 +936,11 @@ func TestWebhookDeployAndRawEndToEnd(t *testing.T) {
 	if r.Status != 200 || !strings.Contains(r.Header.Get("Content-Disposition"), "attachment") || !strings.Contains(r.Header.Get("Content-Disposition"), "filename*=UTF-8''index.md") {
 		t.Errorf("download disposition: %s", r.Header.Get("Content-Disposition"))
 	}
+	// Bare ?download (no value) must also produce attachment disposition.
+	r = app.do(reqOpts{path: "/raw/o/r/master/index.md?download"})
+	if r.Status != 200 || !strings.Contains(r.Header.Get("Content-Disposition"), "attachment") {
+		t.Errorf("bare ?download disposition: %d %s", r.Status, r.Header.Get("Content-Disposition"))
+	}
 	// Ignored tmp file absent, .git absent.
 	if r = app.do(reqOpts{path: "/raw/o/r/master/ignored.tmp"}); r.Status != 404 {
 		t.Errorf("ignored tmp should 404: %d", r.Status)

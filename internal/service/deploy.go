@@ -267,41 +267,11 @@ func (d *DeployService) execute(task model.DeployTask) {
 	ctx, cancel := context.WithTimeout(d.ctx, 20*time.Minute)
 	defer cancel()
 
-	if err := d.syncWorktree(ctx, worktree, cloneURL, binding.Branch, task, gitCred); err != nil {
-		d.failTask(&task, secret, err)
-		return
-	}
-	headOut, err := d.Git.Run(ctx, worktree, gitCred, "rev-parse", "HEAD")
-	if err != nil {
-		d.failTask(&task, secret, err)
-		return
-	}
-	commit := strings.TrimSpace(headOut)
-	pushJSON := task.PushJSON
-	if strings.TrimSpace(pushJSON) == "" {
-		pushJSON = "{}"
-	}
-	// Always stamp the bound credential's real platform so source/edit links stay
-	// correct even for manual deploys and retried legacy tasks.
-	pushJSON = withPushPlatform(pushJSON, cred.Platform)
-	if err := platform.WriteFileAtomic(filepath.Join(worktree, "gitage.push.json"), []byte(pushJSON), 0o644); err != nil {
-		d.failTask(&task, secret, fmt.Errorf("写入 gitage.push.json 失败: %w", err))
-		return
-	}
-	var cfg model.BranchConfig
-	if raw, err := os.ReadFile(filepath.Join(worktree, "gitage.config.json")); err == nil {
-		if parsed, perr := ParseBranchConfig(raw); perr == nil {
-			cfg = parsed
-		}
-	}
 	staging := filepath.Join(d.stagingRoot(), task.ID)
-	if err := os.RemoveAll(staging); err != nil {
-		d.failTask(&task, secret, err)
-		return
-	}
-	if _, err := platform.CopyTreeWithIgnore(worktree, staging, cfg.Ignore); err != nil {
+	commit, err := d.buildStaging(ctx, task, binding, cred, gitCred, cloneURL, worktree, staging)
+	if err != nil {
 		_ = os.RemoveAll(staging)
-		d.failTask(&task, secret, fmt.Errorf("构建发布副本失败: %w", err))
+		d.failTask(&task, secret, err)
 		return
 	}
 	target := filepath.Join(d.Cfg.Paths.ProjectRoot, binding.Owner, binding.Repo, binding.BranchKey)
@@ -332,6 +302,46 @@ func (d *DeployService) execute(task model.DeployTask) {
 			}
 		}()
 	}
+}
+
+// buildStaging syncs the branch worktree and copies it into the staging directory.
+// The branch worktree lock is held only for this phase so concurrent metadata
+// indexing/lazy git log lookups never race with checkout/clean.
+func (d *DeployService) buildStaging(ctx context.Context, task model.DeployTask, binding *model.RepositoryBinding, cred *model.PlatformCredential, gitCred *platform.GitCredential, cloneURL, worktree, staging string) (string, error) {
+	unlock := d.Content.LockWorktree(binding.Owner, binding.Repo, binding.BranchKey)
+	defer unlock()
+	if err := d.syncWorktree(ctx, worktree, cloneURL, binding.Branch, task, gitCred); err != nil {
+		return "", err
+	}
+	headOut, err := d.Git.Run(ctx, worktree, gitCred, "rev-parse", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	commit := strings.TrimSpace(headOut)
+	pushJSON := task.PushJSON
+	if strings.TrimSpace(pushJSON) == "" {
+		pushJSON = "{}"
+	}
+	// Always stamp the bound credential's real platform so source/edit links stay
+	// correct even for manual deploys and retried legacy tasks.
+	pushJSON = withPushPlatform(pushJSON, cred.Platform)
+	if err := platform.WriteFileAtomic(filepath.Join(worktree, "gitage.push.json"), []byte(pushJSON), 0o644); err != nil {
+		return "", fmt.Errorf("写入 gitage.push.json 失败: %w", err)
+	}
+	var cfg model.BranchConfig
+	if raw, err := os.ReadFile(filepath.Join(worktree, "gitage.config.json")); err == nil {
+		if parsed, perr := ParseBranchConfig(raw); perr == nil {
+			cfg = parsed
+		}
+	}
+	if err := os.RemoveAll(staging); err != nil {
+		return "", err
+	}
+	if _, err := platform.CopyTreeWithIgnore(worktree, staging, cfg.Ignore); err != nil {
+		_ = os.RemoveAll(staging)
+		return "", fmt.Errorf("构建发布副本失败: %w", err)
+	}
+	return commit, nil
 }
 
 func (d *DeployService) syncWorktree(ctx context.Context, worktree, cloneURL, branch string, task model.DeployTask, cred *platform.GitCredential) error {

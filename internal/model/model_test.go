@@ -4,10 +4,10 @@ import "testing"
 
 func TestBranchKeyRoundTrip(t *testing.T) {
 	cases := map[string]string{
-		"master":     "master",
-		"feature/x":  "feature~x",
-		"a/b/c":      "a~b~c",
-		"feat~x/y":   "feat~~x~y",
+		"master":      "master",
+		"feature/x":   "feature~x",
+		"a/b/c":       "a~b~c",
+		"feat~x/y":    "feat~~x~y",
 		"release/1.0": "release~1.0",
 	}
 	for branch, wantKey := range cases {
@@ -39,6 +39,7 @@ func TestValidateBranchName(t *testing.T) {
 		"", "/master", "master/", "a//b", "a/../b", "../master", "foo.lock", "a\\b",
 		"a:b", "a*b", "a?b", "a\"b", "a<b", "a>b", "a|b", "with space", "trail.", "trail ",
 		"dir/CON", "NUL", "a\tb",
+		"feat~x/y", "~", "~/x", "x/~", "a^b", "a[b",
 	}
 	for _, b := range invalid {
 		if err := ValidateBranchName(b); err == nil {

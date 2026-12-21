@@ -28,4 +28,3 @@ USER gitage
 EXPOSE 1997
 VOLUME ["/app/projects", "/app/data", "/app/config"]
 ENTRYPOINT ["gitage"]
-CMD ["--config", "/app/config/config.yaml"]

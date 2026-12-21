@@ -151,10 +151,26 @@ func NewLoginRateLimiter(limit int, window time.Duration) *LoginRateLimiter {
 	return &LoginRateLimiter{limit: limit, window: window, attempts: map[string]*rateEntry{}}
 }
 
+const rateLimiterPruneThreshold = 1024
+
+// pruneLocked removes expired entries once the map grows beyond a threshold so
+// arbitrary keys (random usernames/IPs) cannot leak memory indefinitely.
+func (l *LoginRateLimiter) pruneLocked(now time.Time) {
+	if len(l.attempts) < rateLimiterPruneThreshold {
+		return
+	}
+	for k, e := range l.attempts {
+		if now.Sub(e.start) > l.window {
+			delete(l.attempts, k)
+		}
+	}
+}
+
 func (l *LoginRateLimiter) Allowed(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
+	l.pruneLocked(now)
 	e, ok := l.attempts[key]
 	if !ok {
 		return true
@@ -170,6 +186,7 @@ func (l *LoginRateLimiter) Fail(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
+	l.pruneLocked(now)
 	e, ok := l.attempts[key]
 	if !ok || now.Sub(e.start) > l.window {
 		l.attempts[key] = &rateEntry{count: 1, start: now}
@@ -226,6 +243,7 @@ type AuthService struct {
 	Box             *platform.SecretBox
 	Log             *platform.Logger
 	Limiter         *LoginRateLimiter
+	IPLimiter       *LoginRateLimiter
 	RegisterLimiter *LoginRateLimiter
 	SetupLimiter    *LoginRateLimiter
 	Providers       map[string]ExternalProvider
@@ -245,12 +263,18 @@ func NewAuthService(st *store.Store, cfg *platform.Config, box *platform.SecretB
 	if argonLimit <= 0 || argonLimit > 5 {
 		argonLimit = 5
 	}
+	// Overall per-IP login cap (across usernames) to prevent password spraying.
+	ipLimit := limit * 5
+	if ipLimit < 20 {
+		ipLimit = 20
+	}
 	a := &AuthService{
 		Store:           st,
 		Cfg:             cfg,
 		Box:             box,
 		Log:             log,
 		Limiter:         NewLoginRateLimiter(limit, 5*time.Minute),
+		IPLimiter:       NewLoginRateLimiter(ipLimit, 5*time.Minute),
 		RegisterLimiter: NewLoginRateLimiter(argonLimit, 15*time.Minute),
 		SetupLimiter:    NewLoginRateLimiter(argonLimit, 15*time.Minute),
 		pending:         map[string]pendingLogin{},
@@ -598,7 +622,8 @@ func (a *AuthService) LoginLocal(ctx context.Context, username, password, ip, us
 		return nil, "", model.ErrNoAdmin
 	}
 	key := "local|" + ip + "|" + strings.ToLower(strings.TrimSpace(username))
-	if !a.Limiter.Allowed(key) {
+	ipKey := "local-ip|" + ip
+	if !a.Limiter.Allowed(key) || (a.IPLimiter != nil && !a.IPLimiter.Allowed(ipKey)) {
 		return nil, "", model.NewError(429, model.CodeRateLimited, "登录尝试过于频繁，请稍后再试")
 	}
 	u, err := a.Store.GetUserByUsername(strings.TrimSpace(username))
@@ -607,11 +632,17 @@ func (a *AuthService) LoginLocal(ctx context.Context, username, password, ip, us
 	}
 	if u == nil || !u.Enabled || u.PasswordHash == "" || !VerifyPassword(u.PasswordHash, password) {
 		a.Limiter.Fail(key)
+		if a.IPLimiter != nil {
+			a.IPLimiter.Fail(ipKey)
+		}
 		au, an := actorOf(u)
 		writeAudit(a.Store, au, an, "auth.login", username, "failure", ip, "invalid credentials")
 		return nil, "", model.ErrUnauthorized("用户名或密码错误")
 	}
 	a.Limiter.Reset(key)
+	if a.IPLimiter != nil {
+		a.IPLimiter.Reset(ipKey)
+	}
 	token, err := a.createSession(u, ip, userAgent)
 	if err != nil {
 		return nil, "", err
@@ -630,16 +661,23 @@ func (a *AuthService) LoginLDAP(ctx context.Context, username, password, ip, use
 		return nil, "", model.ErrNotFound("LDAP 登录未启用")
 	}
 	key := "ldap|" + ip + "|" + strings.ToLower(strings.TrimSpace(username))
-	if !a.Limiter.Allowed(key) {
+	ipKey := "ldap-ip|" + ip
+	if !a.Limiter.Allowed(key) || (a.IPLimiter != nil && !a.IPLimiter.Allowed(ipKey)) {
 		return nil, "", model.NewError(429, model.CodeRateLimited, "登录尝试过于频繁，请稍后再试")
 	}
 	ident, err := p.Authenticate(ctx, username, password)
 	if err != nil {
 		a.Limiter.Fail(key)
+		if a.IPLimiter != nil {
+			a.IPLimiter.Fail(ipKey)
+		}
 		writeAudit(a.Store, "", "", "auth.login", "ldap:"+username, "failure", ip, "")
 		return nil, "", model.ErrUnauthorized("用户名或密码错误")
 	}
 	a.Limiter.Reset(key)
+	if a.IPLimiter != nil {
+		a.IPLimiter.Reset(ipKey)
+	}
 	authCfg := a.Cfg.AuthSnapshot()
 	u, err := a.resolveExternalIdentity("ldap", ident, authCfg.LDAP.AllowedEmailDomains)
 	if err != nil {
@@ -775,6 +813,9 @@ func (a *AuthService) resolveExternalIdentity(provider string, ident *model.Auth
 		if existing.Email != ident.Email || existing.DisplayName != ident.DisplayName {
 			existing.Email = ident.Email
 			existing.DisplayName = ident.DisplayName
+			if err := a.Store.UpdateIdentityAttributes(existing.ID, existing.Email, existing.DisplayName); err != nil && a.Log != nil {
+				a.Log.Warn("更新外部身份属性失败", "identity", existing.ID, "error", err)
+			}
 		}
 		return u, nil
 	}
@@ -872,7 +913,11 @@ func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n]
+	runes := []rune(s)
+	if len(runes) <= n {
+		return s
+	}
+	return string(runes[:n])
 }
 
 // ValidateSession looks up a raw session token, returning the user if valid.

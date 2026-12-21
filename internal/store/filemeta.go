@@ -1,6 +1,8 @@
 package store
 
 import (
+	"database/sql"
+	"errors"
 	"strings"
 	"time"
 
@@ -152,7 +154,7 @@ func (s *Store) GetIndexState(owner, repo, branchKey string) (*IndexState, error
 	err := s.DB.QueryRow(`SELECT owner, repo, branch_key, last_indexed_commit, indexed_at, status FROM file_index_state WHERE owner=? AND repo=? AND branch_key=?`, owner, repo, branchKey).
 		Scan(&st.Owner, &st.Repo, &st.BranchKey, &st.LastIndexedCommit, &st.IndexedAt, &st.Status)
 	if err != nil {
-		if strings.Contains(err.Error(), "no rows") {
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
 		return nil, err

@@ -413,9 +413,8 @@ func (w *WebhookService) fetchConfig(ctx context.Context, b *model.RepositoryBin
 			return &cfg
 		}
 	}
-	// Default config.
-	cfg := model.BranchConfig{Branch: "master"}
-	return &cfg
+	// Default config: leave Branch empty so the binding's branch governs deployment.
+	return &model.BranchConfig{}
 }
 
 func toSlice(v any) []any {

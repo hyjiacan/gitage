@@ -56,6 +56,7 @@ type oidcProvider struct {
 	ready        bool
 	initializing bool
 	initErr      error
+	discoverWait chan struct{}
 
 	stopOnce sync.Once
 }
@@ -114,6 +115,28 @@ func (p *oidcProvider) discover() error {
 		p.mu.Unlock()
 		return nil
 	}
+	if wait := p.discoverWait; wait != nil {
+		// Another goroutine is already running discovery; coalesce onto it.
+		p.mu.Unlock()
+		select {
+		case <-wait:
+		case <-p.ctx.Done():
+			return p.ctx.Err()
+		}
+		p.mu.RLock()
+		ready := p.ready
+		initErr := p.initErr
+		p.mu.RUnlock()
+		if ready {
+			return nil
+		}
+		if initErr != nil {
+			return initErr
+		}
+		return errors.New("oidc discovery incomplete")
+	}
+	wait := make(chan struct{})
+	p.discoverWait = wait
 	p.initializing = true
 	p.mu.Unlock()
 
@@ -123,9 +146,11 @@ func (p *oidcProvider) discover() error {
 
 	p.mu.Lock()
 	p.initializing = false
+	p.discoverWait = nil
 	if err != nil {
 		p.initErr = err
 		p.ready = false
+		close(wait)
 		p.mu.Unlock()
 		return err
 	}
@@ -133,6 +158,7 @@ func (p *oidcProvider) discover() error {
 	p.verifier = provider.Verifier(&oidc.Config{ClientID: p.cfg.ClientID})
 	p.ready = true
 	p.initErr = nil
+	close(wait)
 	p.mu.Unlock()
 	if p.log != nil {
 		p.log.Info("OIDC provider 初始化成功")

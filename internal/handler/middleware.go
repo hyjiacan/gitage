@@ -269,9 +269,12 @@ func respondError(c *gin.Context, err error) {
 	}
 	out := *ae
 	if out.Code == model.CodeInternal {
-		// Never leak internal details.
+		// Never leak internal details; explicit user-facing messages (e.g. upstream
+		// platform failures already redacted by services) are preserved.
 		out.Details = nil
-		out.Message = "服务器内部错误"
+		if strings.TrimSpace(out.Message) == "" {
+			out.Message = "服务器内部错误"
+		}
 	}
 	if out.Code == model.CodeServiceUnavailable && out.Message == "" {
 		out.Message = "服务暂不可用"

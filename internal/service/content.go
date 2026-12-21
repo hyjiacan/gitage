@@ -64,6 +64,27 @@ type ContentService struct {
 	Cache    *store.Cache
 	Git      *platform.GitRunner
 	indexSem chan struct{}
+
+	worktreeMu sync.Mutex
+	worktrees  map[string]*sync.Mutex
+}
+
+// LockWorktree serializes git operations on one branch's checkout worktree
+// (deploy sync/checkout, metadata indexing and lazy git log lookups).
+func (c *ContentService) LockWorktree(owner, repo, branchKey string) func() {
+	full := BranchFullName(owner, repo, branchKey)
+	c.worktreeMu.Lock()
+	if c.worktrees == nil {
+		c.worktrees = map[string]*sync.Mutex{}
+	}
+	m, ok := c.worktrees[full]
+	if !ok {
+		m = &sync.Mutex{}
+		c.worktrees[full] = m
+	}
+	c.worktreeMu.Unlock()
+	m.Lock()
+	return m.Unlock
 }
 
 func NewContentService(st *store.Store, cfg *platform.Config, log *platform.Logger, locks *PublishLocks, cache *store.Cache, git *platform.GitRunner) *ContentService {
@@ -125,20 +146,36 @@ func ParseBranchConfig(raw []byte) (model.BranchConfig, error) {
 	return cfg, nil
 }
 
-func normalizeConfigPath(p string) string {
+// normalizeConfigPath normalizes a branch-relative path from gitage.config.json.
+// The second result is false when the path is unsafe (absolute, traversal, hidden
+// or internal segments); callers must then fall back to the default.
+func normalizeConfigPath(p string) (string, bool) {
 	p = strings.TrimSpace(strings.ReplaceAll(p, "\\", "/"))
 	p = strings.Trim(p, "/")
-	if p == "." {
-		return ""
+	if p == "." || p == "" {
+		return "", true
 	}
-	return p
+	if err := platform.ValidateRelPath(p, false); err != nil {
+		return "", false
+	}
+	if platform.IsDeniedInternalPath(p) {
+		return "", false
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if strings.HasPrefix(seg, ".") {
+			return "", false
+		}
+	}
+	return p, true
 }
 
 // buildPageConfig computes the resolved page config for a branch.
 func buildPageConfig(branchDir string, cfg model.BranchConfig) model.PageConfig {
 	dirName := "docs"
 	if strings.TrimSpace(cfg.Path) != "" {
-		dirName = normalizeConfigPath(cfg.Path)
+		if normalized, ok := normalizeConfigPath(cfg.Path); ok {
+			dirName = normalized
+		}
 	}
 	pc := model.PageConfig{
 		Type:        cfg.Type,
@@ -153,25 +190,41 @@ func buildPageConfig(branchDir string, cfg model.BranchConfig) model.PageConfig 
 	}
 	contentAbs := branchDir
 	if dirName != "" {
-		contentAbs = filepath.Join(branchDir, filepath.FromSlash(dirName))
-	}
-	if strings.TrimSpace(cfg.Index) != "" {
-		pc.Index = normalizeConfigPath(cfg.Index)
-		pc.HasIndex = platform.FileExists(filepath.Join(contentAbs, filepath.FromSlash(pc.Index)))
-	} else if cfg.Type == "markdown" {
-		if platform.FileExists(filepath.Join(contentAbs, "index.md")) {
-			pc.Index = "index.md"
-			pc.HasIndex = true
-		} else if platform.FileExists(filepath.Join(contentAbs, "readme.md")) {
-			pc.Index = "readme.md"
-			pc.HasIndex = true
+		if safeAbs, err := platform.SafeJoin(branchDir, dirName); err == nil {
+			contentAbs = safeAbs
 		} else {
-			pc.Index = "index.md"
-			pc.HasIndex = false
+			pc.Path = "docs"
+			pc.ContentRoot = "docs"
+			dirName = "docs"
+			contentAbs = filepath.Join(branchDir, "docs")
 		}
-	} else {
-		pc.Index = "index.html"
-		pc.HasIndex = platform.FileExists(filepath.Join(contentAbs, "index.html"))
+	}
+	indexSet := false
+	if strings.TrimSpace(cfg.Index) != "" {
+		if idx, ok := normalizeConfigPath(cfg.Index); ok && idx != "" {
+			if safeIdx, err := platform.SafeJoin(contentAbs, idx); err == nil {
+				pc.Index = idx
+				pc.HasIndex = platform.FileExists(safeIdx)
+				indexSet = true
+			}
+		}
+	}
+	if !indexSet {
+		if cfg.Type == "markdown" {
+			if platform.FileExists(filepath.Join(contentAbs, "index.md")) {
+				pc.Index = "index.md"
+				pc.HasIndex = true
+			} else if platform.FileExists(filepath.Join(contentAbs, "readme.md")) {
+				pc.Index = "readme.md"
+				pc.HasIndex = true
+			} else {
+				pc.Index = "index.md"
+				pc.HasIndex = false
+			}
+		} else {
+			pc.Index = "index.html"
+			pc.HasIndex = platform.FileExists(filepath.Join(contentAbs, "index.html"))
+		}
 	}
 	return pc
 }
@@ -255,13 +308,31 @@ func updatedAtFromPush(push map[string]any, fallback time.Time) time.Time {
 	return fallback
 }
 
+// sanitizeRepoURL accepts only absolute http(s) URLs. Push payloads are
+// repository-supplied, so other schemes (e.g. javascript:) are dropped before
+// they reach branch/edit links rendered in the UI.
+func sanitizeRepoURL(s string) string {
+	s = strings.TrimRight(strings.TrimSpace(s), "/")
+	if s == "" {
+		return ""
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	if scheme := strings.ToLower(u.Scheme); scheme != "http" && scheme != "https" {
+		return ""
+	}
+	return s
+}
+
 func repoURLFromPush(push map[string]any) string {
 	if repo, ok := push["repository"].(map[string]any); ok {
 		if s, ok := repo["html_url"].(string); ok {
-			return strings.TrimRight(s, "/")
+			return sanitizeRepoURL(s)
 		}
 		if s, ok := repo["url"].(string); ok {
-			return strings.TrimRight(s, "/")
+			return sanitizeRepoURL(s)
 		}
 	}
 	return ""
@@ -410,7 +481,13 @@ func (c *ContentService) loadBranch(owner, repo, branchKey string) (*branchInfo,
 	page := buildPageConfig(dir, cfg)
 	contentAbs := dir
 	if page.ContentRoot != "" {
-		contentAbs = filepath.Join(dir, filepath.FromSlash(page.ContentRoot))
+		if safeAbs, err := platform.SafeJoin(dir, page.ContentRoot); err == nil {
+			contentAbs = safeAbs
+		} else {
+			page.ContentRoot = ""
+			page.Path = ""
+			contentAbs = dir
+		}
 	}
 	updated := updatedAtFromPush(push, st.ModTime().UTC())
 	return &branchInfo{
@@ -474,6 +551,8 @@ type listingSnapshot struct {
 	Users    map[string]bool
 }
 
+// isInternalName reports whether a top-level directory name under project_root
+// belongs to Gitage internals (owner/repo/branch scanning).
 func isInternalName(name string) bool {
 	if name == "" {
 		return true
@@ -483,6 +562,20 @@ func isInternalName(name string) bool {
 	}
 	switch name {
 	case "#pending#", ".staging", "data", "repos":
+		return true
+	}
+	return false
+}
+
+// isHiddenContentEntry reports whether an entry inside a branch/content tree is
+// hidden or internal. Unlike isInternalName it does not reserve ordinary names
+// such as "data" or "repos", which are legitimate folders inside documentation.
+func isHiddenContentEntry(name string) bool {
+	if name == "" || strings.HasPrefix(name, ".") {
+		return true
+	}
+	switch name {
+	case "#pending#", ".staging":
 		return true
 	}
 	return false
@@ -751,7 +844,7 @@ func (c *ContentService) Tree(owner, repo, branchKey, relPath string) ([]model.T
 	var filePaths []string
 	for _, e := range entries {
 		name := e.Name()
-		if strings.HasPrefix(name, ".") || reservedArtifactNames[name] || isInternalName(name) {
+		if isHiddenContentEntry(name) || reservedArtifactNames[name] {
 			continue
 		}
 		childRel := name
@@ -853,7 +946,7 @@ func (c *ContentService) buildCatalog(dirAbs, relPrefix string, depth int, count
 	var dirEntries, fileEntries []rawItem
 	for _, e := range entries {
 		name := e.Name()
-		if strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".assets") || reservedArtifactNames[name] {
+		if isHiddenContentEntry(name) || strings.HasSuffix(name, ".assets") || reservedArtifactNames[name] {
 			continue
 		}
 		rel := name
@@ -943,7 +1036,7 @@ type contentFileEntry struct {
 }
 
 func skipSearchEntry(name string) bool {
-	if name == "" || strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".assets") || reservedArtifactNames[name] || isInternalName(name) {
+	if name == "" || isHiddenContentEntry(name) || strings.HasSuffix(name, ".assets") || reservedArtifactNames[name] {
 		return true
 	}
 	return false

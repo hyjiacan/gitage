@@ -46,8 +46,9 @@ func (h *Handler) rawHandle(c *gin.Context) {
 		return
 	}
 	if res.IsDir {
-		indexFile := filepath.Join(res.AbsPath, "index.html")
-		if platform.FileExists(indexFile) {
+		// Resolve index.html through SafeJoin as well so a symlinked index file
+		// pointing outside the content directory cannot be served.
+		if indexFile, err := platform.SafeJoin(res.AbsPath, "index.html"); err == nil && platform.FileExists(indexFile) {
 			h.serveRawFile(c, indexFile, "index.html", false)
 			return
 		}
@@ -61,7 +62,8 @@ func (h *Handler) rawHandle(c *gin.Context) {
 		c.Redirect(http.StatusFound, target)
 		return
 	}
-	h.serveRawFile(c, res.AbsPath, filepath.Base(res.AbsPath), c.Query("download") != "")
+	_, download := c.GetQuery("download")
+	h.serveRawFile(c, res.AbsPath, filepath.Base(res.AbsPath), download)
 }
 
 func serviceValidate(owner, repo, branchKey string) error {

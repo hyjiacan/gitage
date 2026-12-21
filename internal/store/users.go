@@ -250,3 +250,9 @@ func (s *Store) DeleteIdentity(id string) error {
 	_, err := s.DB.Exec(`DELETE FROM auth_identity WHERE id = ?`, id)
 	return err
 }
+
+// UpdateIdentityAttributes refreshes cached email/display name for an identity.
+func (s *Store) UpdateIdentityAttributes(id, email, displayName string) error {
+	_, err := s.DB.Exec(`UPDATE auth_identity SET email = ?, display_name = ? WHERE id = ?`, email, displayName, id)
+	return err
+}

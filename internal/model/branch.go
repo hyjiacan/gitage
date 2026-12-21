@@ -75,7 +75,10 @@ func ValidateBranchName(name string) error {
 			return NewValidation("分支名包含控制字符", map[string]any{"field": "branch"})
 		}
 		switch r {
-		case '\\', ':', '*', '?', '"', '<', '>', '|', ' ', '\t':
+		case '\\', ':', '*', '?', '"', '<', '>', '|', ' ', '\t', '~', '^', '[':
+			// '~' is rejected because git itself forbids it in ref names and the
+			// branchKey encoding (~ for '/', ~~ for '~') would be ambiguous when
+			// both characters are adjacent.
 			return NewValidation("分支名包含非法字符", map[string]any{"field": "branch"})
 		}
 	}

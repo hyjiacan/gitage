@@ -470,22 +470,22 @@ func TestContentSearchFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("search report: %v", err)
 	}
-	if res.Total != 3 || res.Truncated || len(res.Items) != 3 {
+	if res.Total != 4 || res.Truncated || len(res.Items) != 4 {
 		t.Fatalf("search report result = %+v", res)
 	}
-	wantPaths := []string{"report.md", "sub/report-final.md", "my-report.md"}
+	wantPaths := []string{"data/report-nested.md", "report.md", "sub/report-final.md", "my-report.md"}
 	for i, want := range wantPaths {
 		if res.Items[i].Path != want {
 			t.Errorf("item[%d].path = %q, want %q (all=%+v)", i, res.Items[i].Path, want, res.Items)
 		}
 	}
 	first := res.Items[0]
-	if first.Name != "report.md" || first.Dir != "" || first.Ext != ".md" || first.PreviewType != model.PreviewMarkdown {
-		t.Errorf("first search item fields = %+v", first)
+	if first.Name != "report-nested.md" || first.Dir != "data" || first.Ext != ".md" || first.PreviewType != model.PreviewMarkdown {
+		t.Errorf("nested data search item fields = %+v", first)
 	}
 	second := res.Items[1]
-	if second.Name != "report-final.md" || second.Dir != "sub" || second.Ext != ".md" || second.PreviewType != model.PreviewMarkdown {
-		t.Errorf("nested search item fields = %+v", second)
+	if second.Name != "report.md" || second.Dir != "" || second.Ext != ".md" || second.PreviewType != model.PreviewMarkdown {
+		t.Errorf("second search item fields = %+v", second)
 	}
 
 	// Case-insensitive matching and limit truncation.
@@ -493,7 +493,7 @@ func TestContentSearchFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("search REPORT: %v", err)
 	}
-	if res.Total != 3 || !res.Truncated || len(res.Items) != 2 {
+	if res.Total != 4 || !res.Truncated || len(res.Items) != 2 {
 		t.Fatalf("truncated search = %+v", res)
 	}
 
@@ -517,12 +517,12 @@ func TestContentSearchFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("search md: %v", err)
 	}
-	if res.Total != 5 || !res.Truncated || len(res.Items) != 1 || res.Items[0].Path != "guide.md" {
+	if res.Total != 6 || !res.Truncated || len(res.Items) != 1 || res.Items[0].Path != "data/report-nested.md" {
 		t.Fatalf("md search limit 1 = %+v", res)
 	}
 	for _, lim := range []int{0, 500} {
 		res, err = f.content.SearchFiles("alice", "search", "master", "report", lim)
-		if err != nil || res.Total != 3 || res.Truncated || len(res.Items) != 3 {
+		if err != nil || res.Total != 4 || res.Truncated || len(res.Items) != 4 {
 			t.Fatalf("search limit %d = %+v err=%v", lim, res, err)
 		}
 	}
@@ -530,12 +530,12 @@ func TestContentSearchFiles(t *testing.T) {
 	// File list is cached per branch generation until BumpBranch.
 	writeFile(t, filepath.Join(dir, "docs", "report-new.md"), "# new")
 	res, err = f.content.SearchFiles("alice", "search", "master", "report", 10)
-	if err != nil || res.Total != 3 {
+	if err != nil || res.Total != 4 {
 		t.Fatalf("cached search should ignore new file before bump: %+v err=%v", res, err)
 	}
 	f.content.BumpBranch("alice", "search", "master")
 	res, err = f.content.SearchFiles("alice", "search", "master", "report", 10)
-	if err != nil || res.Total != 4 || res.Truncated {
+	if err != nil || res.Total != 5 || res.Truncated {
 		t.Fatalf("search after bump = %+v err=%v", res, err)
 	}
 	foundNew := false
@@ -790,5 +790,103 @@ func TestValidateContentRelPath(t *testing.T) {
 	}
 	if _, err := ValidateContentRelPath("", false); err == nil {
 		t.Error("empty should be rejected when allowEmpty=false")
+	}
+}
+
+func TestContentConfigPathTraversalRejected(t *testing.T) {
+	f := setupContentFixture(t)
+	root := f.cfg.Paths.ProjectRoot
+	branchDir := filepath.Join(root, "alice", "evil", "master")
+	// Sibling directory outside the branch directory but inside the repo directory.
+	writeFile(t, filepath.Join(root, "alice", "evil", "secret", "leak.md"), "# secret")
+	writeFile(t, filepath.Join(branchDir, "gitage.config.json"), `{"type":"markdown","path":"../secret","index":"../secret/leak.md"}`)
+	writeFile(t, filepath.Join(branchDir, "gitage.push.json"), pushJSON("2026-12-17T08:00:00Z", "evil"))
+	writeFile(t, filepath.Join(branchDir, "docs", "index.md"), "# Safe Home")
+	writeFile(t, filepath.Join(branchDir, "docs", "visible.md"), "# Visible")
+
+	ov, err := f.content.Overview("alice", "evil", "master")
+	if err != nil {
+		t.Fatalf("overview: %v", err)
+	}
+	if ov.PageConfig.ContentRoot != "docs" || ov.PageConfig.Path != "docs" {
+		t.Fatalf("traversal path should fall back to docs, got %+v", ov.PageConfig)
+	}
+	if ov.PageConfig.Index != "index.md" || !ov.PageConfig.HasIndex {
+		t.Fatalf("traversal index should fall back to default index.md, got %+v", ov.PageConfig)
+	}
+
+	cat, err := f.content.Catalog("alice", "evil", "master")
+	if err != nil {
+		t.Fatalf("catalog: %v", err)
+	}
+	seen := map[string]bool{}
+	var walkCat func([]model.CatalogNode)
+	walkCat = func(items []model.CatalogNode) {
+		for _, n := range items {
+			seen[n.Name] = true
+			walkCat(n.Children)
+		}
+	}
+	walkCat(cat)
+	if seen["leak.md"] || seen["secret"] {
+		t.Fatalf("catalog leaked files outside content root: %+v", seen)
+	}
+	if !seen["visible.md"] {
+		t.Fatalf("catalog should include fallback docs content: %+v", seen)
+	}
+	res, err := f.content.SearchFiles("alice", "evil", "master", "leak", 10)
+	if err != nil || res.Total != 0 {
+		t.Fatalf("search must not see files outside content root: %+v err=%v", res, err)
+	}
+	tree, err := f.content.Tree("alice", "evil", "master", "")
+	if err != nil {
+		t.Fatalf("tree: %v", err)
+	}
+	for _, n := range tree {
+		if n.Name == "leak.md" || n.Name == "secret" {
+			t.Fatalf("tree leaked outside content root: %+v", tree)
+		}
+	}
+}
+
+func TestContentDataAndReposDirsVisibleInsideContent(t *testing.T) {
+	f := setupContentFixture(t)
+	dir := filepath.Join(f.cfg.Paths.ProjectRoot, "alice", "folders", "master")
+	writeFile(t, filepath.Join(dir, "gitage.config.json"), `{"path":"docs"}`)
+	writeFile(t, filepath.Join(dir, "gitage.push.json"), pushJSON("2026-12-17T08:00:00Z", "folders"))
+	writeFile(t, filepath.Join(dir, "docs", "data", "dataset.md"), "# Data")
+	writeFile(t, filepath.Join(dir, "docs", "repos", "list.md"), "# Repos")
+
+	nodes, err := f.content.Tree("alice", "folders", "master", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, n := range nodes {
+		seen[n.Name] = true
+	}
+	if !seen["data"] || !seen["repos"] {
+		t.Fatalf("content dirs named data/repos should be listed in Tree: %+v", nodes)
+	}
+	res, err := f.content.SearchFiles("alice", "folders", "master", "dataset", 10)
+	if err != nil || res.Total != 1 || res.Items[0].Path != "data/dataset.md" {
+		t.Fatalf("search should find files under data dir: %+v err=%v", res, err)
+	}
+	cat, err := f.content.Catalog("alice", "folders", "master")
+	if err != nil || len(cat) == 0 {
+		t.Fatalf("catalog should include data/repos dirs: %+v err=%v", cat, err)
+	}
+}
+
+func TestRepoURLFromPushSanitized(t *testing.T) {
+	good := map[string]any{"repository": map[string]any{"html_url": "https://git.example.com/o/r/"}}
+	if got := repoURLFromPush(good); got != "https://git.example.com/o/r" {
+		t.Fatalf("valid repo url should be trimmed: %q", got)
+	}
+	for _, bad := range []string{"javascript:alert(1)", "data:text/html,<script>", "//evil.example/x", "/relative/path", "ftp://host/r", "  "} {
+		push := map[string]any{"repository": map[string]any{"html_url": bad}}
+		if got := repoURLFromPush(push); got != "" {
+			t.Errorf("repoURLFromPush(%q) = %q, want empty", bad, got)
+		}
 	}
 }

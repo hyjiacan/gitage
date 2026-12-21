@@ -207,19 +207,13 @@ func runServe(args []string) int {
 			log.Warn("首次初始化尚未完成：/api/v1/setup/init 默认仅允许本机访问；远程初始化请提供一次性 setup token（也可通过 GITAGE_SETUP_TOKEN 预设）", "setupToken", tok)
 		}
 	}
-	// Background initial metadata backfill.
+	// Background maintenance: purge expired sessions for the lifetime of the process.
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-		defer cancel()
+		_ = application.store.DeleteExpiredSessions()
 		ticker := time.NewTicker(10 * time.Minute)
 		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				_ = application.store.DeleteExpiredSessions()
-			}
+		for range ticker.C {
+			_ = application.store.DeleteExpiredSessions()
 		}
 	}()
 	go func() {
