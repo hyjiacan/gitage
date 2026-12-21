@@ -11,10 +11,11 @@
         type="button"
         class="catalog-dir"
         :aria-expanded="isExpanded(row.key)"
+        :title="row.node.name"
         @click="toggle(row.key)"
       >
         <span class="caret" aria-hidden="true"></span>
-        <span class="dir-name">{{ row.node.name }}</span>
+        <span class="dir-name" :title="row.node.name">{{ row.node.name }}</span>
       </button>
       <button
         v-else
@@ -25,7 +26,7 @@
         :title="fileTitle(row.node)"
         @click="select(row)"
       >
-        <span class="file-name">{{ row.node.name }}</span>
+        <span class="file-name" :title="row.node.name">{{ row.node.name }}</span>
         <span
           v-if="row.node.meta && row.node.meta.date"
           class="meta-dot"
@@ -201,6 +202,7 @@ function dotClass(date: string): string {
   background: transparent;
   border: none;
   width: 100%;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -233,6 +235,7 @@ function dotClass(date: string): string {
   transform: rotate(0deg);
 }
 .dir-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -254,6 +257,7 @@ function dotClass(date: string): string {
   border-left-color: var(--primary);
 }
 .file-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

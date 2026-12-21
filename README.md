@@ -23,10 +23,11 @@ Gitage 是基于 Git 的内网静态站点与文档站点服务：通过 Webhook
 - **内容格式兼容**：`projects/<owner>/<repo>/<branchKey>/` + `gitage.push.json`（Gitea 兼容结构）+ `gitage.config.json`（`type/path/index/branch/tag/ignore`）
 - **多级分支**：`branchKey` 可逆转义（`~`→`~~`、`/`→`~`，如 `feature/x` → `feature~x`）；API 同时返回 `branch` 与 `branchKey`
 - **部署流水线**：Webhook 强验签（每仓库自动生成 Secret，支持 Gitea/Gogs/GitLab/GitHub）→ SQLite 持久化队列（同 `owner/repo` 串行、跨仓并发、重启恢复）→ staging 构建 + per-fullName 读写锁原子发布（失败保留旧版）
-- **认证与权限**：本地账密（argon2id 哈希，`gitage init-admin` 创建管理员，无默认密码）+ 可插拔 OIDC/OAuth2/LDAP；管理两层角色 `admin`/`user`；HttpOnly Session Cookie + CSRF（`X-Requested-With` + `Origin/Referer`）；无管理员 Bearer Token；全部管理写操作写入审计日志
+- **认证与权限**：本地账密（argon2id 哈希，`gitage init-admin` 创建管理员，无默认密码）+ 可插拔 OIDC/OAuth2/LDAP；角色 `admin`/`user`/`auditor`（只读审计员），并与角色独立的「可信用户」平台功能授权（管理员创建用户默认可信、自助注册默认不可信）；自助注册可配置审批；可配置密码策略、会话有效期、登录/注册限流与每用户凭据/绑定配额；HttpOnly Session Cookie + CSRF（`X-Requested-With` + `Origin/Referer`）；无管理员 Bearer Token；全部管理写操作写入审计日志
 - **Git 平台凭据**：多平台/多实例 PAT（`token`，默认）或显式 `basic`；AES-256-GCM（`v1:<key_id>:<nonce>:<ciphertext>` + AAD）加密存储，接口脱敏，日志脱敏；凭据仅经 `GIT_ASKPASS` 环境变量注入 git，不出现在 argv/URL/`.git/config`/日志；克隆地址由凭据 `base_url` 推导，不信任载荷 `clone_url`
-- **Hook 自动管理**：按凭据自动幂等创建/更新/删除平台 Webhook
-- **内容服务**：首页/项目/用户列表、文档页（markdown-it + highlight.js + mermaid + TOC + 目录树）、目录浏览（排序/筛选/更新高亮）、文件预览分流（Office/Visio/XMind/PPT → kkFileView；PDF → pdfjs-dist；图片/SVG/文本/代码前端原生）
+- **Hook 自动管理**：按凭据/绑定变更与服务启动幂等自动维护平台 Webhook（`hook.auto_sync` 运行期开关），保留手动注册/更新/删除
+- **内容服务**：首页/项目/用户列表、文档页（markdown-it + highlight.js + mermaid + TOC + 目录树）、目录浏览（排序/筛选/更新高亮）、文件预览分流（Office/Visio/XMind/PPT → kkFileView；PDF → pdfjs-dist；图片/SVG/文本/代码前端原生）；仓库可见性 `public|logged_in|restricted|admin_only`（所有者可维护授权用户），匿名访问开关、下载开关（默认禁止显式下载）、维护模式与站点公告、时区统一展示口径；首次使用引导 Onboarding（公开站点与管理后台可跳过、可重新打开）
+- **系统管理配置体系**：站点/内容/部署/Hook/通知/平台功能/审计保留/时区/公开地址等运行期配置持久化到 SQLite `settings` 表，管理端 `GET/PATCH /api/v1/admin/config` 读写校验并写审计；`server.public_url` 运行期可改并即时影响回调/Webhook 地址；支持在线会话查看与强制下线、仓库归属转移、凭据强制禁用与部署失败通知 Webhook
 - **文件元信息**：`file_info.mode: off | lazy | indexed`（默认 `indexed`）；部署后用单次 `git log --name-status` 增量更新 SQLite 派生索引，首次后台限量初始化，未覆盖回退 lazy；界面展示最近修改相对/绝对时间与提交摘要，24h/7d 高亮
 - **迁移工具**：`gitage migrate` 导入旧 `config`、`storage/tokens.json`（加密、不打印明文）、校验 `projects/` 并报告异常，忽略旧 `.cache/`
 - **运维**：结构化日志（stdout + 轮转文件）、`/healthz`、优雅退出、Dockerfile / docker-compose（含可选 kkFileView sidecar）
@@ -148,7 +149,8 @@ cd e2e && yarn install && yarn test
 - 认证：`GET /api/v1/auth/providers`、`POST /auth/login`、`POST /auth/logout`、`GET /auth/me`、`/auth/login/:provider`、`/auth/callback/:provider`
 - 我的管理（需登录）：`/api/v1/me/profile`、`/me/password`、`/me/sessions`、`/me/credentials`、`/me/repositories`（含 `/hook`、`/deploy`、`/config`）、`/me/deploy-tasks`
 - 系统管理（需 admin）：`/api/v1/admin/users`、`/admin/credentials`、`/admin/repositories`、`/admin/deploy-tasks`、`/admin/config`、`/admin/audit-logs`、`/admin/health`、`/admin/cache/rebuild`
-- 兼容端点：`POST /hook/`、`GET|HEAD /raw/:user/:project/:branchKey/*`（`?download`、`Range`、`ETag`、目录 302）
+- 兼容端点：`POST /hook/`、`GET|HEAD /raw/:user/:project/:branchKey/*`（`?download` 需开启 `content.allow_download`，否则 403；`Range`、`ETag`、目录 302）
+- 配置项说明见 `config.example.yaml`；所有运行期配置项（设置键与默认值）亦可在管理后台「系统设置」查看与修改
 
 完整契约与错误码见 `_bmad-output/planning-artifacts/design/api-contract.md`。
 

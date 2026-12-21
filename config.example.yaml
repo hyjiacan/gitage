@@ -4,6 +4,13 @@
 site:
   name: Gitage
   description: Git 驱动的内网静态站点与文档服务
+  # 站点时区（IANA 名称，如 Asia/Shanghai）；留空使用服务器本地时区。统一用于前端时间展示口径（API 时间仍为 UTC RFC3339）。
+  timezone: ""
+  # 维护模式：开启后公开站点与公开内容 API 返回维护提示（管理员与健康检查不受影响）
+  maintenance_mode: false
+  maintenance_message: "站点维护中，请稍后访问"
+  # 公开站点顶部公告横幅（留空不显示，可被访客关闭）
+  announcement: ""
 
 server:
   host: 0.0.0.0
@@ -37,16 +44,27 @@ security:
   master_key: ""
   # Session Cookie 的 Secure 属性。对外 HTTPS 部署请保持 true；纯 HTTP 内网部署请显式改为 false。
   cookie_secure: true
-  session_ttl_hours: 168
-  login_rate_limit: 10        # 每 5 分钟每个 (IP+用户名) 允许的失败次数
+  session_ttl_hours: 168      # 1-8760；运行期可改（security.session_ttl_hours），作用于新会话与滑动续期
+  login_rate_limit: 10        # 每 5 分钟每个 (IP+用户名) 允许的失败次数；运行期可改（security.login_rate_limit）
 
 auth:
   local:
     enabled: true             # 管理员通过初始化页面或 `gitage init-admin` 创建，无默认密码
     # 安全提示：自助注册默认关闭。开启后任何能访问站点的人都可注册账号；
-    # 自助注册账号默认不可创建平台凭据、仓库绑定或手动部署（避免 SSRF/本地仓库泄露），
-    # 需由管理员在用户管理中提升为管理员后才可使用平台功能。
+    # 自助注册账号默认不可信，不可创建平台凭据、仓库绑定或手动部署（避免 SSRF/本地仓库泄露），
+    # 需由管理员在用户管理中开启「可信用户」授权后才可使用平台功能（不必提升为管理员）。
     registration_enabled: false
+    # 自助注册审批（默认开启）：开启时新注册账号为待审批/未启用状态，管理员批准（启用）后方可登录。
+    registration_approval: true
+    # 密码策略（运行期可改：auth.local.password_*）：统一应用于创建用户/重置密码/自助注册/修改密码/init-admin，存量账号不受影响
+    password_min_length: 8            # 8-64
+    password_require_upper: false
+    password_require_lower: false
+    password_require_digit: false
+    password_require_symbol: false
+    # 每用户配额（0=不限，默认不限；管理员不受限）
+    user_max_credentials: 0
+    user_max_bindings: 0
   oidc:
     enabled: false
     issuer_url: ""
@@ -77,8 +95,38 @@ auth:
     email_attr: "mail"
     allowed_email_domains: []
 
+content:
+  # 是否允许显式下载文件（/raw?download）；默认 false：显式下载返回 403，在线预览不受影响。运行期可改（content.allow_download）
+  allow_download: false
+  # 是否允许匿名访问公开内容（默认 true）；关闭后匿名访问内容 API 与 /raw 返回 401
+  allow_anonymous: true
+  # 新建仓库绑定默认可见性：public | logged_in | restricted | admin_only
+  default_visibility: public
+  # 仓库缺少 gitage.config.json 时使用的默认内容配置模板（与内置默认一致）
+  default_type: ""
+  default_path: docs
+  default_index: ""
+  default_tag: false
+  default_ignore: []
+  # 默认下载/匿名/可见性等均可在管理后台「系统设置」运行期修改并持久化到 SQLite settings 表
+
 deploy:
-  max_concurrent: 3           # 跨仓库并发上限；同一 owner/repo 始终串行
+  max_concurrent: 3             # 1-16，跨仓库并发上限；同一 owner/repo 始终串行；运行期可改（deploy.max_concurrent）
+  auto_enabled_default: true    # 新建绑定默认启用自动部署（deploy.auto_enabled_default）
+  retention_days: 90            # 终态部署任务保留天数（0=不按时间清理）；后台定时清理
+  max_tasks: 1000               # 终态部署任务最大保留条数（0=不限）
+
+hook:
+  auto_sync: true               # 启动/凭据与绑定变更时幂等自动维护平台 Webhook（hook.auto_sync）
+
+notify:
+  deploy_failure_webhook_url: "" # 部署失败通知地址（http/https，留空不通知；拒绝本机/链路本地/组播地址，异步有限重试）
+
+platform:
+  user_features_enabled: true   # 平台功能总开关：关闭后非管理员（含可信用户）不可创建凭据/绑定/手动部署
+
+audit:
+  retention_days: 180           # 审计日志保留天数（0=永久保留），后台定时清理
 
 file_info:
   mode: indexed               # off | lazy | indexed（默认 indexed）

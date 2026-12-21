@@ -2,8 +2,26 @@
   font-size: 16px;
   line-height: 1.75;
   color: var(--text);
-  overflow-wrap: break-word;
-  max-width: 78ch;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-width: min(78ch, 100%);
+  min-width: 0;
+}
+
+.markdown-body > :first-child {
+  margin-top: 0;
+}
+
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4,
+.markdown-body h5,
+.markdown-body h6,
+.markdown-body li,
+.markdown-body blockquote,
+.markdown-body p {
+  overflow-wrap: anywhere;
 }
 
 .markdown-body h1,
@@ -72,6 +90,8 @@
   background: var(--code-bg);
   padding: 1px 5px;
   border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .markdown-body pre {
@@ -90,11 +110,29 @@
   font-size: 13px;
 }
 
+.markdown-body .table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 1em 0;
+  border-radius: var(--radius-md);
+}
+
+.markdown-body .table-scroll > table {
+  margin: 0;
+}
+
 .markdown-body table {
   border-collapse: collapse;
   margin: 1em 0;
   width: 100%;
+  max-width: 100%;
   font-size: 14px;
+}
+
+.markdown-body th,
+.markdown-body td {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .markdown-body th,
@@ -143,6 +181,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
   padding: 6px 12px;
   border-bottom: 1px solid var(--border);
   background: var(--surface-muted);
@@ -150,9 +190,17 @@
   color: var(--text-muted);
 }
 
+.code-view-header > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .code-view pre {
   margin: 0;
   padding: 14px;
+  max-width: 100%;
   overflow-x: auto;
   font-size: 13px;
   line-height: 1.55;
@@ -162,6 +210,7 @@
 .file-text {
   margin: 0;
   padding: 14px;
+  max-width: 100%;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);

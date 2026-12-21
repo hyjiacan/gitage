@@ -122,8 +122,8 @@ func (s *Store) ListRecentFileMeta(owner, repo, branchKey string, limit int) ([]
 	if limit <= 0 {
 		limit = 50
 	}
-	if limit > 500 {
-		limit = 500
+	if limit > 5000 {
+		limit = 5000
 	}
 	rows, err := s.DB.Query(`SELECT path, commit_hash, author, date, message FROM file_meta_index WHERE owner=? AND repo=? AND branch_key=? ORDER BY date DESC LIMIT ?`, owner, repo, branchKey, limit)
 	if err != nil {

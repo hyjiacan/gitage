@@ -122,8 +122,13 @@ func (h *Handler) apiAuthRegister(c *gin.Context) {
 		respondError(c, err)
 		return
 	}
+	if token == "" && u != nil && u.PendingApproval {
+		// Registration approval required: account created, no session issued.
+		c.JSON(http.StatusCreated, gin.H{"user": u, "pendingApproval": true})
+		return
+	}
 	h.setSessionCookie(c, token)
-	c.JSON(http.StatusCreated, gin.H{"user": u})
+	c.JSON(http.StatusCreated, gin.H{"user": u, "pendingApproval": false})
 }
 
 func (h *Handler) apiAuthLogin(c *gin.Context) {

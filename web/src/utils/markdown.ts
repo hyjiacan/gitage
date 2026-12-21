@@ -151,6 +151,9 @@ function createMd(): any {
     }
     return `<pre class="hljs"><code class="hljs">${escapeHtml(code)}</code></pre>`
   }
+  // Wrap tables in a horizontal scroll container so wide tables never overflow the page.
+  md.renderer.rules.table_open = () => '<div class="table-scroll"><table>\n'
+  md.renderer.rules.table_close = () => '</table></div>\n'
   md.renderer.rules.image = (tokens: any, idx: number, options: any, env: any, self: any) => {
     const token = tokens[idx]
     const srcIndex = token.attrIndex('src')

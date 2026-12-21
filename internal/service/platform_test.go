@@ -88,7 +88,7 @@ func TestPlatformServiceCredentialReposAndBranches(t *testing.T) {
 	}
 
 	// A normal user cannot use another user's credential.
-	other := &model.User{ID: platform.NewID("usr"), Username: "other", Role: model.RoleUser, Enabled: true}
+	other := &model.User{ID: platform.NewID("usr"), Username: "other", Role: model.RoleUser, Enabled: true, Trusted: true}
 	if err := st.CreateUser(other); err != nil {
 		t.Fatalf("create other user: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestPlatformServiceCredentialRedirectRestriction(t *testing.T) {
 	st := testStore(t, cfg)
 	box := testBox(t, cfg)
 	admin := createTestAdmin(t, st, cfg)
-	normal := &model.User{ID: platform.NewID("usr"), Username: "normal", Role: model.RoleUser, Enabled: true}
+	normal := &model.User{ID: platform.NewID("usr"), Username: "normal", Role: model.RoleUser, Enabled: true, Trusted: true}
 	if err := st.CreateUser(normal); err != nil {
 		t.Fatalf("create normal user: %v", err)
 	}

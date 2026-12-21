@@ -32,6 +32,16 @@ func (h *Handler) rawHandle(c *gin.Context) {
 		c.String(http.StatusNotFound, "404 not found")
 		return
 	}
+	viewer := currentUser(c)
+	if !h.Content.BranchAccess(viewer, owner, repo, branchKey) {
+		respondError(c, model.ErrForbidden("无权访问该仓库或内容不存在"))
+		return
+	}
+	_, download := c.GetQuery("download")
+	if download && !h.Cfg.AllowDownload() {
+		respondError(c, model.NewError(http.StatusForbidden, model.CodeForbidden, "文件下载已被管理员禁用"))
+		return
+	}
 	// Deploying window returns 503 (AD-1).
 	if st := h.Content.DeployStatus(owner, repo, branchKey); st.State == "running" || st.State == "queued" {
 		c.Header("Retry-After", "5")
@@ -72,7 +82,6 @@ func (h *Handler) rawHandle(c *gin.Context) {
 		c.Redirect(http.StatusFound, target)
 		return
 	}
-	_, download := c.GetQuery("download")
 	h.serveRawFile(c, res.AbsPath, filepath.Base(res.AbsPath), download)
 }
 
@@ -92,6 +101,10 @@ func uriEncodePath(p string) string {
 }
 
 func (h *Handler) serveRawFile(c *gin.Context, abs, name string, download bool) {
+	if download && !h.Cfg.AllowDownload() {
+		respondError(c, model.NewError(http.StatusForbidden, model.CodeForbidden, "文件下载已被管理员禁用"))
+		return
+	}
 	f, err := os.Open(abs)
 	if err != nil {
 		c.String(http.StatusNotFound, "404 not found")

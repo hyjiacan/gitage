@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"gitage/internal/model"
+	"gitage/internal/platform"
 	"gitage/internal/service"
 	"gitage/internal/store"
 )
@@ -20,12 +21,19 @@ func (h *Handler) registerAdminRoutes(g *gin.RouterGroup) {
 	g.DELETE("/users/:id", h.apiAdminUserDelete)
 	g.POST("/users/:id/reset-password", h.apiAdminUserResetPassword)
 	g.POST("/users/:id/toggle", h.apiAdminUserToggle)
+	g.POST("/users/:id/approve", h.apiAdminUserApprove)
+	g.GET("/users/:id/sessions", h.apiAdminUserSessions)
+	g.DELETE("/users/:id/sessions", h.apiAdminUserSessionsRevoke)
+
+	g.GET("/sessions", h.apiAdminSessionsList)
+	g.DELETE("/sessions/:id", h.apiAdminSessionRevoke)
 
 	g.GET("/credentials", h.credentialList(true))
 	g.POST("/credentials", h.credentialCreate)
 	g.PUT("/credentials/:id", h.credentialUpdate)
 	g.DELETE("/credentials/:id", h.credentialDelete)
 	g.POST("/credentials/:id/test", h.credentialTest)
+	g.POST("/credentials/:id/toggle", h.apiAdminCredentialToggle)
 	g.GET("/credentials/:id/repos", h.credentialRepos)
 	g.GET("/credentials/:id/branches", h.credentialBranches)
 
@@ -38,6 +46,9 @@ func (h *Handler) registerAdminRoutes(g *gin.RouterGroup) {
 	g.DELETE("/repositories/:id/hook", h.bindingDeleteHook)
 	g.POST("/repositories/:id/deploy", h.bindingDeploy)
 	g.GET("/repositories/:id/config", h.bindingConfig(true))
+	g.GET("/repositories/:id/visibility", h.bindingVisibilityGet(true))
+	g.PUT("/repositories/:id/visibility", h.bindingVisibilityPut(true))
+	g.POST("/repositories/:id/transfer", h.apiAdminBindingTransfer)
 
 	g.GET("/deploy-tasks", h.taskList(true))
 	g.POST("/deploy-tasks/:id/retry", h.taskRetry(true))
@@ -52,7 +63,7 @@ func (h *Handler) registerAdminRoutes(g *gin.RouterGroup) {
 
 func (h *Handler) apiAdminUsersList(c *gin.Context) {
 	page, pageSize := pageParams(c)
-	items, total, err := h.Admin.ListUsers(strings.TrimSpace(c.Query("q")), page, pageSize)
+	items, total, err := h.Admin.ListUsersFiltered(strings.TrimSpace(c.Query("q")), strings.TrimSpace(c.Query("status")), page, pageSize)
 	if err != nil {
 		respondError(c, err)
 		return
@@ -132,6 +143,113 @@ func (h *Handler) apiAdminUserToggle(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, u)
+}
+
+func (h *Handler) apiAdminUserApprove(c *gin.Context) {
+	actor := currentUser(c)
+	u, err := h.Admin.ApproveUser(actor, clientIP(c), c.Param("id"))
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, u)
+}
+
+func (h *Handler) apiAdminSessionsList(c *gin.Context) {
+	currentHash := ""
+	if raw, ok := c.Get(ctxSessionRawKey); ok {
+		if s, ok := raw.(string); ok {
+			currentHash = platform.SessionPublicID(platform.HashSessionID(s))
+		}
+	}
+	items, err := h.Admin.ListSessions(strings.TrimSpace(c.Query("userId")), currentHash)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items)})
+}
+
+func (h *Handler) apiAdminUserSessions(c *gin.Context) {
+	currentHash := ""
+	if raw, ok := c.Get(ctxSessionRawKey); ok {
+		if s, ok := raw.(string); ok {
+			currentHash = platform.SessionPublicID(platform.HashSessionID(s))
+		}
+	}
+	items, err := h.Admin.ListSessions(c.Param("id"), currentHash)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items)})
+}
+
+func (h *Handler) apiAdminSessionRevoke(c *gin.Context) {
+	if err := h.Admin.RevokeSession(currentUser(c), clientIP(c), c.Param("id")); err != nil {
+		respondError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *Handler) apiAdminUserSessionsRevoke(c *gin.Context) {
+	n, err := h.Admin.RevokeUserSessions(currentUser(c), clientIP(c), c.Param("id"), "")
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"revoked": n})
+}
+
+func (h *Handler) apiAdminCredentialToggle(c *gin.Context) {
+	actor := currentUser(c)
+	// Load the current binding/credential state via a small body or toggle.
+	var req struct {
+		Enabled *bool `json:"enabled"`
+	}
+	_ = c.ShouldBindJSON(&req)
+	enabled := false
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	} else {
+		// Toggle based on current state.
+		items, err := h.Platform.ListCredentials(actor, true)
+		if err != nil {
+			respondError(c, err)
+			return
+		}
+		for _, it := range items {
+			if it.ID == c.Param("id") {
+				enabled = !it.Enabled
+				break
+			}
+		}
+	}
+	view, err := h.Platform.SetCredentialEnabled(actor, clientIP(c), c.Param("id"), enabled)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, view)
+}
+
+func (h *Handler) apiAdminBindingTransfer(c *gin.Context) {
+	actor := currentUser(c)
+	var req struct {
+		UserID   string `json:"userId"`
+		Username string `json:"username"`
+	}
+	if err := bindJSON(c, &req); err != nil {
+		respondError(c, err)
+		return
+	}
+	b, err := h.Platform.TransferBinding(actor, clientIP(c), c.Param("id"), req.UserID, req.Username)
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, b)
 }
 
 func (h *Handler) apiAdminConfigGet(c *gin.Context) {

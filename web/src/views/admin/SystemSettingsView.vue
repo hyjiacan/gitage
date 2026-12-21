@@ -19,10 +19,14 @@
 
     <div v-if="loading && !config" class="loading-block">正在加载系统设置…</div>
 
+    <div v-if="!auth.canWriteAdmin" class="warning-alert" role="status">
+      <span>只读审计员仅可查看系统设置，不能修改配置。</span>
+    </div>
+
     <template v-if="config">
       <div class="admin-section">
-        <h2>运行期配置</h2>
-        <el-form label-width="150px" style="max-width: 620px" @submit.prevent>
+        <h2>运行期配置 · 站点与访问</h2>
+        <el-form :disabled="readonly" label-width="180px" style="max-width: 760px" @submit.prevent>
           <el-form-item label="站点名称">
             <el-input v-model="form.siteName" maxlength="100" />
           </el-form-item>
@@ -32,9 +36,109 @@
           <el-form-item label="kkFileView 地址">
             <el-input v-model="form.kkFileViewUrl" placeholder="http://kkfileview.example.com（留空则 Office 仅下载）" />
           </el-form-item>
+          <el-form-item label="对外地址 (public_url)">
+            <el-input v-model="form.publicUrl" placeholder="https://gitage.example.com（留空则按请求地址推导）" />
+            <div class="faint field-hint">保存后立即影响 OAuth/OIDC 回调地址、Webhook 注册地址与 CSRF 来源校验。</div>
+          </el-form-item>
+          <el-form-item label="站点时区">
+            <el-input v-model="form.timezone" placeholder="Asia/Shanghai（留空使用服务器本地时区）" />
+            <div class="faint field-hint">IANA 时区名，例如 Asia/Shanghai；前端时间展示统一按此时区格式化。</div>
+          </el-form-item>
+          <el-form-item label="站点公告">
+            <el-input v-model="form.announcement" type="textarea" :rows="2" maxlength="2000" placeholder="非空时在公开站点顶部显示可关闭的公告横幅" />
+          </el-form-item>
+          <el-form-item label="维护模式">
+            <el-switch v-model="form.maintenanceMode" active-text="开启维护" inactive-text="关闭" />
+            <div class="faint field-hint">开启后公开站点与公开内容 API 返回维护提示，健康检查、登录页与管理后台不受影响；管理员仍可访问。</div>
+          </el-form-item>
+          <el-form-item v-if="form.maintenanceMode" label="维护提示文案">
+            <el-input v-model="form.maintenanceMessage" type="textarea" :rows="2" maxlength="1000" placeholder="站点正在维护，请稍后访问" />
+          </el-form-item>
+          <el-form-item label="允许下载文件">
+            <el-switch v-model="form.allowDownload" active-text="允许下载" inactive-text="禁止下载（默认）" />
+            <div class="faint field-hint">对应 content.allow_download。关闭时 /raw?...&download 等显式下载请求返回 403，前端隐藏下载入口；在线预览不受影响。</div>
+          </el-form-item>
+          <el-form-item label="允许匿名访问内容">
+            <el-switch v-model="form.allowAnonymous" active-text="允许匿名访问" inactive-text="仅登录后访问" />
+            <div class="faint field-hint">对应 content.allow_anonymous。关闭后匿名用户访问公开内容 API 与 /raw 返回 401，需登录后再按仓库可见性授权访问。</div>
+          </el-form-item>
+          <el-form-item label="新绑定默认可见性">
+            <el-select v-model="form.defaultVisibility" style="width: 100%">
+              <el-option label="公开（默认）" value="public" />
+              <el-option label="任意登录用户" value="logged_in" />
+              <el-option label="仅所有者、管理员与授权用户" value="restricted" />
+              <el-option label="仅管理员" value="admin_only" />
+            </el-select>
+          </el-form-item>
           <el-form-item>
-            <el-button type="primary" :loading="saving" @click="saveConfig">保存运行期配置</el-button>
+            <el-button type="primary" :loading="saving" :disabled="readonly" @click="saveConfig">保存站点与访问配置</el-button>
             <span class="faint" style="margin-left: 8px">保存后立即生效，并写入数据库 settings 表</span>
+          </el-form-item>
+        </el-form>
+      </div>
+
+      <div class="admin-section">
+        <h2>运行期配置 · 内容默认模板</h2>
+        <p class="hint">当仓库分支缺少 gitage.config.json 时使用以下默认内容配置（与现有内置默认一致）。</p>
+        <el-form :disabled="readonly" label-width="180px" style="max-width: 760px" @submit.prevent>
+          <el-form-item label="默认 type">
+            <el-input v-model="form.defaultType" maxlength="50" placeholder="例如 markdown（留空）" />
+          </el-form-item>
+          <el-form-item label="默认 path">
+            <el-input v-model="form.defaultPath" maxlength="300" placeholder="docs" />
+          </el-form-item>
+          <el-form-item label="默认 index">
+            <el-input v-model="form.defaultIndex" maxlength="300" placeholder="留空按 type 自动推导（index.md / index.html）" />
+          </el-form-item>
+          <el-form-item label="默认 tag 部署">
+            <el-switch v-model="form.defaultTag" />
+          </el-form-item>
+          <el-form-item label="默认 ignore">
+            <el-input v-model="form.defaultIgnore" placeholder="*.tmp, node_modules（逗号分隔，留空不忽略）" />
+          </el-form-item>
+          <el-form-item>
+            <el-button type="primary" :loading="saving" :disabled="readonly" @click="saveConfig">保存内容模板配置</el-button>
+          </el-form-item>
+        </el-form>
+      </div>
+
+      <div class="admin-section">
+        <h2>运行期配置 · 部署与运维</h2>
+        <el-form :disabled="readonly" label-width="200px" style="max-width: 780px" @submit.prevent>
+          <el-form-item label="部署并发上限">
+            <el-input-number v-model="form.deployMaxConcurrent" :min="1" :max="16" />
+            <div class="faint field-hint">对应 deploy.max_concurrent（1-16），保存后立即作用于部署队列调度。</div>
+          </el-form-item>
+          <el-form-item label="新绑定默认自动部署">
+            <el-switch v-model="form.deployAutoEnabledDefault" />
+            <div class="faint field-hint">对应 deploy.auto_enabled_default；关闭后新建仓库绑定默认不自动部署，可单独开启。</div>
+          </el-form-item>
+          <el-form-item label="部署任务保留天数">
+            <el-input-number v-model="form.deployRetentionDays" :min="0" :max="3650" />
+            <div class="faint field-hint">对应 deploy.retention_days（0 表示不按时间清理）；仅清理成功的终态任务，排队中/执行中任务永不清理。</div>
+          </el-form-item>
+          <el-form-item label="部署任务最大保留条数">
+            <el-input-number v-model="form.deployMaxTasks" :min="0" :max="100000" />
+            <div class="faint field-hint">对应 deploy.max_tasks（0 表示不限制）；超出时清理最旧的终态任务。</div>
+          </el-form-item>
+          <el-form-item label="Webhook 自动维护">
+            <el-switch v-model="form.hookAutoSync" />
+            <div class="faint field-hint">对应 hook.auto_sync：服务启动及凭据/绑定变更时幂等对齐平台 Hook；失败仅记录日志/审计，不阻断主流程。</div>
+          </el-form-item>
+          <el-form-item label="部署失败通知地址">
+            <el-input v-model="form.notifyUrl" placeholder="https://hooks.example.com/deploy（留空不通知）" />
+            <div class="faint field-hint">对应 notify.deploy_failure_webhook_url：仅支持 http/https，拒绝本机/链路本地/组播地址；失败时异步 POST 精简 JSON 并有限重试。</div>
+          </el-form-item>
+          <el-form-item label="非管理员平台功能开关">
+            <el-switch v-model="form.userFeaturesEnabled" active-text="允许" inactive-text="关闭" />
+            <div class="faint field-hint">对应 platform.user_features_enabled：关闭后非管理员（含可信用户）不可创建凭据/绑定/手动部署，管理员不受影响。</div>
+          </el-form-item>
+          <el-form-item label="审计日志保留天数">
+            <el-input-number v-model="form.auditRetentionDays" :min="0" :max="3650" />
+            <div class="faint field-hint">对应 audit.retention_days（0 表示永久保留），后台定时清理。</div>
+          </el-form-item>
+          <el-form-item>
+            <el-button type="primary" :loading="saving" :disabled="readonly" @click="saveConfig">保存部署与运维配置</el-button>
           </el-form-item>
         </el-form>
       </div>
@@ -42,22 +146,52 @@
       <div class="admin-section">
         <div class="section-head-row">
           <h2>外部身份认证</h2>
-          <el-button type="primary" :loading="savingAuth" @click="saveAuthConfig">保存认证配置</el-button>
+          <el-button type="primary" :loading="savingAuth" :disabled="readonly" @click="saveAuthConfig">保存认证配置</el-button>
         </div>
         <p class="hint">密钥类字段为只写：留空表示保持现有值不变；保存后立即生效并重载外部登录提供方。</p>
-        <el-form label-width="170px" style="max-width: 720px" @submit.prevent>
+        <el-form :disabled="readonly" label-width="190px" style="max-width: 760px" @submit.prevent>
           <el-form-item label="本地自助注册">
             <el-switch v-model="authForm.localRegistration" active-text="允许注册" inactive-text="关闭注册" />
             <div class="faint field-hint">对应 auth.local.registration_enabled；关闭后登录页不再显示注册入口。默认关闭。</div>
             <div v-if="authForm.localRegistration" class="field-warning">
-              安全提示：开启后任何可访问站点的人都可注册账号；自助注册账号默认不可创建平台凭据、仓库绑定或手动部署，需管理员提升为管理员后才可使用平台功能。
+              安全提示：开启后任何可访问站点的人都可注册账号；自助注册账号默认不可信，不能创建平台凭据、仓库绑定或手动部署，需管理员在用户管理中授权为「可信用户」后方可使用平台功能。
             </div>
+          </el-form-item>
+          <el-form-item label="注册审批">
+            <el-switch v-model="authForm.registrationApproval" active-text="需管理员审批" inactive-text="注册后立即可用" />
+            <div class="faint field-hint">对应 auth.local.registration_approval（默认开启）。开启时自助注册账号为待审批/未启用状态，管理员批准后方可登录。</div>
+          </el-form-item>
+          <el-form-item label="注册限流/登录限流">
+            <el-input-number v-model="authForm.loginRateLimit" :min="1" :max="1000" />
+            <div class="faint field-hint">对应 security.login_rate_limit：每 5 分钟每 (IP+用户名) 允许的失败次数（注册/初始化限流按 min(上限,5) 自动推导），保存后立即生效。</div>
+          </el-form-item>
+          <el-form-item label="会话有效期（小时）">
+            <el-input-number v-model="authForm.sessionTtlHours" :min="1" :max="8760" />
+            <div class="faint field-hint">对应 security.session_ttl_hours（1-8760，默认 168），作用于新创建的会话与滑动续期。</div>
+          </el-form-item>
+          <el-form-item label="密码最小长度">
+            <el-input-number v-model="authForm.passwordMinLength" :min="8" :max="64" />
+            <div class="faint field-hint">对应 auth.local.password_min_length（8-64，默认 8）；统一应用于创建用户、重置密码、自助注册与修改密码，存量账号不受影响。</div>
+          </el-form-item>
+          <el-form-item label="密码复杂度要求">
+            <el-checkbox v-model="authForm.passwordRequireUpper">大写字母</el-checkbox>
+            <el-checkbox v-model="authForm.passwordRequireLower">小写字母</el-checkbox>
+            <el-checkbox v-model="authForm.passwordRequireDigit">数字</el-checkbox>
+            <el-checkbox v-model="authForm.passwordRequireSymbol">符号</el-checkbox>
+          </el-form-item>
+          <el-form-item label="每用户凭据上限">
+            <el-input-number v-model="authForm.userMaxCredentials" :min="0" :max="100000" />
+            <div class="faint field-hint">对应 auth.local.user_max_credentials（0=不限，默认 0）；管理员不受限。</div>
+          </el-form-item>
+          <el-form-item label="每用户仓库绑定上限">
+            <el-input-number v-model="authForm.userMaxBindings" :min="0" :max="100000" />
+            <div class="faint field-hint">对应 auth.local.user_max_bindings（0=不限，默认 0）；管理员不受限。</div>
           </el-form-item>
         </el-form>
 
         <el-tabs v-model="authTab">
           <el-tab-pane label="OIDC" name="oidc">
-            <el-form label-width="170px" style="max-width: 720px" @submit.prevent>
+            <el-form :disabled="readonly" label-width="170px" style="max-width: 720px" @submit.prevent>
               <el-form-item label="启用 OIDC">
                 <el-switch v-model="authForm.oidcEnabled" />
                 <div v-if="oidcStatusText" class="field-hint" :class="{ 'field-error': oidcStatusIsError }">{{ oidcStatusText }}</div>
@@ -90,7 +224,7 @@
           </el-tab-pane>
 
           <el-tab-pane label="OAuth2" name="oauth2">
-            <el-form label-width="170px" style="max-width: 720px" @submit.prevent>
+            <el-form :disabled="readonly" label-width="170px" style="max-width: 720px" @submit.prevent>
               <el-form-item label="启用 OAuth2">
                 <el-switch v-model="authForm.oauth2Enabled" />
                 <div v-if="oauth2StatusText" class="field-hint" :class="{ 'field-error': oauth2StatusIsError }">{{ oauth2StatusText }}</div>
@@ -135,7 +269,7 @@
           </el-tab-pane>
 
           <el-tab-pane label="LDAP" name="ldap">
-            <el-form label-width="170px" style="max-width: 720px" @submit.prevent>
+            <el-form :disabled="readonly" label-width="170px" style="max-width: 720px" @submit.prevent>
               <el-form-item label="启用 LDAP">
                 <el-switch v-model="authForm.ldapEnabled" />
                 <div v-if="ldapStatusText" class="field-hint" :class="{ 'field-error': ldapStatusIsError }">{{ ldapStatusText }}</div>
@@ -198,6 +332,10 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminGetConfig, adminPatchConfig } from '@/api'
 import { errorMessage } from '@/api/client'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
+const readonly = computed(() => !auth.canWriteAdmin)
 
 const config = ref<Record<string, any> | null>(null)
 const loading = ref(true)
@@ -206,10 +344,45 @@ const savingAuth = ref(false)
 const error = ref('')
 const authTab = ref<'oidc' | 'oauth2' | 'ldap'>('oidc')
 
-const form = reactive({ siteName: '', siteDescription: '', kkFileViewUrl: '' })
+const form = reactive({
+  siteName: '',
+  siteDescription: '',
+  kkFileViewUrl: '',
+  publicUrl: '',
+  timezone: '',
+  announcement: '',
+  maintenanceMode: false,
+  maintenanceMessage: '',
+  allowDownload: false,
+  allowAnonymous: true,
+  defaultVisibility: 'public',
+  defaultType: '',
+  defaultPath: 'docs',
+  defaultIndex: '',
+  defaultTag: false,
+  defaultIgnore: '',
+  deployMaxConcurrent: 3,
+  deployAutoEnabledDefault: true,
+  deployRetentionDays: 90,
+  deployMaxTasks: 1000,
+  hookAutoSync: true,
+  notifyUrl: '',
+  userFeaturesEnabled: true,
+  auditRetentionDays: 180,
+})
 
 const authForm = reactive({
   localRegistration: false,
+  registrationApproval: true,
+  loginRateLimit: 10,
+  sessionTtlHours: 168,
+  passwordMinLength: 8,
+  passwordRequireUpper: false,
+  passwordRequireLower: false,
+  passwordRequireDigit: false,
+  passwordRequireSymbol: false,
+  userMaxCredentials: 0,
+  userMaxBindings: 0,
   oidcEnabled: false,
   oidcIssuerUrl: '',
   oidcClientId: '',
@@ -297,9 +470,55 @@ function secretPlaceholder(state: string): string {
   return '未配置（留空保持为空）'
 }
 
+function applyRuntimeForm(cfg: Record<string, any>) {
+  const site = cfg.site || {}
+  const server = cfg.server || {}
+  const content = cfg.content || {}
+  const deploy = cfg.deploy || {}
+  const hook = cfg.hook || {}
+  const notify = cfg.notify || {}
+  const platformCfg = cfg.platform || {}
+  const audit = cfg.audit || {}
+  form.siteName = site.name || ''
+  form.siteDescription = site.description || ''
+  form.kkFileViewUrl = cfg.preview?.kkfileviewUrl || ''
+  form.publicUrl = server.publicUrl || ''
+  form.timezone = site.timezone || ''
+  form.announcement = site.announcement || ''
+  form.maintenanceMode = !!site.maintenanceMode
+  form.maintenanceMessage = site.maintenanceMessage || ''
+  form.allowDownload = !!content.allowDownload
+  form.allowAnonymous = content.allowAnonymous !== false
+  form.defaultVisibility = content.defaultVisibility || 'public'
+  form.defaultType = content.defaultType || ''
+  form.defaultPath = content.defaultPath || 'docs'
+  form.defaultIndex = content.defaultIndex || ''
+  form.defaultTag = !!content.defaultTag
+  form.defaultIgnore = listToText(content.defaultIgnore)
+  form.deployMaxConcurrent = Number(deploy.maxConcurrent ?? 3)
+  form.deployAutoEnabledDefault = deploy.autoEnabledDefault !== false
+  form.deployRetentionDays = Number(deploy.retentionDays ?? 90)
+  form.deployMaxTasks = Number(deploy.maxTasks ?? 1000)
+  form.hookAutoSync = hook.autoSync !== false
+  form.notifyUrl = notify.deployFailureWebhookUrl || ''
+  form.userFeaturesEnabled = platformCfg.userFeaturesEnabled !== false
+  form.auditRetentionDays = Number(audit.retentionDays ?? 180)
+}
+
 function applyAuthForm(cfg: Record<string, any>) {
   const a = cfg.auth || {}
+  const security = cfg.security || {}
   authForm.localRegistration = !!a.local?.registrationEnabled
+  authForm.registrationApproval = a.local?.registrationApproval !== false
+  authForm.loginRateLimit = Number(security.loginRateLimit ?? 10)
+  authForm.sessionTtlHours = Number(security.sessionTtlHours ?? 168)
+  authForm.passwordMinLength = Number(a.local?.passwordMinLength ?? 8)
+  authForm.passwordRequireUpper = !!a.local?.passwordRequireUpper
+  authForm.passwordRequireLower = !!a.local?.passwordRequireLower
+  authForm.passwordRequireDigit = !!a.local?.passwordRequireDigit
+  authForm.passwordRequireSymbol = !!a.local?.passwordRequireSymbol
+  authForm.userMaxCredentials = Number(a.local?.userMaxCredentials ?? 0)
+  authForm.userMaxBindings = Number(a.local?.userMaxBindings ?? 0)
 
   authForm.oidcEnabled = !!a.oidc?.enabled
   authForm.oidcIssuerUrl = a.oidc?.issuerUrl || ''
@@ -347,6 +566,11 @@ function diffList(patch: Record<string, unknown>, key: string, value: string, or
   if (JSON.stringify(next) !== JSON.stringify(prev)) patch[key] = next
 }
 
+function diffNumber(patch: Record<string, unknown>, key: string, value: number, original: unknown) {
+  const prev = typeof original === 'number' ? original : Number(original ?? value)
+  if (Number(value) !== prev) patch[key] = Number(value)
+}
+
 function diffSecret(patch: Record<string, unknown>, key: string, value: string) {
   const trimmed = value.trim()
   if (trimmed !== '' && trimmed !== '***') patch[key] = value
@@ -358,9 +582,7 @@ async function loadAll() {
   try {
     const cfg = await adminGetConfig()
     config.value = cfg
-    form.siteName = cfg.site?.name || ''
-    form.siteDescription = cfg.site?.description || ''
-    form.kkFileViewUrl = cfg.preview?.kkfileviewUrl || ''
+    applyRuntimeForm(cfg)
     applyAuthForm(cfg)
   } catch (e) {
     error.value = errorMessage(e)
@@ -372,19 +594,39 @@ async function loadAll() {
 async function saveConfig() {
   saving.value = true
   try {
+    const cfgNow = config.value || {}
     const patch: Record<string, unknown> = {}
-    if (form.siteName !== (config.value?.site?.name || '')) patch['site.name'] = form.siteName
-    if (form.siteDescription !== (config.value?.site?.description || '')) patch['site.description'] = form.siteDescription
-    if (form.kkFileViewUrl !== (config.value?.preview?.kkfileviewUrl || '')) patch['preview.kkfileview_url'] = form.kkFileViewUrl
+    diffString(patch, 'site.name', form.siteName, cfgNow.site?.name)
+    diffString(patch, 'site.description', form.siteDescription, cfgNow.site?.description)
+    diffString(patch, 'preview.kkfileview_url', form.kkFileViewUrl, cfgNow.preview?.kkfileviewUrl)
+    diffString(patch, 'server.public_url', form.publicUrl, cfgNow.server?.publicUrl)
+    diffString(patch, 'site.timezone', form.timezone, cfgNow.site?.timezone)
+    diffString(patch, 'site.announcement', form.announcement, cfgNow.site?.announcement)
+    diffBool(patch, 'site.maintenance_mode', form.maintenanceMode, cfgNow.site?.maintenanceMode)
+    diffString(patch, 'site.maintenance_message', form.maintenanceMessage, cfgNow.site?.maintenanceMessage)
+    diffBool(patch, 'content.allow_download', form.allowDownload, cfgNow.content?.allowDownload)
+    diffBool(patch, 'content.allow_anonymous', form.allowAnonymous, cfgNow.content?.allowAnonymous !== false)
+    diffString(patch, 'content.default_visibility', form.defaultVisibility, cfgNow.content?.defaultVisibility || 'public')
+    diffString(patch, 'content.default_type', form.defaultType, cfgNow.content?.defaultType || '')
+    diffString(patch, 'content.default_path', form.defaultPath, cfgNow.content?.defaultPath || 'docs')
+    diffString(patch, 'content.default_index', form.defaultIndex, cfgNow.content?.defaultIndex || '')
+    diffBool(patch, 'content.default_tag', form.defaultTag, cfgNow.content?.defaultTag)
+    diffList(patch, 'content.default_ignore', form.defaultIgnore, cfgNow.content?.defaultIgnore)
+    diffNumber(patch, 'deploy.max_concurrent', form.deployMaxConcurrent, cfgNow.deploy?.maxConcurrent)
+    diffBool(patch, 'deploy.auto_enabled_default', form.deployAutoEnabledDefault, cfgNow.deploy?.autoEnabledDefault !== false)
+    diffNumber(patch, 'deploy.retention_days', form.deployRetentionDays, cfgNow.deploy?.retentionDays)
+    diffNumber(patch, 'deploy.max_tasks', form.deployMaxTasks, cfgNow.deploy?.maxTasks)
+    diffBool(patch, 'hook.auto_sync', form.hookAutoSync, cfgNow.hook?.autoSync !== false)
+    diffString(patch, 'notify.deploy_failure_webhook_url', form.notifyUrl, cfgNow.notify?.deployFailureWebhookUrl || '')
+    diffBool(patch, 'platform.user_features_enabled', form.userFeaturesEnabled, cfgNow.platform?.userFeaturesEnabled !== false)
+    diffNumber(patch, 'audit.retention_days', form.auditRetentionDays, cfgNow.audit?.retentionDays)
     if (Object.keys(patch).length === 0) {
       ElMessage.info('没有需要保存的修改')
       return
     }
     const cfg = await adminPatchConfig(patch)
     config.value = cfg
-    form.siteName = cfg.site?.name || ''
-    form.siteDescription = cfg.site?.description || ''
-    form.kkFileViewUrl = cfg.preview?.kkfileviewUrl || ''
+    applyRuntimeForm(cfg)
     ElMessage.success('运行期配置已保存')
   } catch (e) {
     ElMessage.error(errorMessage(e))
@@ -403,6 +645,16 @@ async function saveAuthConfig() {
     const patch: Record<string, unknown> = {}
 
     diffBool(patch, 'auth.local.registration_enabled', authForm.localRegistration, a.local?.registrationEnabled)
+    diffBool(patch, 'auth.local.registration_approval', authForm.registrationApproval, a.local?.registrationApproval !== false)
+    diffNumber(patch, 'security.login_rate_limit', authForm.loginRateLimit, config.value?.security?.loginRateLimit)
+    diffNumber(patch, 'security.session_ttl_hours', authForm.sessionTtlHours, config.value?.security?.sessionTtlHours)
+    diffNumber(patch, 'auth.local.password_min_length', authForm.passwordMinLength, a.local?.passwordMinLength)
+    diffBool(patch, 'auth.local.password_require_upper', authForm.passwordRequireUpper, a.local?.passwordRequireUpper)
+    diffBool(patch, 'auth.local.password_require_lower', authForm.passwordRequireLower, a.local?.passwordRequireLower)
+    diffBool(patch, 'auth.local.password_require_digit', authForm.passwordRequireDigit, a.local?.passwordRequireDigit)
+    diffBool(patch, 'auth.local.password_require_symbol', authForm.passwordRequireSymbol, a.local?.passwordRequireSymbol)
+    diffNumber(patch, 'auth.local.user_max_credentials', authForm.userMaxCredentials, a.local?.userMaxCredentials)
+    diffNumber(patch, 'auth.local.user_max_bindings', authForm.userMaxBindings, a.local?.userMaxBindings)
 
     diffBool(patch, 'auth.oidc.enabled', authForm.oidcEnabled, oidc.enabled)
     diffString(patch, 'auth.oidc.issuer_url', authForm.oidcIssuerUrl, oidc.issuerUrl)

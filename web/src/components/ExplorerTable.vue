@@ -38,9 +38,9 @@
         <tbody>
           <tr v-for="item in displayItems" :key="item.path" :class="{ recent: isRecent(item) }">
             <td>
-              <button type="button" class="name-btn" :class="{ dir: item.type === 'dir' }" @click="$emit('open', item)">
+              <button type="button" class="name-btn" :class="{ dir: item.type === 'dir' }" :title="item.name" @click="$emit('open', item)">
                 <span class="file-icon" aria-hidden="true">{{ item.type === 'dir' ? 'DIR' : fileBadge(item) }}</span>
-                <span class="name-text">{{ item.name }}</span>
+                <span class="name-text" :title="item.name">{{ item.name }}</span>
               </button>
             </td>
             <td class="mono-text muted">{{ item.type === 'dir' ? '—' : formatSize(item.size) }}</td>
@@ -58,7 +58,7 @@
               <span v-else-if="item.type === 'file'" class="faint">—</span>
             </td>
             <td class="actions-cell">
-              <button v-if="item.type === 'file'" type="button" class="link-btn" @click="$emit('download', item)">下载</button>
+              <button v-if="item.type === 'file' && allowDownload" type="button" class="link-btn" @click="$emit('download', item)">下载</button>
               <button type="button" class="link-btn" @click="$emit('open', item)">{{ item.type === 'dir' ? '进入' : '打开' }}</button>
             </td>
           </tr>
@@ -92,7 +92,9 @@ import RelativeTime from './RelativeTime.vue'
 import UpdateBadge from './UpdateBadge.vue'
 import EmptyState from './EmptyState.vue'
 
-const props = defineProps<{ items: TreeNode[]; loading: boolean }>()
+const props = withDefaults(defineProps<{ items: TreeNode[]; loading: boolean; allowDownload?: boolean }>(), {
+  allowDownload: false,
+})
 const emit = defineEmits<{
   (e: 'open', node: TreeNode): void
   (e: 'download', node: TreeNode): void
@@ -206,6 +208,7 @@ function fileBadge(item: TreeNode): string {
   padding: 6px 12px;
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
+  max-width: 360px;
 }
 .explorer-table tbody tr:last-child td {
   border-bottom: none;
@@ -232,6 +235,7 @@ function fileBadge(item: TreeNode): string {
   cursor: pointer;
   text-align: left;
   max-width: 100%;
+  min-width: 0;
 }
 .name-btn:hover .name-text {
   color: var(--primary);
@@ -261,6 +265,7 @@ function fileBadge(item: TreeNode): string {
   color: var(--primary);
 }
 .name-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -321,6 +326,7 @@ function fileBadge(item: TreeNode): string {
   background: transparent;
   border: none;
   padding: 0;
+  width: 100%;
   display: flex;
   align-items: center;
   gap: 8px;

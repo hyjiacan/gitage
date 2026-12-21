@@ -77,10 +77,10 @@ func (h *Handler) Router() *gin.Engine {
 	})
 
 	// Raw file endpoint (registered with and without catch-all).
-	r.GET("/raw/:user/:project/:branch/*filepath", h.rawHandle)
-	r.HEAD("/raw/:user/:project/:branch/*filepath", h.rawHandle)
-	r.GET("/raw/:user/:project/:branch", h.rawHandle)
-	r.HEAD("/raw/:user/:project/:branch", h.rawHandle)
+	r.GET("/raw/:user/:project/:branch/*filepath", h.authMiddleware(), h.contentGate(), h.rawHandle)
+	r.HEAD("/raw/:user/:project/:branch/*filepath", h.authMiddleware(), h.contentGate(), h.rawHandle)
+	r.GET("/raw/:user/:project/:branch", h.authMiddleware(), h.contentGate(), h.rawHandle)
+	r.HEAD("/raw/:user/:project/:branch", h.authMiddleware(), h.contentGate(), h.rawHandle)
 	r.GET("/raw", func(c *gin.Context) { c.String(http.StatusNotFound, "404 not found") })
 	r.HEAD("/raw", func(c *gin.Context) { c.String(http.StatusNotFound, "404 not found") })
 
@@ -89,7 +89,7 @@ func (h *Handler) Router() *gin.Engine {
 	h.registerAuthRoutes(v1)
 	me := v1.Group("/me", h.authMiddleware(), h.requireAuth())
 	h.registerMeRoutes(me)
-	admin := v1.Group("/admin", h.authMiddleware(), h.requireAuth(), h.requireAdmin())
+	admin := v1.Group("/admin", h.authMiddleware(), h.requireAuth(), h.requireAdmin(), h.requireAdminWrite())
 	h.registerAdminRoutes(admin)
 
 	r.NoRoute(h.noRoute)

@@ -1,8 +1,79 @@
+import { ref } from 'vue'
+
+const configuredTimeZone = ref('')
+
+/** Sets the site-wide IANA timezone used for absolute time formatting ("" = browser local). */
+export function setConfiguredTimeZone(tz: string) {
+  const next = (tz || '').trim()
+  if (next === configuredTimeZone.value) return
+  if (next) {
+    try {
+      new Intl.DateTimeFormat('zh-CN', { timeZone: next })
+    } catch {
+      configuredTimeZone.value = ''
+      return
+    }
+  }
+  configuredTimeZone.value = next
+}
+
+export function getConfiguredTimeZone(): string {
+  return configuredTimeZone.value
+}
+
 export function parseDate(value?: string | null): Date | null {
   if (!value) return null
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return null
   return d
+}
+
+interface DateParts {
+  year: string
+  month: string
+  day: string
+  hour: string
+  minute: string
+  second: string
+}
+
+function dateParts(d: Date): DateParts {
+  const tz = configuredTimeZone.value
+  if (tz) {
+    try {
+      const fmt = new Intl.DateTimeFormat('en-CA', {
+        timeZone: tz,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hourCycle: 'h23',
+      })
+      const parts = fmt.formatToParts(d)
+      const get = (type: string) => parts.find((p) => p.type === type)?.value || '00'
+      return {
+        year: get('year'),
+        month: get('month'),
+        day: get('day'),
+        hour: get('hour') === '24' ? '00' : get('hour'),
+        minute: get('minute'),
+        second: get('second'),
+      }
+    } catch {
+      // fall through to browser local
+    }
+  }
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return {
+    year: String(d.getFullYear()),
+    month: pad(d.getMonth() + 1),
+    day: pad(d.getDate()),
+    hour: pad(d.getHours()),
+    minute: pad(d.getMinutes()),
+    second: pad(d.getSeconds()),
+  }
 }
 
 export function relativeTime(value?: string | null): string {
@@ -22,15 +93,15 @@ export function relativeTime(value?: string | null): string {
 }
 
 export function formatDate(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  const p = dateParts(d)
+  return `${p.year}-${p.month}-${p.day}`
 }
 
 export function absoluteTime(value?: string | null): string {
   const d = parseDate(value)
   if (!d) return ''
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  const p = dateParts(d)
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`
 }
 
 export function isWithinHours(value: string | undefined | null, hours: number): boolean {

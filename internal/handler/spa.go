@@ -51,7 +51,39 @@ func (h *Handler) noRoute(c *gin.Context) {
 	if p == "/manage" || strings.HasPrefix(p, "/manage/") {
 		entry = "admin.html"
 	}
+	if entry == "index.html" && h.Cfg.MaintenanceMode() {
+		u := h.requestUser(c)
+		if u == nil || u.Role != model.RoleAdmin {
+			h.serveMaintenance(c)
+			return
+		}
+	}
 	h.serveSPA(c, entry)
+}
+
+// serveMaintenance renders the public maintenance page (503) with the
+// configured message escaped as HTML text.
+func (h *Handler) serveMaintenance(c *gin.Context) {
+	msg := strings.TrimSpace(h.Cfg.MaintenanceMessage())
+	if msg == "" {
+		msg = "站点维护中，请稍后访问"
+	}
+	siteName := h.Cfg.SiteSnapshot().Name
+	if siteName == "" {
+		siteName = "Gitage"
+	}
+	html := "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>" +
+		htmlEscape(siteName) + " · 维护中</title><style>body{margin:0;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;background:#fafaf9;color:#18181b;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:24px;box-sizing:border-box}.card{max-width:560px;width:100%;background:#fff;border:1px solid #e4e4e7;border-radius:12px;padding:28px;overflow-wrap:anywhere}h1{margin:0 0 10px;font-size:20px}p{margin:0;line-height:1.7;color:#52525b;white-space:pre-wrap}a{display:inline-block;margin-top:16px;color:#0f766e}</style></head><body><div class=\"card\" role=\"main\"><h1>" +
+		htmlEscape(siteName) + " 正在维护</h1><p>" + htmlEscape(msg) + "</p><a href=\"/manage/login\">管理员登录</a></div></body></html>"
+	c.Header("Content-Type", "text/html; charset=utf-8")
+	c.Header("Cache-Control", "no-store")
+	c.Header("Retry-After", "60")
+	c.String(http.StatusServiceUnavailable, html)
+}
+
+func htmlEscape(s string) string {
+	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\"", "&#34;", "'", "&#39;")
+	return r.Replace(s)
 }
 
 func (h *Handler) serveStatic(c *gin.Context, name string) {

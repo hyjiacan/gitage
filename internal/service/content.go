@@ -504,12 +504,14 @@ func (c *ContentService) loadBranch(owner, repo, branchKey string) (*branchInfo,
 	if err != nil {
 		return nil, model.ErrNotFound("项目分支尚未完成部署")
 	}
-	var cfg model.BranchConfig
+	// When gitage.config.json is absent (or unparseable), use the runtime
+	// default content config template.
+	cfg := c.Cfg.DefaultBranchConfig()
 	if raw, err := os.ReadFile(filepath.Join(dir, "gitage.config.json")); err == nil {
 		if parsed, perr := ParseBranchConfig(raw); perr == nil {
 			cfg = parsed
 		} else if c.Log != nil {
-			c.Log.Warn("gitage.config.json 解析失败，使用默认配置", "branch", owner+"/"+repo+"/"+branchKey, "error", perr)
+			c.Log.Warn("gitage.config.json 解析失败，使用默认配置模板", "branch", owner+"/"+repo+"/"+branchKey, "error", perr)
 		}
 	}
 	page := buildPageConfig(dir, cfg)
@@ -713,12 +715,21 @@ func (c *ContentService) RebuildIndex() (projects, branches int, err error) {
 	return len(projectsSet), len(snap.Projects), nil
 }
 
-// ListProjects returns paginated project branch items.
+// ListProjects returns paginated project branch items (anonymous viewer).
 func (c *ContentService) ListProjects(user, sortBy string, page, pageSize int) ([]model.ProjectItem, int, error) {
+	return c.ListProjectsFor(nil, user, sortBy, page, pageSize)
+}
+
+// ListProjectsFor returns paginated project branch items visible to viewer.
+func (c *ContentService) ListProjectsFor(viewer *model.User, user, sortBy string, page, pageSize int) ([]model.ProjectItem, int, error) {
 	snap := c.snapshot()
+	checker := c.visibilityChecker()
 	items := make([]model.ProjectItem, 0, len(snap.Projects))
 	for _, p := range snap.Projects {
 		if user != "" && p.Owner != user {
+			continue
+		}
+		if !checker.allows(viewer, p.Owner, p.Repo, p.BranchKey) {
 			continue
 		}
 		items = append(items, p)
@@ -765,15 +776,26 @@ func paginate[T any](items []T, page, pageSize int) ([]T, int, error) {
 
 // UserProjects returns project branch items for a user (404 if user has no projects).
 func (c *ContentService) UserProjects(user string, page, pageSize int) ([]model.ProjectItem, int, error) {
+	return c.UserProjectsFor(nil, user, page, pageSize)
+}
+
+// UserProjectsFor returns project branch items for a user visible to viewer.
+func (c *ContentService) UserProjectsFor(viewer *model.User, user string, page, pageSize int) ([]model.ProjectItem, int, error) {
 	snap := c.snapshot()
-	if !snap.Users[user] {
-		return nil, 0, model.ErrNotFound("用户不存在")
-	}
+	checker := c.visibilityChecker()
 	items := make([]model.ProjectItem, 0)
 	for _, p := range snap.Projects {
-		if p.Owner == user {
+		if p.Owner == user && checker.allows(viewer, p.Owner, p.Repo, p.BranchKey) {
 			items = append(items, p)
 		}
+	}
+	if len(items) == 0 && !snap.Users[user] {
+		return nil, 0, model.ErrNotFound("用户不存在")
+	}
+	if len(items) == 0 {
+		// User exists on disk but every branch is hidden from this viewer:
+		// return an empty list instead of leaking existence via 404/403.
+		return []model.ProjectItem{}, 0, nil
 	}
 	sort.SliceStable(items, func(i, j int) bool {
 		if !items[i].UpdatedAt.Equal(items[j].UpdatedAt) {

@@ -1,11 +1,16 @@
 <template>
   <div class="page-container">
-    <div v-if="error" class="error-alert">
+    <div v-if="unauthorized" class="not-found-block">
+      <EmptyState title="请先登录后访问内容" description="站点当前要求登录后才能查看已发布的项目与更新。">
+        <a href="/manage/login">前往登录</a>
+      </EmptyState>
+    </div>
+    <div v-else-if="error" class="error-alert">
       <span>加载失败：{{ error }}</span>
       <el-button size="small" @click="load">重试</el-button>
     </div>
 
-    <section class="home-section" aria-labelledby="recent-projects-title">
+    <section v-if="!unauthorized" class="home-section" aria-labelledby="recent-projects-title">
       <div class="section-head">
         <h2 id="recent-projects-title" class="section-title">最近项目</h2>
         <router-link to="/projects/">查看全部项目</router-link>
@@ -25,11 +30,11 @@
           <tbody>
             <tr v-for="item in projects" :key="`${item.owner}/${item.repo}/${item.branchKey}`">
               <td>
-                <router-link class="repo-link" :to="branchLink(item)">{{ item.owner }}/{{ item.repo }}</router-link>
-                <span v-if="item.readme" class="faint readme-hint">{{ item.readme }}</span>
+                <router-link class="repo-link" :to="branchLink(item)" :title="`${item.owner}/${item.repo}`">{{ item.owner }}/{{ item.repo }}</router-link>
+                <span v-if="item.readme" class="faint readme-hint" :title="item.readme">{{ item.readme }}</span>
               </td>
-              <td><span class="mono-text branch-tag">{{ item.branch }}</span></td>
-              <td class="desc-cell">{{ repoDescription(item) || '—' }}</td>
+              <td><span class="mono-text branch-tag" :title="item.branch">{{ item.branch }}</span></td>
+              <td class="desc-cell" :title="repoDescription(item)">{{ repoDescription(item) || '—' }}</td>
               <td><RelativeTime :date="item.updatedAt" /></td>
             </tr>
           </tbody>
@@ -37,7 +42,7 @@
       </div>
     </section>
 
-    <section v-if="recentUpdates.length > 0" class="home-section" aria-labelledby="recent-updates-title">
+    <section v-if="!unauthorized && recentUpdates.length > 0" class="home-section" aria-labelledby="recent-updates-title">
       <div class="section-head">
         <h2 id="recent-updates-title" class="section-title">最近更新</h2>
         <span class="faint">汇总近期有文件变更的项目</span>
@@ -45,12 +50,12 @@
       <ul class="update-list">
         <li v-for="u in recentUpdates" :key="`${u.owner}/${u.repo}/${u.branchKey}/${u.path}`" class="update-item">
           <div class="update-main">
-            <router-link :to="fileLink(u)" class="update-file">
+            <router-link :to="fileLink(u)" class="update-file" :title="u.path">
               <span class="file-badge">{{ extBadge(u.name) }}</span>
-              <span class="update-name">{{ u.name }}</span>
+              <span class="update-name" :title="u.name">{{ u.name }}</span>
             </router-link>
-            <span class="faint update-path">{{ u.owner }}/{{ u.repo }} · {{ u.branch }} · {{ u.path }}</span>
-            <div class="update-msg">{{ u.meta.message || '（无提交信息）' }}<span class="faint"> — {{ u.meta.user || '未知作者' }}</span></div>
+            <span class="faint update-path" :title="`${u.owner}/${u.repo} · ${u.branch} · ${u.path}`">{{ u.owner }}/{{ u.repo }} · {{ u.branch }} · {{ u.path }}</span>
+            <div class="update-msg" :title="u.meta.message">{{ u.meta.message || '（无提交信息）' }}<span class="faint"> — {{ u.meta.user || '未知作者' }}</span></div>
           </div>
           <div class="update-side">
             <UpdateBadge :date="u.meta.date" />
@@ -65,7 +70,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import type { ProjectItem, RecentItem } from '@/types'
-import { errorMessage } from '@/api/client'
+import { ApiClientError, errorMessage } from '@/api/client'
 import { getRecentUpdates, listProjects } from '@/api'
 import { encodePath, publicProjectPath } from '@/utils/path'
 import RelativeTime from '@/components/RelativeTime.vue'
@@ -83,6 +88,7 @@ const projects = ref<ProjectItem[]>([])
 const recentUpdates = ref<AggregatedUpdate[]>([])
 const loading = ref(true)
 const error = ref('')
+const unauthorized = ref(false)
 
 function branchLink(item: ProjectItem): string {
   return publicProjectPath(item.owner, item.repo, item.branchKey)
@@ -108,6 +114,7 @@ function extBadge(name: string): string {
 async function load() {
   loading.value = true
   error.value = ''
+  unauthorized.value = false
   try {
     const list = await listProjects({ sort: 'updatedAt', page: 1, pageSize: 16 })
     projects.value = list.items
@@ -131,7 +138,11 @@ async function load() {
     aggregated.sort((a, b) => (b.meta.date || '').localeCompare(a.meta.date || ''))
     recentUpdates.value = aggregated.slice(0, 10)
   } catch (e) {
-    error.value = errorMessage(e)
+    if (e instanceof ApiClientError && (e.status === 401 || e.status === 403)) {
+      unauthorized.value = true
+    } else {
+      error.value = errorMessage(e)
+    }
   } finally {
     loading.value = false
   }
@@ -188,6 +199,17 @@ onMounted(load)
 }
 .repo-link {
   font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.readme-hint {
+  overflow-wrap: anywhere;
+}
+.simple-table {
+  table-layout: auto;
+}
+.simple-table td {
+  overflow-wrap: anywhere;
+  max-width: 420px;
 }
 .readme-hint {
   margin-left: 8px;
@@ -236,6 +258,8 @@ onMounted(load)
   gap: 8px;
   font-weight: 500;
   color: var(--text);
+  min-width: 0;
+  max-width: 100%;
 }
 .update-file:hover {
   color: var(--primary);
@@ -254,9 +278,18 @@ onMounted(load)
   font-size: 10px;
   color: var(--text-muted);
 }
+.update-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
 .update-path {
   margin-left: 8px;
   font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .update-msg {
   margin-top: 2px;
@@ -265,7 +298,7 @@ onMounted(load)
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 760px;
+  max-width: min(760px, 100%);
 }
 .update-side {
   display: flex;

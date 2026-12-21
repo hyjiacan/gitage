@@ -113,8 +113,8 @@ func (h *Handler) originAcceptable(c *gin.Context, origin string) bool {
 		return true
 	}
 	pubO := ""
-	if h.Cfg.Server.PublicURL != "" {
-		pubO = normalizeOrigin(h.Cfg.Server.PublicURL)
+	if pub := h.Cfg.PublicURL(); pub != "" {
+		pubO = normalizeOrigin(pub)
 		if o == pubO {
 			return true
 		}
@@ -235,12 +235,73 @@ func (h *Handler) requireAdmin() gin.HandlerFunc {
 			respondError(c, model.ErrUnauthorized(""))
 			return
 		}
-		if u.Role != model.RoleAdmin {
+		if u.Role != model.RoleAdmin && u.Role != model.RoleAuditor {
 			respondError(c, model.ErrForbidden("需要管理员权限"))
 			return
 		}
 		c.Next()
 	}
+}
+
+// requireAdminWrite blocks non-GET admin operations for the read-only auditor role.
+func (h *Handler) requireAdminWrite() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		u := currentUser(c)
+		if u == nil {
+			respondError(c, model.ErrUnauthorized(""))
+			return
+		}
+		if u.Role == model.RoleAuditor {
+			switch c.Request.Method {
+			case http.MethodGet, http.MethodHead, http.MethodOptions:
+			default:
+				respondError(c, model.ErrForbidden("只读审计员无权执行写操作"))
+				return
+			}
+		}
+		c.Next()
+	}
+}
+
+// contentGate enforces maintenance mode and the content.allow_anonymous switch
+// for public content APIs. Must run after authMiddleware.
+func (h *Handler) contentGate() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		u := currentUser(c)
+		isAdmin := u != nil && u.Role == model.RoleAdmin
+		if h.Cfg.MaintenanceMode() && !isAdmin {
+			msg := strings.TrimSpace(h.Cfg.MaintenanceMessage())
+			if msg == "" {
+				msg = "站点维护中，请稍后访问"
+			}
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
+				"error": map[string]any{
+					"code":    model.CodeServiceUnavailable,
+					"message": msg,
+					"details": map[string]any{"maintenance": true},
+				},
+			})
+			return
+		}
+		if !h.Cfg.AllowAnonymous() && u == nil {
+			respondError(c, model.ErrUnauthorized("站点已关闭匿名访问，请先登录后访问内容"))
+			return
+		}
+		c.Next()
+	}
+}
+
+// isAdminRequest reports whether the request carries a valid admin session cookie.
+func (h *Handler) requestUser(c *gin.Context) *model.User {
+	raw, err := c.Cookie(sessionCookieName)
+	if err != nil || raw == "" || h.Auth == nil {
+		return nil
+	}
+	u, _, verr := h.Auth.ValidateSession(raw)
+	if verr != nil {
+		return nil
+	}
+	return u
 }
 
 func currentUser(c *gin.Context) *model.User {

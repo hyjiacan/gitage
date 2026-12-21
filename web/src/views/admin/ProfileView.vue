@@ -14,7 +14,7 @@
           <el-input :model-value="auth.user?.username" disabled />
         </el-form-item>
         <el-form-item label="角色">
-          <el-input :model-value="auth.user?.role === 'admin' ? '管理员' : '普通用户'" disabled />
+          <el-input :model-value="roleLabel" disabled />
         </el-form-item>
         <el-form-item label="显示名称">
           <el-input v-model="profileForm.displayName" maxlength="100" placeholder="显示名称" />
@@ -35,7 +35,7 @@
           <el-input v-model="pwdForm.currentPassword" type="password" show-password autocomplete="current-password" />
         </el-form-item>
         <el-form-item label="新密码">
-          <el-input v-model="pwdForm.newPassword" type="password" show-password autocomplete="new-password" placeholder="至少 8 位" />
+          <el-input v-model="pwdForm.newPassword" type="password" show-password autocomplete="new-password" placeholder="需满足系统密码策略（默认至少 8 位）" />
         </el-form-item>
         <el-form-item label="确认新密码">
           <el-input v-model="pwdForm.confirmPassword" type="password" show-password autocomplete="new-password" />
@@ -100,7 +100,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { errorMessage } from '@/api/client'
@@ -108,6 +108,12 @@ import { changePassword, deleteIdentity, deleteSession, listSessions, updateProf
 import { absoluteTime } from '@/utils/time'
 
 const auth = useAuthStore()
+const roleLabel = computed(() => {
+  const role = auth.user?.role
+  if (role === 'admin') return '管理员'
+  if (role === 'auditor') return '只读审计员'
+  return auth.user?.trusted ? '普通用户（可信用户）' : '普通用户（未授权平台功能）'
+})
 
 const profileForm = reactive({ displayName: '', email: '' })
 const savingProfile = ref(false)
@@ -142,8 +148,8 @@ async function saveProfile() {
 }
 
 async function savePassword() {
-  if (!pwdForm.newPassword || pwdForm.newPassword.length < 8) {
-    ElMessage.warning('新密码至少 8 位')
+  if (!pwdForm.newPassword) {
+    ElMessage.warning('请输入新密码')
     return
   }
   if (pwdForm.newPassword !== pwdForm.confirmPassword) {

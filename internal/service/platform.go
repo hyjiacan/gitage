@@ -103,18 +103,45 @@ func blockedNonAdminCredentialHost(host string) bool {
 	return false
 }
 
-// canUsePlatformFeatures distinguishes trusted accounts (admin-created users and
-// admins) from public self-registered accounts, which remain restricted until an
-// administrator promotes them.
+// canUsePlatformFeatures reports whether the account may perform platform
+// mutations (credentials/bindings/manual deploy): admins always, plus trusted
+// regular users when the platform feature master switch is enabled. Auditors
+// and untrusted users are rejected.
 func canUsePlatformFeatures(actor *model.User) bool {
-	return actor != nil && actor.Enabled && (actor.Role == model.RoleAdmin || !actor.SelfRegistered)
+	if actor == nil || !actor.Enabled {
+		return false
+	}
+	if actor.Role == model.RoleAdmin {
+		return true
+	}
+	if actor.Role == model.RoleAuditor {
+		return false
+	}
+	return actor.Trusted
+}
+
+// CheckPlatformAccess enforces platform feature access with clear messages.
+func CheckPlatformAccess(cfg *platform.Config, actor *model.User) error {
+	if actor == nil || !actor.Enabled {
+		return model.ErrForbidden("账号不可用")
+	}
+	if actor.Role == model.RoleAuditor {
+		return model.ErrForbidden("只读审计员无权执行写操作")
+	}
+	if actor.Role == model.RoleAdmin {
+		return nil
+	}
+	if cfg != nil && !cfg.UserFeaturesEnabled() {
+		return model.ErrForbidden("管理员已关闭平台功能，非管理员暂不可使用凭据、仓库绑定与手动部署")
+	}
+	if !actor.Trusted {
+		return model.ErrForbidden("账号未获得平台功能权限（可信用户），请联系管理员授权")
+	}
+	return nil
 }
 
 func (s *PlatformService) ensurePlatformAccess(actor *model.User) error {
-	if !canUsePlatformFeatures(actor) {
-		return model.ErrForbidden("自助注册账号需管理员审批/提升为管理员后方可使用平台凭据、仓库绑定与手动部署功能")
-	}
-	return nil
+	return CheckPlatformAccess(s.Cfg, actor)
 }
 
 func ownerValidationError(owner string) error {
@@ -134,6 +161,7 @@ func (s *PlatformService) credentialView(c *model.PlatformCredential, ownerName 
 		Name:        c.Name,
 		OwnerUserID: c.OwnerUserID,
 		OwnerName:   ownerName,
+		Enabled:     c.Enabled,
 		CreatedAt:   c.CreatedAt,
 		UpdatedAt:   c.UpdatedAt,
 	}
@@ -156,6 +184,17 @@ func (s *PlatformService) CreateCredential(actor *model.User, ip string, in Cred
 	if !s.Box.Enabled() {
 		return nil, model.ErrMasterKeyNeeded
 	}
+	if actor.Role != model.RoleAdmin {
+		if max := s.Cfg.UserMaxCredentials(); max > 0 {
+			n, cerr := s.Store.CountCredentialsByOwner(actor.ID)
+			if cerr != nil {
+				return nil, cerr
+			}
+			if n >= max {
+				return nil, model.ErrConflict(fmt.Sprintf("已达到凭据数量上限（%d 个），请联系管理员调整配额", max))
+			}
+		}
+	}
 	id := platform.NewID("cred")
 	enc, err := s.Box.Encrypt(in.Secret, id, "secret")
 	if err != nil {
@@ -170,6 +209,7 @@ func (s *PlatformService) CreateCredential(actor *model.User, ip string, in Cred
 		SecretEnc:   enc,
 		Name:        in.Name,
 		OwnerUserID: actor.ID,
+		Enabled:     true,
 	}
 	if err := s.Store.CreateCredential(c); err != nil {
 		writeAudit(s.Store, actor.ID, actor.Username, "credential.create", c.Name, "failure", ip, "")
@@ -197,6 +237,9 @@ func (s *PlatformService) UpdateCredential(actor *model.User, ip, id string, in 
 	}
 	if !s.canManageCredential(actor, c) {
 		return nil, model.ErrForbidden("无权修改该凭据")
+	}
+	if !c.Enabled {
+		return nil, model.ErrConflict("平台凭据已被管理员禁用，无法修改或使用")
 	}
 	if in.Platform == "" {
 		in.Platform = c.Platform
@@ -237,6 +280,7 @@ func (s *PlatformService) UpdateCredential(actor *model.User, ip, id string, in 
 		return nil, err
 	}
 	writeAudit(s.Store, actor.ID, actor.Username, "credential.update", c.ID, "success", ip, "")
+	s.scheduleAutoSyncForCredential(c.ID, actor, ip)
 	ownerName := ""
 	if owner, _ := s.Store.GetUser(c.OwnerUserID); owner != nil {
 		ownerName = owner.Username
@@ -305,6 +349,9 @@ func (s *PlatformService) GetCredentialForActor(actor *model.User, id string) (*
 	if !s.canManageCredential(actor, c) {
 		return nil, model.ErrForbidden("无权访问该凭据")
 	}
+	if !c.Enabled {
+		return nil, model.ErrConflict("平台凭据已被管理员禁用")
+	}
 	return c, nil
 }
 
@@ -348,6 +395,9 @@ func (s *PlatformService) TestCredential(actor *model.User, ip, id string) (map[
 	}
 	if !s.canManageCredential(actor, c) {
 		return nil, model.ErrForbidden("无权访问该凭据")
+	}
+	if !c.Enabled {
+		return nil, model.ErrConflict("平台凭据已被管理员禁用")
 	}
 	client, _, err := s.credClient(c)
 	if err != nil {
@@ -444,13 +494,17 @@ type BindingInput struct {
 	Repo         string `json:"repo"`
 	Branch       string `json:"branch"`
 	RegisterHook bool   `json:"registerHook"`
+	Visibility   string `json:"visibility"`
+	AutoDeploy   *bool  `json:"autoDeploy"`
 }
 
 // BindingUpdateInput updates mutable binding fields.
 type BindingUpdateInput struct {
-	CredentialID string `json:"credentialId"`
-	Branch       string `json:"branch"`
-	Enabled      *bool  `json:"enabled"`
+	CredentialID string  `json:"credentialId"`
+	Branch       string  `json:"branch"`
+	Enabled      *bool   `json:"enabled"`
+	Visibility   *string `json:"visibility"`
+	AutoDeploy   *bool   `json:"autoDeploy"`
 }
 
 func (s *PlatformService) canManageBinding(actor *model.User, b *model.RepositoryBinding) bool {
@@ -487,6 +541,28 @@ func (s *PlatformService) CreateBinding(actor *model.User, ip string, in Binding
 	if !s.Box.Enabled() {
 		return nil, "", model.ErrMasterKeyNeeded
 	}
+	if actor.Role != model.RoleAdmin {
+		if max := s.Cfg.UserMaxBindings(); max > 0 {
+			n, cerr := s.Store.CountBindingsByOwner(actor.ID)
+			if cerr != nil {
+				return nil, "", cerr
+			}
+			if n >= max {
+				return nil, "", model.ErrConflict(fmt.Sprintf("已达到仓库绑定数量上限（%d 个），请联系管理员调整配额", max))
+			}
+		}
+	}
+	visibility := strings.TrimSpace(in.Visibility)
+	if visibility == "" {
+		visibility = s.Cfg.DefaultVisibility()
+	}
+	if !model.ValidVisibility(visibility) {
+		return nil, "", model.ValidationField("visibility", "visibility 允许 public|logged_in|restricted|admin_only")
+	}
+	autoDeploy := s.Cfg.DeployAutoEnabledDefault()
+	if in.AutoDeploy != nil {
+		autoDeploy = *in.AutoDeploy
+	}
 	bindingID := platform.NewID("bind")
 	secret, err := platform.RandomHex(32)
 	if err != nil {
@@ -505,6 +581,8 @@ func (s *PlatformService) CreateBinding(actor *model.User, ip string, in Binding
 		BranchKey:        model.EncodeBranchKey(in.Branch),
 		WebhookSecretEnc: secretEnc,
 		Enabled:          true,
+		Visibility:       visibility,
+		AutoDeploy:       autoDeploy,
 		OwnerUserID:      actor.ID,
 	}
 	if err := s.Store.CreateBinding(b); err != nil {
@@ -519,6 +597,7 @@ func (s *PlatformService) CreateBinding(actor *model.User, ip string, in Binding
 		}
 		return updated, hookSecret, nil
 	}
+	s.scheduleAutoSyncBinding(b.ID, actor, ip)
 	return b, "", nil
 }
 
@@ -579,10 +658,26 @@ func (s *PlatformService) UpdateBinding(actor *model.User, ip, id string, in Bin
 	if in.Enabled != nil {
 		b.Enabled = *in.Enabled
 	}
+	if in.Visibility != nil {
+		vis := strings.TrimSpace(*in.Visibility)
+		if !model.ValidVisibility(vis) {
+			return nil, model.ValidationField("visibility", "visibility 允许 public|logged_in|restricted|admin_only")
+		}
+		b.Visibility = vis
+		if vis != model.VisibilityRestricted {
+			if err := s.Store.SetBindingVisibilityUsers(b.ID, nil); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if in.AutoDeploy != nil {
+		b.AutoDeploy = *in.AutoDeploy
+	}
 	if err := s.Store.UpdateBinding(b); err != nil {
 		return nil, err
 	}
-	writeAudit(s.Store, actor.ID, actor.Username, "repository.update", b.ID, "success", ip, "")
+	writeAudit(s.Store, actor.ID, actor.Username, "repository.update", b.ID, "success", ip, "visibility="+b.Visibility)
+	s.scheduleAutoSyncBinding(b.ID, actor, ip)
 	return s.Store.GetBinding(id)
 }
 
@@ -596,6 +691,17 @@ func (s *PlatformService) DeleteBinding(actor *model.User, ip, id string, delete
 		if err := s.deletePlatformHook(b); err != nil {
 			writeAudit(s.Store, actor.ID, actor.Username, "hook.delete", b.ID, "failure", ip, "")
 			return model.NewError(502, model.CodeInternal, "删除平台 Hook 失败: "+platform.RedactString(err.Error()))
+		}
+	}
+	if !deleteHook && b.WebhookID != "" && s.Cfg.HookAutoSync() {
+		// Hook auto-sync: remove the platform hook when the binding is deleted.
+		if derr := s.deletePlatformHook(b); derr != nil {
+			if s.Log != nil {
+				s.Log.Warn("自动清理平台 Hook 失败", "binding", b.ID, "error", platform.RedactString(derr.Error()))
+			}
+			writeAudit(s.Store, actor.ID, actor.Username, "hook.delete", b.ID, "failure", ip, "auto-sync")
+		} else {
+			writeAudit(s.Store, "", "system", "hook.delete", b.ID, "success", ip, "auto-sync")
 		}
 	}
 	if err := s.Store.DeleteBinding(b.ID); err != nil {
@@ -626,7 +732,7 @@ func hookPublicURL(s *PlatformService, override string) string {
 	if override != "" {
 		return strings.TrimRight(override, "/")
 	}
-	return strings.TrimRight(s.Cfg.Server.PublicURL, "/")
+	return strings.TrimRight(s.Cfg.PublicURL(), "/")
 }
 
 // RegisterHook idempotently creates or updates the platform hook for a binding.
@@ -636,8 +742,29 @@ func (s *PlatformService) RegisterHook(actor *model.User, ip, id, publicURLOverr
 	if err != nil {
 		return nil, "", err
 	}
+	return s.registerHookCore(b, actor, ip, publicURLOverride)
+}
+
+func (s *PlatformService) registerHookCore(b *model.RepositoryBinding, actor *model.User, ip, publicURLOverride string) (*model.RepositoryBinding, string, error) {
+	actorID, actorName := actorOf(actor)
+	if actor == nil {
+		actorName = "system"
+	}
 	if !s.Box.Enabled() {
 		return nil, "", model.ErrMasterKeyNeeded
+	}
+	cred, err := s.Store.GetCredential(b.CredentialID)
+	if err != nil {
+		return nil, "", err
+	}
+	if cred == nil {
+		return nil, "", model.ErrNotFound("凭据不存在")
+	}
+	if !cred.Enabled {
+		return nil, "", model.ErrConflict("平台凭据已被管理员禁用，无法维护 Hook")
+	}
+	if !b.Enabled {
+		return nil, "", model.ErrConflict("仓库绑定已禁用，无法注册 Hook")
 	}
 	publicURL := hookPublicURL(s, publicURLOverride)
 	if publicURL == "" {
@@ -662,13 +789,6 @@ func (s *PlatformService) RegisterHook(actor *model.User, ip, id, publicURLOverr
 		}
 		b.WebhookSecretEnc = enc
 	}
-	cred, err := s.Store.GetCredential(b.CredentialID)
-	if err != nil {
-		return nil, "", err
-	}
-	if cred == nil {
-		return nil, "", model.ErrNotFound("凭据不存在")
-	}
 	client, _, err := s.credClient(cred)
 	if err != nil {
 		return nil, "", err
@@ -681,7 +801,7 @@ func (s *PlatformService) RegisterHook(actor *model.User, ip, id, publicURLOverr
 	}
 	hooks, err := client.ListHooks(ctx, b.Owner, b.Repo)
 	if err != nil {
-		writeAudit(s.Store, actor.ID, actor.Username, "hook.register", b.ID, "failure", ip, "")
+		writeAudit(s.Store, actorID, actorName, "hook.register", b.ID, "failure", ip, "")
 		return nil, "", model.NewError(502, model.CodeInternal, "列出平台 Hook 失败: "+platform.RedactString(err.Error(), secret))
 	}
 	existingID := ""
@@ -695,13 +815,13 @@ func (s *PlatformService) RegisterHook(actor *model.User, ip, id, publicURLOverr
 	hookID := existingID
 	if existingID != "" {
 		if err := client.UpdateHook(ctx, b.Owner, b.Repo, existingID, platformHookURL, secret, []string{"push", "create"}); err != nil {
-			writeAudit(s.Store, actor.ID, actor.Username, "hook.register", b.ID, "failure", ip, "")
+			writeAudit(s.Store, actorID, actorName, "hook.register", b.ID, "failure", ip, "")
 			return nil, "", model.NewError(502, model.CodeInternal, "更新平台 Hook 失败: "+platform.RedactString(err.Error(), secret))
 		}
 	} else {
 		hookID, err = client.CreateHook(ctx, b.Owner, b.Repo, platformHookURL, secret, []string{"push", "create"})
 		if err != nil {
-			writeAudit(s.Store, actor.ID, actor.Username, "hook.register", b.ID, "failure", ip, "")
+			writeAudit(s.Store, actorID, actorName, "hook.register", b.ID, "failure", ip, "")
 			return nil, "", model.NewError(502, model.CodeInternal, "创建平台 Hook 失败: "+platform.RedactString(err.Error(), secret))
 		}
 		if hookID == "" {
@@ -721,7 +841,7 @@ func (s *PlatformService) RegisterHook(actor *model.User, ip, id, publicURLOverr
 	if err := s.Store.UpdateBinding(b); err != nil {
 		return nil, "", err
 	}
-	writeAudit(s.Store, actor.ID, actor.Username, "hook.register", b.ID, "success", ip, "hookId="+hookID)
+	writeAudit(s.Store, actorID, actorName, "hook.register", b.ID, "success", ip, "hookId="+hookID)
 	updated, err := s.Store.GetBinding(b.ID)
 	if err != nil {
 		return nil, "", err

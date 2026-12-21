@@ -4,7 +4,7 @@
       <h3>PDF 预览失败</h3>
       <p>{{ error }}</p>
       <a :href="url" target="_blank" rel="noopener">在新窗口打开 PDF</a>
-      <a :href="url + '?download=1'">下载文件</a>
+      <a v-if="allowDownload" :href="url + '?download=1'">下载文件</a>
     </div>
     <template v-else>
       <div class="pdf-toolbar">
@@ -13,7 +13,7 @@
         <el-button size="small" :disabled="page >= numPages" @click="goPage(page + 1)">下一页</el-button>
         <span class="spacer"></span>
         <a :href="url" target="_blank" rel="noopener">在新窗口打开</a>
-        <a :href="url + '?download=1'">下载</a>
+        <a v-if="allowDownload" :href="url + '?download=1'">下载</a>
       </div>
       <div class="pdf-canvas-wrap">
         <div v-if="loading" class="loading-block">正在加载 PDF…</div>
@@ -26,7 +26,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
-const props = defineProps<{ url: string }>()
+const props = withDefaults(defineProps<{ url: string; allowDownload?: boolean }>(), { allowDownload: false })
 
 const canvasEl = ref<HTMLCanvasElement | null>(null)
 const page = ref(1)
@@ -134,12 +134,16 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 10px;
   padding: 6px 12px;
+  flex-wrap: wrap;
   border-bottom: 1px solid var(--border);
   background: var(--surface-muted);
   font-size: 13px;
 }
 .pdf-toolbar .spacer {
   flex: 1;
+}
+.pdf-toolbar a {
+  white-space: nowrap;
 }
 .pdf-toolbar a {
   font-size: 12.5px;
@@ -152,6 +156,7 @@ onBeforeUnmount(() => {
   min-height: 320px;
 }
 .pdf-canvas-wrap canvas {
+  max-width: 100%;
   margin: 0 auto;
   display: block;
   background: #fff;

@@ -59,6 +59,13 @@ export const useAuthStore = defineStore('auth', {
   }),
   getters: {
     isAdmin: (state) => state.user?.role === 'admin',
+    isAuditor: (state) => state.user?.role === 'auditor',
+    isStaff: (state) => state.user?.role === 'admin' || state.user?.role === 'auditor',
+    canWriteAdmin: (state) => state.user?.role === 'admin',
+    canUsePlatform: (state) =>
+      !!state.user &&
+      state.user.enabled &&
+      (state.user.role === 'admin' || (state.user.role === 'user' && !!state.user.trusted)),
   },
   actions: {
     async fetchMe(force = false) {
@@ -105,12 +112,16 @@ export const useAuthStore = defineStore('auth', {
       setSessionHint(true)
       return res.user
     },
-    async register(data: RegisterInput) {
+    async register(data: RegisterInput): Promise<{ user: User; pendingApproval: boolean }> {
       const res = await registerLocal(data)
+      if (res.pendingApproval) {
+        // Account created but awaiting administrator approval: no session yet.
+        return { user: res.user, pendingApproval: true }
+      }
       this.user = res.user
       this.loaded = true
       setSessionHint(true)
-      return res.user
+      return { user: res.user, pendingApproval: false }
     },
     async setup(data: RegisterInput) {
       const res = await setupInit(data)

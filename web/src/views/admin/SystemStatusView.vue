@@ -28,7 +28,7 @@
         <div class="section-head-row">
           <h2>健康状态</h2>
           <div class="actions-row">
-            <el-button size="small" type="primary" :loading="rebuilding" @click="rebuild">重建缓存与元信息索引</el-button>
+            <el-button v-if="auth.canWriteAdmin" size="small" type="primary" :loading="rebuilding" @click="rebuild">重建缓存与元信息索引</el-button>
           </div>
         </div>
         <p class="faint health-note">进程资源随健康状态实时采样；磁盘目录大小、分维度占用与文件系统用量由服务端缓存约 60 秒。「重建缓存与元信息索引」会清空派生缓存并重新扫描已发布项目。</p>
@@ -132,11 +132,57 @@
         <div class="admin-section">
           <h2>部署与文件元信息</h2>
           <table class="kv-table">
-            <tr><th>部署并发上限</th><td>{{ config.deploy?.maxConcurrent }}</td></tr>
+            <tr><th>部署并发上限</th><td>{{ config.deploy?.maxConcurrent }}（1-16）</td></tr>
+            <tr><th>新绑定默认自动部署</th><td>{{ config.deploy?.autoEnabledDefault !== false ? '启用' : '关闭' }}</td></tr>
+            <tr><th>任务保留策略</th><td>保留 {{ config.deploy?.retentionDays ?? 90 }} 天 · 最多 {{ config.deploy?.maxTasks ?? 1000 }} 条</td></tr>
+            <tr><th>Webhook 自动维护</th><td>{{ config.hook?.autoSync !== false ? '启用' : '关闭' }}</td></tr>
+            <tr><th>部署失败通知</th><td class="mono-text">{{ config.notify?.deployFailureWebhookUrl || '未配置' }}</td></tr>
+            <tr><th>非管理员平台功能</th><td>{{ config.platform?.userFeaturesEnabled !== false ? '允许' : '已关闭' }}</td></tr>
+            <tr><th>审计日志保留</th><td>{{ config.audit?.retentionDays === 0 ? '永久保留' : `${config.audit?.retentionDays ?? 180} 天` }}</td></tr>
+            <tr><th>时间与访问</th><td>时区 {{ config.site?.timezone || '服务器本地' }} · 下载{{ config.content?.allowDownload ? '允许' : '禁止' }} · 匿名访问{{ config.content?.allowAnonymous !== false ? '允许' : '关闭' }} · 默认可见性 {{ config.content?.defaultVisibility || 'public' }}</td></tr>
             <tr><th>file_info.mode</th><td class="mono-text">{{ config.fileInfo?.mode }} <span class="faint">（off | lazy | indexed）</span></td></tr>
             <tr><th>首次索引范围</th><td>最近 {{ config.fileInfo?.initialScanDays }} 天 / 最多 {{ config.fileInfo?.initialScanMaxCommits }} 个提交</td></tr>
             <tr><th>日志级别 / 文件</th><td>{{ config.log?.level }} / {{ config.log?.file ? '写入文件' : '仅 stdout' }}</td></tr>
           </table>
+        </div>
+      </div>
+
+      <div class="admin-section">
+        <div class="section-head-row">
+          <h2>在线会话</h2>
+          <div class="actions-row">
+            <span class="faint">共 {{ sessions.length }} 个有效会话</span>
+            <el-button size="small" :loading="sessionsLoading" @click="loadSessions">刷新会话</el-button>
+          </div>
+        </div>
+        <div v-if="sessionsError" class="error-alert">
+          <span>{{ sessionsError }}</span>
+          <el-button size="small" @click="loadSessions">重试</el-button>
+        </div>
+        <div v-if="sessionsLoading && sessions.length === 0" class="loading-block">正在加载在线会话…</div>
+        <div v-else-if="!sessionsError && sessions.length === 0" class="hint">当前没有有效会话。</div>
+        <div v-else class="table-wrap">
+          <el-table :data="sessions" style="width: 100%">
+            <el-table-column label="用户" min-width="130">
+              <template #default="{ row }">
+                <span class="mono-text">{{ row.username || row.userId }}</span>
+                <span v-if="row.current" class="badge badge-24h" style="margin-left: 6px">当前会话</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="创建时间" width="160">
+              <template #default="{ row }">{{ absoluteTime(row.createdAt) }}</template>
+            </el-table-column>
+            <el-table-column label="过期时间" width="160">
+              <template #default="{ row }">{{ absoluteTime(row.expiresAt) }}</template>
+            </el-table-column>
+            <el-table-column prop="ip" label="IP" width="120" show-overflow-tooltip />
+            <el-table-column prop="userAgent" label="User-Agent" min-width="180" show-overflow-tooltip />
+            <el-table-column v-if="auth.canWriteAdmin" label="操作" width="110">
+              <template #default="{ row }">
+                <el-button size="small" type="danger" link @click="revokeSession(row)">强制下线</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
         </div>
       </div>
 
@@ -212,10 +258,17 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
-import { adminGetConfig, adminHealth, adminRebuildCache } from '@/api'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { adminGetConfig, adminHealth, adminListSessions, adminRebuildCache, adminRevokeSession } from '@/api'
 import { errorMessage } from '@/api/client'
-import type { DiskDirMetrics, DiskFilesystemMetrics, HealthResponse } from '@/types'
+import type { AdminSessionItem, DiskDirMetrics, DiskFilesystemMetrics, HealthResponse } from '@/types'
+import { absoluteTime } from '@/utils/time'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
+const sessions = ref<AdminSessionItem[]>([])
+const sessionsLoading = ref(false)
+const sessionsError = ref('')
 
 const health = ref<HealthResponse | null>(null)
 const healthLoading = ref(false)
@@ -356,8 +409,41 @@ async function loadConfig() {
   }
 }
 
+async function loadSessions() {
+  sessionsLoading.value = true
+  sessionsError.value = ''
+  try {
+    const res = await adminListSessions()
+    sessions.value = res.items
+  } catch (e) {
+    sessionsError.value = errorMessage(e)
+  } finally {
+    sessionsLoading.value = false
+  }
+}
+
+async function revokeSession(row: AdminSessionItem) {
+  try {
+    await ElMessageBox.confirm(`确认强制下线用户 ${row.username || row.userId} 的该会话？`, '强制下线', { type: 'warning' })
+  } catch {
+    return
+  }
+  try {
+    await adminRevokeSession(row.id)
+    ElMessage.success('会话已强制下线')
+    if (row.current) {
+      await auth.logout()
+      window.location.href = '/manage/login'
+      return
+    }
+    await loadSessions()
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  }
+}
+
 async function refreshAll() {
-  await Promise.all([loadHealth(), loadConfig()])
+  await Promise.all([loadHealth(), loadConfig(), loadSessions()])
 }
 
 async function rebuild() {

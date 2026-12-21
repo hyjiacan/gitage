@@ -76,13 +76,14 @@ func configPathFromFlags(fs *flag.FlagSet) *string {
 }
 
 type app struct {
-	cfg    *platform.Config
-	log    *platform.Logger
-	store  *store.Store
-	auth   *service.AuthService
-	box    *platform.SecretBox
-	deploy *service.DeployService
-	server *http.Server
+	cfg      *platform.Config
+	log      *platform.Logger
+	store    *store.Store
+	auth     *service.AuthService
+	platform *service.PlatformService
+	box      *platform.SecretBox
+	deploy   *service.DeployService
+	server   *http.Server
 }
 
 func buildApp(cfg *platform.Config, log *platform.Logger) (*app, error) {
@@ -126,6 +127,7 @@ func buildApp(cfg *platform.Config, log *platform.Logger) (*app, error) {
 	webhookSvc.Deploy = deploySvc
 	webhookSvc.Content = contentSvc
 	adminSvc := service.NewAdminService(st, authSvc, cfg, contentSvc, deploySvc, box, log, Version)
+	adminSvc.PlatformSvc = platformSvc
 
 	var webFS fs.FS
 	if dir := os.Getenv("GITAGE_WEB_DIR"); dir != "" {
@@ -149,7 +151,7 @@ func buildApp(cfg *platform.Config, log *platform.Logger) (*app, error) {
 		WriteTimeout:      120 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-	return &app{cfg: cfg, log: log, store: st, auth: authSvc, box: box, deploy: deploySvc, server: srv}, nil
+	return &app{cfg: cfg, log: log, store: st, auth: authSvc, platform: platformSvc, box: box, deploy: deploySvc, server: srv}, nil
 }
 
 func runServe(args []string) int {
@@ -221,6 +223,26 @@ func runServe(args []string) int {
 		defer cancel()
 		application.deploy.Content.BackfillIndexed(ctx)
 	}()
+	// Hook auto-sync: idempotently align platform webhooks on startup.
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		summary := application.platform.SyncAllHooks(ctx, nil, "")
+		if summary.Disabled {
+			log.Info("Webhook 自动维护已关闭")
+		} else if summary.Synced+summary.Deleted+summary.Failed > 0 {
+			log.Info("Webhook 自动维护完成", "synced", summary.Synced, "deleted", summary.Deleted, "failed", summary.Failed)
+		}
+	}()
+	// Retention maintenance for deploy tasks and audit logs.
+	go func() {
+		service.RunRetentionCleanup(application.store, application.cfg, log)
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for range ticker.C {
+			service.RunRetentionCleanup(application.store, application.cfg, log)
+		}
+	}()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -278,6 +300,7 @@ func runInitAdmin(args []string) int {
 	}
 	defer st.Close()
 	box, _ := platform.NewSecretBox(cfg.Security.MasterKey)
+	service.LoadRuntimeOverridesWithBox(st, cfg, box)
 	auth := service.NewAuthService(st, cfg, box, log)
 	pw := *password
 	if pw == "" {

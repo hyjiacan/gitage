@@ -69,7 +69,7 @@
         </el-table-column>
         <el-table-column label="操作" width="100" fixed="right">
           <template #default="{ row }">
-            <el-button v-if="row.status === 'failed'" size="small" :loading="retryingId === row.id" @click="retry(row)">重试</el-button>
+            <el-button v-if="row.status === 'failed' && canRetry" size="small" :loading="retryingId === row.id" @click="retry(row)">重试</el-button>
             <span v-else class="faint">—</span>
           </template>
         </el-table-column>
@@ -83,7 +83,7 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { DeployTask } from '@/types'
 import type { Scope } from '@/api'
@@ -91,8 +91,18 @@ import { listDeployTasks, retryDeployTask } from '@/api'
 import { errorMessage } from '@/api/client'
 import EmptyState from '@/components/EmptyState.vue'
 import RelativeTime from '@/components/RelativeTime.vue'
+import { useAuthStore } from '@/stores/auth'
+import { useMetaStore } from '@/stores/meta'
 
 const props = defineProps<{ scope: Scope }>()
+const auth = useAuthStore()
+const meta = useMetaStore()
+const canRetry = computed(() => {
+  if (auth.isAuditor) return false
+  if (auth.isAdmin) return true
+  if (!meta.userFeaturesEnabled) return false
+  return !!auth.user?.trusted
+})
 
 const items = ref<DeployTask[]>([])
 const total = ref(0)
@@ -176,7 +186,10 @@ watch(() => props.scope, () => {
   load()
 })
 
-onMounted(() => load())
+onMounted(() => {
+  meta.load().catch(() => undefined)
+  load()
+})
 onBeforeUnmount(stopTimer)
 </script>
 
@@ -187,11 +200,12 @@ onBeforeUnmount(stopTimer)
   margin-top: 14px;
 }
 .error-text {
-  display: block;
+  display: -webkit-box;
   max-width: 300px;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
   color: var(--danger);
   font-size: 12.5px;
 }

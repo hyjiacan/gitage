@@ -321,6 +321,8 @@ func TestSetupInitialAdminAndRegistration(t *testing.T) {
 		t.Fatal("self-registration should be disabled by default")
 	}
 	cfg.Auth.Local.RegistrationEnabled = &trueVal
+	// Disable approval for the backward-compatible immediate-use registration flow.
+	cfg.Auth.Local.RegistrationApproval = &falseVal
 	// Self-registration works after setup and logs the user in as role=user.
 	user, userToken, err := auth.RegisterLocal("alice", "alicepass1", "Alice", "alice@example.com", "2.2.2.2", "ua")
 	if err != nil || user == nil || user.Role != model.RoleUser || !user.Enabled || user.DisplayName != "Alice" || userToken == "" {

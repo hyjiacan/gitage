@@ -1,5 +1,6 @@
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from './client'
 import type {
+  AdminSessionItem,
   AuditLog,
   AuthProvidersResponse,
   Binding,
@@ -25,6 +26,9 @@ import type {
   SetupStatus,
   TreeNode,
   User,
+  UserOption,
+  BindingVisibility,
+  Visibility,
 } from '@/types'
 
 // Public
@@ -54,11 +58,12 @@ export const searchFiles = (owner: string, repo: string, branchKey: string, q: s
 export const getAuthProviders = () => apiGet<AuthProvidersResponse>('/auth/providers')
 export const getSetupStatus = () => apiGet<SetupStatus>('/setup/status')
 export const setupInit = (data: RegisterInput) => apiPost<{ user: User }>('/setup/init', data)
-export const registerLocal = (data: RegisterInput) => apiPost<{ user: User }>('/auth/register', data)
+export const registerLocal = (data: RegisterInput) => apiPost<{ user: User; pendingApproval?: boolean }>('/auth/register', data)
 export const loginLocal = (username: string, password: string) => apiPost<{ user: User }>('/auth/login', { username, password })
 export const loginLdap = (username: string, password: string) => apiPost<{ user: User }>('/auth/login/ldap', { username, password })
 export const logoutApi = () => apiPost<void>('/auth/logout')
 export const getMe = () => apiGet<{ user: User }>('/auth/me')
+export const searchUsers = (q: string) => apiGet<{ items: UserOption[] }>('/users/search', { q })
 
 // Profile
 export const updateProfile = (data: { displayName?: string; email?: string }) => apiPatch<{ user: User }>('/me/profile', data)
@@ -105,12 +110,24 @@ export interface BindingInput {
   repo: string
   branch: string
   registerHook?: boolean
+  visibility?: Visibility
+  autoDeploy?: boolean
 }
 export const listBindings = (scope: Scope, params?: { owner?: string; repo?: string }) =>
   apiGet<{ items: Binding[]; total: number }>(`${scopeBase(scope)}/repositories`, params)
 export const createBinding = (scope: Scope, data: BindingInput) => apiPost<Binding>(`${scopeBase(scope)}/repositories`, data)
-export const updateBinding = (scope: Scope, id: string, data: { credentialId?: string; branch?: string; enabled?: boolean }) =>
-  apiPut<Binding>(`${scopeBase(scope)}/repositories/${encodeURIComponent(id)}`, data)
+export const updateBinding = (
+  scope: Scope,
+  id: string,
+  data: { credentialId?: string; branch?: string; enabled?: boolean; visibility?: Visibility; autoDeploy?: boolean },
+) => apiPut<Binding>(`${scopeBase(scope)}/repositories/${encodeURIComponent(id)}`, data)
+export const getBindingVisibility = (scope: Scope, id: string) =>
+  apiGet<BindingVisibility>(`${scopeBase(scope)}/repositories/${encodeURIComponent(id)}/visibility`)
+export const setBindingVisibility = (
+  scope: Scope,
+  id: string,
+  data: { visibility: Visibility; userIds?: string[]; usernames?: string[] },
+) => apiPut<BindingVisibility>(`${scopeBase(scope)}/repositories/${encodeURIComponent(id)}/visibility`, data)
 export const deleteBinding = (scope: Scope, id: string, deleteHook: boolean) =>
   apiDelete<void>(`${scopeBase(scope)}/repositories/${encodeURIComponent(id)}`, { deleteHook })
 export const registerHook = (scope: Scope, id: string) =>
@@ -127,12 +144,24 @@ export const retryDeployTask = (scope: Scope, id: string) =>
   apiPost<{ task: DeployTask }>(`${scopeBase(scope)}/deploy-tasks/${encodeURIComponent(id)}/retry`)
 
 // Admin
-export const adminListUsers = (params: { q?: string; page?: number; pageSize?: number }) =>
+export const adminListUsers = (params: { q?: string; status?: string; page?: number; pageSize?: number }) =>
   apiGet<ListResponse<User>>('/admin/users', params)
-export const adminCreateUser = (data: { username: string; password: string; displayName?: string; email?: string; role?: string }) =>
+export const adminCreateUser = (data: { username: string; password: string; displayName?: string; email?: string; role?: string; trusted?: boolean }) =>
   apiPost<User>('/admin/users', data)
-export const adminUpdateUser = (id: string, data: { displayName?: string; email?: string; role?: string; enabled?: boolean }) =>
+export const adminUpdateUser = (id: string, data: { displayName?: string; email?: string; role?: string; enabled?: boolean; trusted?: boolean }) =>
   apiPatch<User>(`/admin/users/${encodeURIComponent(id)}`, data)
+export const adminApproveUser = (id: string) => apiPost<User>(`/admin/users/${encodeURIComponent(id)}/approve`)
+export const adminToggleCredential = (id: string, enabled: boolean) =>
+  apiPost<Credential>(`/admin/credentials/${encodeURIComponent(id)}/toggle`, { enabled })
+export const adminTransferBinding = (id: string, data: { username?: string; userId?: string }) =>
+  apiPost<Binding>(`/admin/repositories/${encodeURIComponent(id)}/transfer`, data)
+export const adminListSessions = (params?: { userId?: string }) =>
+  apiGet<{ items: AdminSessionItem[]; total: number }>('/admin/sessions', params)
+export const adminListUserSessions = (userId: string) =>
+  apiGet<{ items: AdminSessionItem[]; total: number }>(`/admin/users/${encodeURIComponent(userId)}/sessions`)
+export const adminRevokeSession = (id: string) => apiDelete<void>(`/admin/sessions/${encodeURIComponent(id)}`)
+export const adminRevokeUserSessions = (userId: string) =>
+  apiDelete<{ revoked: number }>(`/admin/users/${encodeURIComponent(userId)}/sessions`)
 export const adminDeleteUser = (id: string) => apiDelete<void>(`/admin/users/${encodeURIComponent(id)}`)
 export const adminResetPassword = (id: string, newPassword: string) =>
   apiPost<void>(`/admin/users/${encodeURIComponent(id)}/reset-password`, { newPassword })

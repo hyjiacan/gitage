@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/mail"
 	"os"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
@@ -89,15 +91,60 @@ func VerifyPassword(encoded, password string) bool {
 	return subtle.ConstantTimeCompare(actual, expected) == 1
 }
 
-// ValidatePassword enforces minimum password strength.
+// ValidatePassword enforces the default minimum password strength (min 8 chars).
 func ValidatePassword(password string) error {
-	if len(password) < 8 {
-		return model.ValidationField("password", "密码长度至少 8 位")
+	return ValidatePasswordWithPolicy(password, platform.PasswordPolicy{MinLength: 8})
+}
+
+// ValidatePasswordWithPolicy enforces the configured runtime password policy.
+func ValidatePasswordWithPolicy(password string, policy platform.PasswordPolicy) error {
+	minLen := policy.MinLength
+	if minLen < 8 {
+		minLen = 8
+	}
+	if minLen > 64 {
+		minLen = 64
+	}
+	if utf8.RuneCountInString(password) < minLen {
+		return model.ValidationField("password", fmt.Sprintf("密码长度至少 %d 位", minLen))
 	}
 	if len(password) > 256 {
 		return model.ValidationField("password", "密码过长")
 	}
+	hasUpper, hasLower, hasDigit, hasSymbol := false, false, false, false
+	for _, r := range password {
+		switch {
+		case unicode.IsUpper(r):
+			hasUpper = true
+		case unicode.IsLower(r):
+			hasLower = true
+		case unicode.IsDigit(r):
+			hasDigit = true
+		default:
+			hasSymbol = true
+		}
+	}
+	if policy.RequireUpper && !hasUpper {
+		return model.ValidationField("password", "密码必须包含至少一个大写字母")
+	}
+	if policy.RequireLower && !hasLower {
+		return model.ValidationField("password", "密码必须包含至少一个小写字母")
+	}
+	if policy.RequireDigit && !hasDigit {
+		return model.ValidationField("password", "密码必须包含至少一个数字")
+	}
+	if policy.RequireSymbol && !hasSymbol {
+		return model.ValidationField("password", "密码必须包含至少一个符号（非字母数字字符）")
+	}
 	return nil
+}
+
+// ValidatePassword validates a password against the current runtime password policy.
+func (a *AuthService) ValidatePassword(password string) error {
+	if a == nil || a.Cfg == nil {
+		return ValidatePassword(password)
+	}
+	return ValidatePasswordWithPolicy(password, a.Cfg.PasswordPolicy())
 }
 
 // ValidateUsername validates account names.
@@ -205,6 +252,16 @@ func (l *LoginRateLimiter) pruneLocked(now time.Time) {
 			delete(l.attempts, k)
 		}
 	}
+}
+
+// SetLimit updates the effective attempt limit (runtime configurable).
+func (l *LoginRateLimiter) SetLimit(limit int) {
+	if limit <= 0 {
+		return
+	}
+	l.mu.Lock()
+	l.limit = limit
+	l.mu.Unlock()
 }
 
 func (l *LoginRateLimiter) Allowed(key string) bool {
@@ -327,10 +384,40 @@ func NewAuthService(st *store.Store, cfg *platform.Config, box *platform.SecretB
 		a.setupToken = tok
 	}
 	a.Providers = a.buildProviders()
+	a.ApplyRateLimits()
 	if a.RegistrationEnabled() && log != nil {
 		log.Warn("本地自助注册已开启：任何可访问站点的人都可以注册账号；自助注册账号默认不可使用平台凭据、仓库绑定或手动部署功能")
 	}
 	return a
+}
+
+// ApplyRateLimits refreshes limiter thresholds from the runtime configuration so
+// changes to security.login_rate_limit take effect immediately.
+func (a *AuthService) ApplyRateLimits() {
+	if a == nil || a.Cfg == nil {
+		return
+	}
+	limit := a.Cfg.LoginRateLimitValue()
+	if a.Limiter != nil {
+		a.Limiter.SetLimit(limit)
+	}
+	if a.IPLimiter != nil {
+		ipLimit := limit * 5
+		if ipLimit < 20 {
+			ipLimit = 20
+		}
+		a.IPLimiter.SetLimit(ipLimit)
+	}
+	argonLimit := limit
+	if argonLimit > 5 {
+		argonLimit = 5
+	}
+	if a.RegisterLimiter != nil {
+		a.RegisterLimiter.SetLimit(argonLimit)
+	}
+	if a.SetupLimiter != nil {
+		a.SetupLimiter.SetLimit(argonLimit)
+	}
 }
 
 // SetupToken returns the one-time token required for remote setup/init calls.
@@ -443,9 +530,13 @@ func (a *AuthService) ProviderStatusByName(name string) (ProviderRuntimeStatus, 
 	return ProviderRuntimeStatus{}, false
 }
 
-// SessionTTL returns the configured session lifetime.
+// SessionTTL returns the configured session lifetime (runtime configurable).
 func (a *AuthService) SessionTTL() time.Duration {
-	return time.Duration(a.Cfg.Security.SessionTTLHours) * time.Hour
+	hours := 168
+	if a != nil && a.Cfg != nil {
+		hours = a.Cfg.SessionTTLHours()
+	}
+	return time.Duration(hours) * time.Hour
 }
 
 // HasAdmin reports whether at least one enabled admin exists.
@@ -513,6 +604,7 @@ func (a *AuthService) RegisterLocal(username, password, displayName, email, ip, 
 	if authCfg.Local.RegistrationEnabled == nil || !*authCfg.Local.RegistrationEnabled {
 		return nil, "", model.ErrForbidden("自助注册已关闭，请联系管理员创建账号")
 	}
+	a.ApplyRateLimits()
 	n, err := a.Store.CountUsers()
 	if err != nil {
 		return nil, "", err
@@ -531,7 +623,7 @@ func (a *AuthService) RegisterLocal(username, password, displayName, email, ip, 
 	if err := ValidateUsername(username); err != nil {
 		return nil, "", err
 	}
-	if err := ValidatePassword(password); err != nil {
+	if err := a.ValidatePassword(password); err != nil {
 		return nil, "", err
 	}
 	email = strings.TrimSpace(email)
@@ -553,15 +645,18 @@ func (a *AuthService) RegisterLocal(username, password, displayName, email, ip, 
 	if display == "" {
 		display = username
 	}
+	needsApproval := a.Cfg.RegistrationApprovalRequired()
 	u := &model.User{
-		ID:             platform.NewID("usr"),
-		Username:       username,
-		PasswordHash:   hash,
-		DisplayName:    display,
-		Email:          email,
-		Role:           model.RoleUser,
-		Enabled:        true,
-		SelfRegistered: true,
+		ID:              platform.NewID("usr"),
+		Username:        username,
+		PasswordHash:    hash,
+		DisplayName:     display,
+		Email:           email,
+		Role:            model.RoleUser,
+		Enabled:         !needsApproval,
+		SelfRegistered:  true,
+		Trusted:         false,
+		PendingApproval: needsApproval,
 	}
 	if err := a.Store.CreateUser(u); err != nil {
 		writeAudit(a.Store, "", username, "auth.register", username, "failure", ip, "")
@@ -569,6 +664,12 @@ func (a *AuthService) RegisterLocal(username, password, displayName, email, ip, 
 			return nil, "", model.ErrConflict("用户名已存在")
 		}
 		return nil, "", err
+	}
+	if needsApproval {
+		// Account is created but disabled until an administrator approves it;
+		// no session is issued.
+		writeAudit(a.Store, u.ID, u.Username, "auth.register", u.Username, "success", ip, "pending_approval")
+		return u, "", nil
 	}
 	token, err := a.createSession(u, ip, userAgent)
 	if err != nil {
@@ -615,7 +716,7 @@ func (a *AuthService) setupInitialAdmin(username, password, displayName, email, 
 	if err := ValidateUsername(username); err != nil {
 		return nil, "", err
 	}
-	if err := ValidatePassword(password); err != nil {
+	if err := a.ValidatePassword(password); err != nil {
 		return nil, "", err
 	}
 	email = strings.TrimSpace(email)
@@ -638,6 +739,7 @@ func (a *AuthService) setupInitialAdmin(username, password, displayName, email, 
 		Email:        email,
 		Role:         model.RoleAdmin,
 		Enabled:      true,
+		Trusted:      true,
 	}
 	if err := a.Store.CreateUser(u); err != nil {
 		writeAudit(a.Store, "", "system", "user.init_admin", username, "failure", ip, "")
@@ -662,6 +764,7 @@ func (a *AuthService) LoginLocal(ctx context.Context, username, password, ip, us
 	if !a.HasAdmin() {
 		return nil, "", model.ErrNoAdmin
 	}
+	a.ApplyRateLimits()
 	key := "local|" + ip + "|" + strings.ToLower(strings.TrimSpace(username))
 	ipKey := "local-ip|" + ip
 	if !a.Limiter.Allowed(key) || (a.IPLimiter != nil && !a.IPLimiter.Allowed(ipKey)) {
@@ -671,7 +774,7 @@ func (a *AuthService) LoginLocal(ctx context.Context, username, password, ip, us
 	if err != nil {
 		return nil, "", err
 	}
-	if u == nil || !u.Enabled || u.PasswordHash == "" || !VerifyPassword(u.PasswordHash, password) {
+	if u == nil || u.PasswordHash == "" || !VerifyPassword(u.PasswordHash, password) {
 		a.Limiter.Fail(key)
 		if a.IPLimiter != nil {
 			a.IPLimiter.Fail(ipKey)
@@ -679,6 +782,18 @@ func (a *AuthService) LoginLocal(ctx context.Context, username, password, ip, us
 		au, an := actorOf(u)
 		writeAudit(a.Store, au, an, "auth.login", username, "failure", ip, "invalid credentials")
 		return nil, "", model.ErrUnauthorized("用户名或密码错误")
+	}
+	if !u.Enabled {
+		a.Limiter.Fail(key)
+		if a.IPLimiter != nil {
+			a.IPLimiter.Fail(ipKey)
+		}
+		au, an := actorOf(u)
+		writeAudit(a.Store, au, an, "auth.login", username, "failure", ip, "account disabled or pending approval")
+		if u.PendingApproval {
+			return nil, "", model.NewError(http.StatusForbidden, model.CodeForbidden, "账号正在等待管理员审批，审批通过后方可登录")
+		}
+		return nil, "", model.NewError(http.StatusForbidden, model.CodeForbidden, "账号已被禁用，请联系管理员")
 	}
 	a.Limiter.Reset(key)
 	if a.IPLimiter != nil {
@@ -697,6 +812,7 @@ func (a *AuthService) LoginLDAP(ctx context.Context, username, password, ip, use
 	if !a.HasAdmin() {
 		return nil, "", model.ErrNoAdmin
 	}
+	a.ApplyRateLimits()
 	p, ok := a.provider("ldap")
 	if !ok {
 		return nil, "", model.ErrNotFound("LDAP 登录未启用")
@@ -823,11 +939,12 @@ func (a *AuthService) ExternalRedirectURI(providerName string) string {
 }
 
 func (a *AuthService) redirectURI(providerName string) string {
-	base := a.Cfg.Server.PublicURL
+	srv := a.Cfg.ServerSnapshot()
+	base := srv.PublicURL
 	if base == "" {
-		base = fmt.Sprintf("http://%s:%d", a.Cfg.Server.Host, a.Cfg.Server.Port)
-		if a.Cfg.Server.Host == "0.0.0.0" || a.Cfg.Server.Host == "" {
-			base = fmt.Sprintf("http://localhost:%d", a.Cfg.Server.Port)
+		base = fmt.Sprintf("http://%s:%d", srv.Host, srv.Port)
+		if srv.Host == "0.0.0.0" || srv.Host == "" {
+			base = fmt.Sprintf("http://localhost:%d", srv.Port)
 		}
 	}
 	return strings.TrimRight(base, "/") + "/api/v1/auth/callback/" + providerName
@@ -890,6 +1007,7 @@ func (a *AuthService) resolveExternalIdentity(provider string, ident *model.Auth
 		Email:       ident.Email,
 		Role:        model.RoleUser,
 		Enabled:     true,
+		Trusted:     false,
 	}
 	if err := a.Store.CreateUser(u); err != nil {
 		return nil, err
@@ -1001,7 +1119,7 @@ func (a *AuthService) Logout(raw string) {
 
 // ChangePassword verifies the current password and updates the hash.
 func (a *AuthService) ChangePassword(userID, current, newPassword string) error {
-	if err := ValidatePassword(newPassword); err != nil {
+	if err := a.ValidatePassword(newPassword); err != nil {
 		return err
 	}
 	u, err := a.Store.GetUser(userID)
@@ -1033,7 +1151,7 @@ func (a *AuthService) CreateAdmin(username, password, displayName, email string)
 	if err := ValidateUsername(username); err != nil {
 		return nil, err
 	}
-	if err := ValidatePassword(password); err != nil {
+	if err := a.ValidatePassword(password); err != nil {
 		return nil, err
 	}
 	existing, err := a.Store.GetUserByUsername(username)
@@ -1058,6 +1176,7 @@ func (a *AuthService) CreateAdmin(username, password, displayName, email string)
 		Email:        email,
 		Role:         model.RoleAdmin,
 		Enabled:      true,
+		Trusted:      true,
 	}
 	if err := a.Store.CreateUser(u); err != nil {
 		return nil, err

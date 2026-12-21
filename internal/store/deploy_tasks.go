@@ -180,3 +180,32 @@ func (s *Store) ListDeployTasks(f TaskFilter) ([]model.DeployTask, int, error) {
 	}
 	return out, total, rows.Err()
 }
+
+// CleanupDeployTasks removes terminal (success/failed) tasks older than
+// retentionDays and trims the total number of terminal tasks to maxKeep.
+// Queued/running tasks are never deleted. Zero values disable the check.
+func (s *Store) CleanupDeployTasks(retentionDays, maxKeep int) (int64, error) {
+	var total int64
+	if retentionDays > 0 {
+		cutoff := time.Now().UTC().Add(-time.Duration(retentionDays) * 24 * time.Hour)
+		res, err := s.DB.Exec(`DELETE FROM deploy_task WHERE status IN ('success','failed') AND unixepoch(COALESCE(NULLIF(finished_at,''), created_at), 'subsec') < unixepoch(?, 'subsec')`, timeStr(cutoff))
+		if err != nil {
+			return 0, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			total += n
+		}
+	}
+	if maxKeep > 0 {
+		res, err := s.DB.Exec(`DELETE FROM deploy_task WHERE status IN ('success','failed') AND id NOT IN (
+			SELECT id FROM deploy_task WHERE status IN ('success','failed')
+			ORDER BY unixepoch(COALESCE(NULLIF(finished_at,''), created_at), 'subsec') DESC, id DESC LIMIT ?)`, maxKeep)
+		if err != nil {
+			return total, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			total += n
+		}
+	}
+	return total, nil
+}

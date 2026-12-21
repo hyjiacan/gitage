@@ -12,20 +12,33 @@ import (
 
 func scanUser(scanner interface{ Scan(...any) error }) (*model.User, error) {
 	var u model.User
-	var enabled, selfRegistered int
+	var enabled, selfRegistered, trusted, pendingApproval, auditor int
 	var created, updated string
-	err := scanner.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &u.Email, &u.Role, &enabled, &selfRegistered, &created, &updated)
+	err := scanner.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &u.Email, &u.Role, &enabled, &selfRegistered, &trusted, &pendingApproval, &auditor, &created, &updated)
 	if err != nil {
 		return nil, err
 	}
 	u.Enabled = enabled != 0
 	u.SelfRegistered = selfRegistered != 0
+	u.Trusted = trusted != 0
+	u.PendingApproval = pendingApproval != 0
+	if u.Role != model.RoleAdmin && auditor != 0 {
+		u.Role = model.RoleAuditor
+	}
 	u.CreatedAt = parseTimeStr(created)
 	u.UpdatedAt = parseTimeStr(updated)
 	return &u, nil
 }
 
-const userCols = `id, username, password_hash, display_name, email, role, enabled, self_registered, created_at, updated_at`
+const userCols = `id, username, password_hash, display_name, email, role, enabled, self_registered, trusted, pending_approval, auditor, created_at, updated_at`
+
+// dbRole splits the model role into the legacy DB role column and the auditor flag.
+func dbRole(role string) (string, int) {
+	if role == model.RoleAuditor {
+		return model.RoleUser, 1
+	}
+	return role, 0
+}
 
 // CreateUser inserts a user.
 func (s *Store) CreateUser(u *model.User) error {
@@ -45,8 +58,17 @@ func (s *Store) CreateUser(u *model.User) error {
 	if u.SelfRegistered {
 		selfRegistered = 1
 	}
-	_, err := s.DB.Exec(`INSERT INTO admin_user (id, username, password_hash, display_name, email, role, enabled, self_registered, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-		u.ID, u.Username, u.PasswordHash, u.DisplayName, u.Email, u.Role, enabled, selfRegistered, timeStr(u.CreatedAt), timeStr(u.UpdatedAt))
+	trusted := 0
+	if u.Trusted {
+		trusted = 1
+	}
+	pendingApproval := 0
+	if u.PendingApproval {
+		pendingApproval = 1
+	}
+	roleCol, auditorCol := dbRole(u.Role)
+	_, err := s.DB.Exec(`INSERT INTO admin_user (id, username, password_hash, display_name, email, role, enabled, self_registered, trusted, pending_approval, auditor, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		u.ID, u.Username, u.PasswordHash, u.DisplayName, u.Email, roleCol, enabled, selfRegistered, trusted, pendingApproval, auditorCol, timeStr(u.CreatedAt), timeStr(u.UpdatedAt))
 	if err != nil && isUniqueErr(err) {
 		return fmt.Errorf("用户名已存在: %w", err)
 	}
@@ -98,12 +120,35 @@ func (s *Store) CountAdmins() (int, error) {
 
 // ListUsers lists users optionally filtered by keyword, with pagination.
 func (s *Store) ListUsers(q string, offset, limit int) ([]model.User, int, error) {
-	where := ""
+	return s.ListUsersFiltered(q, "", offset, limit)
+}
+
+// ListUsersFiltered lists users with optional keyword and status filters.
+// status may be "" (all), "pending" (awaiting approval), "enabled", "disabled",
+// "untrusted" or "trusted".
+func (s *Store) ListUsersFiltered(q, status string, offset, limit int) ([]model.User, int, error) {
+	conds := []string{}
 	args := []any{}
 	if strings.TrimSpace(q) != "" {
 		like := "%" + strings.TrimSpace(q) + "%"
-		where = ` WHERE username LIKE ? OR display_name LIKE ? OR email LIKE ?`
+		conds = append(conds, `(username LIKE ? OR display_name LIKE ? OR email LIKE ?)`)
 		args = append(args, like, like, like)
+	}
+	switch strings.TrimSpace(status) {
+	case "pending":
+		conds = append(conds, `pending_approval = 1`)
+	case "enabled":
+		conds = append(conds, `enabled = 1 AND pending_approval = 0`)
+	case "disabled":
+		conds = append(conds, `enabled = 0 AND pending_approval = 0`)
+	case "untrusted":
+		conds = append(conds, `trusted = 0`)
+	case "trusted":
+		conds = append(conds, `trusted = 1`)
+	}
+	where := ""
+	if len(conds) > 0 {
+		where = " WHERE " + strings.Join(conds, " AND ")
 	}
 	var total int
 	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM admin_user`+where, args...).Scan(&total); err != nil {
@@ -193,8 +238,17 @@ func (s *Store) UpdateUserIfKeepAdmin(u *model.User, requireOtherEnabledAdmin bo
 	if u.SelfRegistered {
 		selfRegistered = 1
 	}
-	q := `UPDATE admin_user SET username=?, password_hash=?, display_name=?, email=?, role=?, enabled=?, self_registered=?, updated_at=? WHERE id=?`
-	args := []any{u.Username, u.PasswordHash, u.DisplayName, u.Email, u.Role, enabled, selfRegistered, timeStr(u.UpdatedAt), u.ID}
+	trusted := 0
+	if u.Trusted {
+		trusted = 1
+	}
+	pendingApproval := 0
+	if u.PendingApproval {
+		pendingApproval = 1
+	}
+	roleCol, auditorCol := dbRole(u.Role)
+	q := `UPDATE admin_user SET username=?, password_hash=?, display_name=?, email=?, role=?, enabled=?, self_registered=?, trusted=?, pending_approval=?, auditor=?, updated_at=? WHERE id=?`
+	args := []any{u.Username, u.PasswordHash, u.DisplayName, u.Email, roleCol, enabled, selfRegistered, trusted, pendingApproval, auditorCol, timeStr(u.UpdatedAt), u.ID}
 	if requireOtherEnabledAdmin {
 		q += ` AND (SELECT COUNT(*) FROM admin_user WHERE role='admin' AND enabled=1 AND id <> ?) >= 1`
 		args = append(args, u.ID)
@@ -232,6 +286,35 @@ func (s *Store) DeleteUserIfNotLastAdmin(id string) (bool, error) {
 func (s *Store) UpdatePasswordHash(id, hash string) error {
 	_, err := s.DB.Exec(`UPDATE admin_user SET password_hash=?, updated_at=? WHERE id=?`, hash, nowStr(), id)
 	return err
+}
+
+// ListUserOptions searches active users for authorization pickers (limited).
+func (s *Store) ListUserOptions(q string, limit int) ([]model.User, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+	conds := []string{`pending_approval = 0`}
+	args := []any{}
+	if strings.TrimSpace(q) != "" {
+		like := "%" + strings.TrimSpace(q) + "%"
+		conds = append(conds, `(username LIKE ? OR display_name LIKE ?)`)
+		args = append(args, like, like)
+	}
+	args = append(args, limit)
+	rows, err := s.DB.Query(`SELECT `+userCols+` FROM admin_user WHERE `+strings.Join(conds, " AND ")+` ORDER BY username COLLATE NOCASE ASC LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.User
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *u)
+	}
+	return out, rows.Err()
 }
 
 // ClearOwnerReferences nulls out owner_user_id references when a user is deleted (handled by FK SET NULL too).

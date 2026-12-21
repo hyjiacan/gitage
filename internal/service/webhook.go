@@ -99,6 +99,14 @@ func (w *WebhookService) Handle(ctx context.Context, headers http.Header, rawQue
 			ignoreMsg = "repository binding disabled"
 			continue
 		}
+		if !b.AutoDeploy {
+			ignoreMsg = "auto deploy disabled"
+			continue
+		}
+		if cred, cerr := w.Store.GetCredential(b.CredentialID); cerr != nil || cred == nil || !cred.Enabled {
+			ignoreMsg = "platform credential disabled"
+			continue
+		}
 		// Branch/tag matching against binding.
 		var branch, tag string
 		switch kind {
@@ -413,8 +421,11 @@ func (w *WebhookService) fetchConfig(ctx context.Context, b *model.RepositoryBin
 			return &cfg
 		}
 	}
-	// Default config: leave Branch empty so the binding's branch governs deployment.
-	return &model.BranchConfig{}
+	// Default config template from runtime settings: leave Branch empty so the
+	// binding's branch governs deployment.
+	cfg := w.Cfg.DefaultBranchConfig()
+	cfg.Branch = ""
+	return &cfg
 }
 
 func toSlice(v any) []any {

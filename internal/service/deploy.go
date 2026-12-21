@@ -36,6 +36,11 @@ type DeployService struct {
 	mu          sync.Mutex
 	activeRepos map[string]int
 	running     int
+
+	// NotifyAllowLoopbackForTest relaxes loopback SSRF blocking (tests only).
+	NotifyAllowLoopbackForTest bool
+	// NotifyRetryBaseDelay overrides the notification retry backoff (tests only).
+	NotifyRetryBaseDelay time.Duration
 }
 
 func NewDeployService(st *store.Store, cfg *platform.Config, box *platform.SecretBox, log *platform.Logger, git *platform.GitRunner, content *ContentService, ps *PlatformService, locks *PublishLocks) *DeployService {
@@ -119,7 +124,7 @@ func (d *DeployService) schedule() {
 			active[k] = v
 		}
 		d.mu.Unlock()
-		if running >= d.Cfg.Deploy.MaxConcurrent {
+		if running >= d.Cfg.DeployMaxConcurrent() {
 			return
 		}
 		tasks, err := d.Store.ListQueuedTasks()
@@ -135,7 +140,7 @@ func (d *DeployService) schedule() {
 				return
 			}
 			d.mu.Lock()
-			if d.running >= d.Cfg.Deploy.MaxConcurrent {
+			if d.running >= d.Cfg.DeployMaxConcurrent() {
 				d.mu.Unlock()
 				return
 			}
@@ -243,6 +248,7 @@ func (d *DeployService) failTask(task *model.DeployTask, secret string, err erro
 	if d.Log != nil {
 		d.Log.Error("部署失败", "task", task.ID, "repo", task.Owner+"/"+task.Repo, "error", msg)
 	}
+	d.notifyDeployFailure(*task, msg)
 }
 
 func (d *DeployService) execute(task model.DeployTask) {
@@ -251,9 +257,17 @@ func (d *DeployService) execute(task model.DeployTask) {
 		d.failTask(&task, "", errors.New("repository binding not found"))
 		return
 	}
+	if !binding.Enabled {
+		d.failTask(&task, "", errors.New("repository binding is disabled"))
+		return
+	}
 	cred, err := d.Store.GetCredential(binding.CredentialID)
 	if err != nil || cred == nil {
 		d.failTask(&task, "", errors.New("platform credential not found"))
+		return
+	}
+	if !cred.Enabled {
+		d.failTask(&task, "", errors.New("platform credential is disabled"))
 		return
 	}
 	secret, err := d.Platform.CredentialPlainSecret(cred)
@@ -332,7 +346,11 @@ func (d *DeployService) buildStaging(ctx context.Context, task model.DeployTask,
 	if raw, err := os.ReadFile(filepath.Join(worktree, "gitage.config.json")); err == nil {
 		if parsed, perr := ParseBranchConfig(raw); perr == nil {
 			cfg = parsed
+		} else {
+			cfg = d.Cfg.DefaultBranchConfig()
 		}
+	} else {
+		cfg = d.Cfg.DefaultBranchConfig()
 	}
 	if err := os.RemoveAll(staging); err != nil {
 		return "", err
@@ -423,11 +441,16 @@ func (d *DeployService) publish(staging, target, owner, repo, branchKey string) 
 
 // TriggerManual creates a manual deploy task for a binding.
 func (d *DeployService) TriggerManual(actor *model.User, ip string, b *model.RepositoryBinding) (*model.DeployTask, error) {
-	if !canUsePlatformFeatures(actor) {
-		return nil, model.ErrForbidden("自助注册账号需管理员审批/提升为管理员后方可使用平台凭据、仓库绑定与手动部署功能")
+	if err := CheckPlatformAccess(d.Cfg, actor); err != nil {
+		return nil, err
 	}
 	if !b.Enabled {
 		return nil, model.ErrConflict("仓库绑定已禁用")
+	}
+	if cred, err := d.Store.GetCredential(b.CredentialID); err != nil {
+		return nil, err
+	} else if cred != nil && !cred.Enabled {
+		return nil, model.ErrConflict("平台凭据已被管理员禁用，无法部署")
 	}
 	var push map[string]any
 	pushPath := filepath.Join(d.Cfg.Paths.ProjectRoot, b.Owner, b.Repo, b.BranchKey, "gitage.push.json")
@@ -507,8 +530,8 @@ func (d *DeployService) TriggerManual(actor *model.User, ip string, b *model.Rep
 
 // RetryTask retries a failed task; restrictOwnerID limits to a user's own bindings (admin passes "").
 func (d *DeployService) RetryTask(actor *model.User, ip, taskID, restrictOwnerID string) (*model.DeployTask, error) {
-	if !canUsePlatformFeatures(actor) {
-		return nil, model.ErrForbidden("自助注册账号需管理员审批/提升为管理员后方可使用平台凭据、仓库绑定与手动部署功能")
+	if err := CheckPlatformAccess(d.Cfg, actor); err != nil {
+		return nil, err
 	}
 	task, err := d.Store.GetDeployTask(taskID)
 	if err != nil {

@@ -24,8 +24,8 @@
         <ul class="search-results">
           <li v-for="item in results" :key="item.path">
             <button type="button" class="search-result" :title="item.path" @click="choose(item)">
-              <span class="result-name">{{ item.name }}</span>
-              <span class="result-path faint mono-text">{{ item.path }}</span>
+              <span class="result-name" :title="item.name">{{ item.name }}</span>
+              <span class="result-path faint mono-text" :title="item.path">{{ item.path }}</span>
             </button>
           </li>
         </ul>
@@ -163,6 +163,8 @@ defineExpose({ clear: resetState })
 }
 .search-panel {
   margin-top: 6px;
+  max-width: 100%;
+  min-width: 0;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);

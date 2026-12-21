@@ -86,3 +86,34 @@ func (s *Store) DeleteExpiredSessions() error {
 	_, err := s.DB.Exec(`DELETE FROM session WHERE COALESCE(unixepoch(expires_at, 'subsec'), 0) <= unixepoch(?, 'subsec')`, nowStr())
 	return err
 }
+
+// ListAllSessions lists active sessions across all users (optionally filtered
+// by userID), newest first, with joined username/display name.
+func (s *Store) ListAllSessions(userID string) ([]model.Session, error) {
+	q := `SELECT s.id_hash, s.user_id, s.expires_at, s.created_at, s.user_agent, s.ip, COALESCE(u.username,''), COALESCE(u.display_name,'')
+		FROM session s LEFT JOIN admin_user u ON u.id = s.user_id
+		WHERE unixepoch(s.expires_at, 'subsec') > unixepoch(?, 'subsec')`
+	args := []any{nowStr()}
+	if userID != "" {
+		q += ` AND s.user_id = ?`
+		args = append(args, userID)
+	}
+	q += ` ORDER BY unixepoch(s.created_at, 'subsec') DESC`
+	rows, err := s.DB.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.Session
+	for rows.Next() {
+		var sess model.Session
+		var expires, created string
+		if err := rows.Scan(&sess.IDHash, &sess.UserID, &expires, &created, &sess.UserAgent, &sess.IP, &sess.Username, &sess.DisplayName); err != nil {
+			return nil, err
+		}
+		sess.ExpiresAt = parseTimeStr(expires)
+		sess.CreatedAt = parseTimeStr(created)
+		out = append(out, sess)
+	}
+	return out, rows.Err()
+}

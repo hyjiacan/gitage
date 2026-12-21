@@ -49,7 +49,7 @@
           <template v-if="pageMode === 'register'">
             <el-form-item label="密码">
               <el-input v-model="password" type="password" show-password autocomplete="new-password" placeholder="请输入密码" />
-              <div class="faint field-hint">密码长度至少 8 位</div>
+              <div class="faint field-hint">密码需满足管理员配置的密码策略（默认至少 8 位）</div>
             </el-form-item>
             <el-form-item label="确认密码">
               <el-input
@@ -172,19 +172,26 @@ async function submitRegister() {
     return
   }
   if (password.value.length < 8) {
-    errorMsg.value = '密码长度至少 8 位'
+    errorMsg.value = '密码长度至少 8 位（具体以管理员配置的密码策略为准）'
     return
   }
   if (password.value !== confirmPassword.value) {
     errorMsg.value = '两次输入的密码不一致'
     return
   }
-  await auth.register({
+  const res = await auth.register({
     username: name,
     password: password.value,
     displayName: displayName.value.trim(),
     email: email.value.trim(),
   })
+  if (res.pendingApproval) {
+    ElMessage.success('注册成功，账号正在等待管理员审批，审批通过后方可登录')
+    pageMode.value = 'login'
+    password.value = ''
+    confirmPassword.value = ''
+    return
+  }
   ElMessage.success('注册成功，已自动登录')
   router.replace('/manage/profile')
 }

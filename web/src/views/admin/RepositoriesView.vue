@@ -5,7 +5,11 @@
         <h1 class="page-title">{{ scope === 'admin' ? '全部仓库绑定' : '我的仓库' }}</h1>
         <p class="page-subtitle">仓库与分支绑定、Webhook 注册（每仓库自动生成 Secret）、只读查看 gitage.config.json 与手动部署。</p>
       </div>
-      <el-button type="primary" @click="openCreate">新增仓库绑定</el-button>
+      <el-button v-if="canMutate" type="primary" @click="openCreate">新增仓库绑定</el-button>
+    </div>
+
+    <div v-if="blockedReason" class="warning-alert" role="status">
+      <span>{{ blockedReason }}</span>
     </div>
 
     <div v-if="error" class="error-alert">
@@ -14,26 +18,26 @@
     </div>
 
     <div v-if="loading" class="loading-block">正在加载仓库绑定…</div>
-    <EmptyState v-else-if="items.length === 0" title="还没有仓库绑定" description="先创建平台凭据，再绑定仓库并注册 Webhook。">
-      <el-button type="primary" @click="openCreate">新增仓库绑定</el-button>
+    <EmptyState v-else-if="items.length === 0" title="还没有仓库绑定" :description="canMutate ? '先创建平台凭据，再绑定仓库并注册 Webhook。' : blockedReason || '当前账号没有可见的仓库绑定。'">
+      <el-button v-if="canMutate" type="primary" @click="openCreate">新增仓库绑定</el-button>
     </EmptyState>
     <div v-else class="table-wrap">
       <el-table :data="items" style="width: 100%">
-        <el-table-column label="仓库" min-width="180">
+        <el-table-column label="仓库" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">
             <span class="mono-text">{{ row.owner }}/{{ row.repo }}</span>
           </template>
         </el-table-column>
         <el-table-column label="分支" min-width="130">
           <template #default="{ row }">
-            <span class="mono-text">{{ row.branch }}</span>
-            <div v-if="row.branchKey !== row.branch" class="faint mono-text">路径：{{ row.branchKey }}</div>
+            <span class="mono-text branch-cell" :title="row.branch">{{ row.branch }}</span>
+            <div v-if="row.branchKey !== row.branch" class="faint mono-text branch-cell" :title="row.branchKey">路径：{{ row.branchKey }}</div>
           </template>
         </el-table-column>
         <el-table-column label="凭据" min-width="160">
           <template #default="{ row }">
-            <div>{{ row.credentialName || row.credentialId }}</div>
-            <div class="faint">{{ row.platform }}</div>
+            <div class="cell-ellipsis" :title="row.credentialName || row.credentialId">{{ row.credentialName || row.credentialId }}</div>
+            <div class="faint">{{ row.platform }}<span v-if="row.credentialEnabled === false"> · 凭据已禁用</span></div>
           </template>
         </el-table-column>
         <el-table-column label="Hook" min-width="180">
@@ -45,24 +49,37 @@
             <span v-else class="status-pill"><span class="dot"></span>未注册</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="scope === 'admin'" label="归属" width="100">
-          <template #default="{ row }">{{ row.ownerUserId ? '用户创建' : '系统' }}</template>
+        <el-table-column label="可见性" width="120">
+          <template #default="{ row }">
+            <span class="badge" :class="visibilityBadge(row.visibility)" :title="visibilityHint(row.visibility)">{{ visibilityLabel(row.visibility) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="自动部署" width="90">
+          <template #default="{ row }">
+            <span v-if="row.autoDeploy" class="badge badge-7d">开启</span>
+            <span v-else class="badge badge-muted">关闭</span>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="scope === 'admin'" label="归属" width="110" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.ownerUsername || (row.ownerUserId ? '用户创建' : '系统') }}</template>
         </el-table-column>
         <el-table-column label="状态" width="90">
           <template #default="{ row }">
-            <span v-if="row.enabled" class="badge badge-7d">启用</span>
-            <span v-else class="badge" style="background: var(--surface-muted); color: var(--text-muted)">禁用</span>
+            <span v-if="row.enabled && row.credentialEnabled !== false" class="badge badge-7d">启用</span>
+            <span v-else class="badge badge-muted">{{ row.enabled ? '凭据禁用' : '禁用' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="330" fixed="right">
+        <el-table-column label="操作" width="380" fixed="right">
           <template #default="{ row }">
             <div class="actions-row">
-              <el-button size="small" :loading="busyId === row.id" @click="onRegisterHook(row)">{{ row.webhookId ? '更新 Hook' : '注册 Hook' }}</el-button>
-              <el-button v-if="row.webhookId" size="small" :disabled="busyId === row.id" @click="onDeleteHook(row)">删除 Hook</el-button>
+              <el-button size="small" :disabled="!canMutate || row.credentialEnabled === false" :loading="busyId === row.id" @click="onRegisterHook(row)">{{ row.webhookId ? '更新 Hook' : '注册 Hook' }}</el-button>
+              <el-button v-if="row.webhookId && canMutate" size="small" :disabled="busyId === row.id" @click="onDeleteHook(row)">删除 Hook</el-button>
               <el-button size="small" @click="onViewConfig(row)">查看配置</el-button>
-              <el-button size="small" type="primary" plain :disabled="!row.enabled" @click="onDeploy(row)">手动部署</el-button>
-              <el-button size="small" @click="openEdit(row)">编辑</el-button>
-              <el-button size="small" type="danger" link @click="openUnlink(row)">解绑</el-button>
+              <el-button v-if="canManageVisibility(row)" size="small" @click="openVisibility(row)">可见性</el-button>
+              <el-button size="small" type="primary" plain :disabled="!canMutate || !row.enabled || row.credentialEnabled === false" @click="onDeploy(row)">手动部署</el-button>
+              <el-button v-if="canMutate" size="small" @click="openEdit(row)">编辑</el-button>
+              <el-button v-if="scope === 'admin' && auth.canWriteAdmin" size="small" @click="openTransfer(row)">转移</el-button>
+              <el-button v-if="canMutate" size="small" type="danger" link @click="openUnlink(row)">解绑</el-button>
             </div>
           </template>
         </el-table-column>
@@ -199,6 +216,18 @@
           </el-form-item>
         </template>
 
+        <el-form-item label="内容可见性">
+          <el-select v-model="createForm.visibility" style="width: 100%">
+            <el-option label="公开（所有人）" value="public" />
+            <el-option label="任意登录用户" value="logged_in" />
+            <el-option label="仅所有者、管理员与授权用户" value="restricted" />
+            <el-option label="仅管理员" value="admin_only" />
+          </el-select>
+          <div class="faint source-hint">创建后所有者可在「可见性」中维护授权用户列表。</div>
+        </el-form-item>
+        <el-form-item>
+          <el-checkbox v-model="createForm.autoDeploy">启用自动部署（Webhook 推送时自动部署）</el-checkbox>
+        </el-form-item>
         <el-form-item>
           <el-checkbox v-model="createForm.registerHook">保存后立即在平台幂等注册 Webhook</el-checkbox>
         </el-form-item>
@@ -210,7 +239,7 @@
     </el-dialog>
 
     <!-- Edit dialog -->
-    <el-dialog v-model="editOpen" title="编辑仓库绑定" width="480px">
+    <el-dialog v-model="editOpen" title="编辑仓库绑定" width="min(480px, 94vw)">
       <el-form label-position="top" @submit.prevent>
         <el-form-item label="平台凭据">
           <el-select v-model="editForm.credentialId" style="width: 100%">
@@ -223,6 +252,17 @@
         <el-form-item>
           <el-checkbox v-model="editForm.enabled">启用该仓库绑定（禁用后 Webhook 不会入队）</el-checkbox>
         </el-form-item>
+        <el-form-item>
+          <el-checkbox v-model="editForm.autoDeploy">启用自动部署（关闭后仅允许手动部署，Webhook 推送被忽略）</el-checkbox>
+        </el-form-item>
+        <el-form-item label="内容可见性">
+          <el-select v-model="editForm.visibility" style="width: 100%">
+            <el-option label="公开（所有人）" value="public" />
+            <el-option label="任意登录用户" value="logged_in" />
+            <el-option label="仅所有者、管理员与授权用户" value="restricted" />
+            <el-option label="仅管理员" value="admin_only" />
+          </el-select>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="editOpen = false">取消</el-button>
@@ -231,7 +271,7 @@
     </el-dialog>
 
     <!-- Unlink dialog -->
-    <el-dialog v-model="unlinkOpen" title="解绑仓库" width="460px">
+    <el-dialog v-model="unlinkOpen" title="解绑仓库" width="min(460px, 94vw)">
       <p>确认解绑 <span class="mono-text">{{ unlinkTarget?.owner }}/{{ unlinkTarget?.repo }}@{{ unlinkTarget?.branch }}</span>？</p>
       <p class="faint">解绑会删除本地绑定与关联部署任务记录，已部署的静态内容仍保留在 projects 目录中。</p>
       <el-checkbox v-model="unlinkDeleteHook" :disabled="!unlinkTarget?.webhookId">同时删除平台侧的 Webhook</el-checkbox>
@@ -242,7 +282,7 @@
     </el-dialog>
 
     <!-- Config dialog -->
-    <el-dialog v-model="configOpen" title="gitage.config.json（只读）" width="640px">
+    <el-dialog v-model="configOpen" title="gitage.config.json（只读）" width="min(640px, 94vw)">
       <div v-if="configLoading" class="loading-block">加载中…</div>
       <template v-else>
         <p class="hint">来源：{{ configSourceLabel }}。该文件在仓库根目录维护，控制台不提供在线编辑。</p>
@@ -254,7 +294,7 @@
     </el-dialog>
 
     <!-- One-time secret dialog -->
-    <el-dialog v-model="secretOpen" title="Webhook Secret" width="560px">
+    <el-dialog v-model="secretOpen" title="Webhook Secret" width="min(560px, 94vw)">
       <div class="secret-once">
         <strong>请立即保存该 Secret。</strong>它只在本次响应中显示一次，平台 Hook 已自动写入该 Secret；若丢失可再次点击「更新 Hook」重新生成。
         <div style="margin-top: 8px"><code>{{ secretValue }}</code></div>
@@ -264,15 +304,45 @@
         <el-button type="primary" @click="secretOpen = false">我已保存</el-button>
       </template>
     </el-dialog>
+
+    <!-- Transfer dialog (admin) -->
+    <el-dialog v-model="transferOpen" title="转移仓库归属" width="min(460px, 94vw)">
+      <p>将 <span class="mono-text">{{ transferTarget?.owner }}/{{ transferTarget?.repo }}@{{ transferTarget?.branch }}</span> 转移给其他用户，现有部署记录保持不变。</p>
+      <el-select
+        v-model="transferUsername"
+        filterable
+        remote
+        :remote-method="searchTransferUsers"
+        :loading="transferSearching"
+        placeholder="按用户名搜索目标用户"
+        style="width: 100%"
+      >
+        <el-option v-for="u in transferOptions" :key="u.id" :label="`${u.username}${u.displayName ? `（${u.displayName}）` : ''}`" :value="u.username" />
+      </el-select>
+      <template #footer>
+        <el-button @click="transferOpen = false">取消</el-button>
+        <el-button type="primary" :loading="saving" :disabled="!transferUsername" @click="submitTransfer">确认转移</el-button>
+      </template>
+    </el-dialog>
+
+    <VisibilityDialog
+      v-if="visibilityTarget"
+      v-model="visibilityOpen"
+      :scope="scope"
+      :binding-id="visibilityTarget.id"
+      :binding-title="`${visibilityTarget.owner}/${visibilityTarget.repo}@${visibilityTarget.branch}`"
+      @saved="load"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import type { Binding, Credential, CredentialBranch, CredentialRepo } from '@/types'
+import type { Binding, Credential, CredentialBranch, CredentialRepo, UserOption, Visibility } from '@/types'
 import type { Scope } from '@/api'
 import {
+  adminTransferBinding,
   createBinding,
   deleteBinding,
   deleteHook,
@@ -283,12 +353,49 @@ import {
   listCredentialRepos,
   listCredentials,
   registerHook,
+  searchUsers,
   updateBinding,
 } from '@/api'
 import { errorMessage } from '@/api/client'
 import EmptyState from '@/components/EmptyState.vue'
+import VisibilityDialog from '@/components/VisibilityDialog.vue'
+import { useAuthStore } from '@/stores/auth'
+import { useMetaStore } from '@/stores/meta'
 
 const props = defineProps<{ scope: Scope }>()
+const auth = useAuthStore()
+const meta = useMetaStore()
+
+const blockedReason = computed(() => {
+  if (auth.isAuditor) return '只读审计员仅可查看，不能创建、修改、解绑或部署仓库绑定。'
+  if (props.scope === 'admin') return ''
+  if (!meta.userFeaturesEnabled && !auth.isAdmin) return '管理员已关闭平台功能，非管理员暂不可创建凭据、仓库绑定或手动部署。'
+  if (auth.user && auth.user.role === 'user' && !auth.user.trusted) return '当前账号未获得平台功能权限（可信用户），请联系管理员授权。'
+  return ''
+})
+const canMutate = computed(() => !blockedReason.value)
+
+function visibilityLabel(v: string): string {
+  return { public: '公开', logged_in: '登录可见', restricted: '指定用户', admin_only: '仅管理员' }[v] || v || '公开'
+}
+function visibilityHint(v: string): string {
+  return {
+    public: '任何访客均可查看',
+    logged_in: '任意登录用户可查看',
+    restricted: '仅所有者、管理员与授权用户可查看',
+    admin_only: '仅管理员可查看',
+  }[v] || ''
+}
+function visibilityBadge(v: string): string {
+  if (v === 'public') return 'badge-7d'
+  if (v === 'admin_only') return 'badge-24h'
+  return 'badge-muted'
+}
+function canManageVisibility(row: Binding): boolean {
+  if (auth.isAuditor) return false
+  if (auth.isAdmin) return true
+  return !!auth.user && row.ownerUserId === auth.user.id
+}
 
 const items = ref<Binding[]>([])
 const credentials = ref<Credential[]>([])
@@ -305,6 +412,8 @@ const createForm = reactive({
   repo: '',
   branch: 'master',
   registerHook: true,
+  visibility: 'public' as Visibility,
+  autoDeploy: true,
 })
 
 const selectedRepoFullName = ref('')
@@ -360,7 +469,16 @@ function filterRepos(query: string) {
 
 const editOpen = ref(false)
 const editId = ref('')
-const editForm = reactive({ credentialId: '', branch: '', enabled: true })
+const editForm = reactive({ credentialId: '', branch: '', enabled: true, autoDeploy: true, visibility: 'public' as Visibility })
+
+const visibilityOpen = ref(false)
+const visibilityTarget = ref<Binding | null>(null)
+
+const transferOpen = ref(false)
+const transferTarget = ref<Binding | null>(null)
+const transferUsername = ref('')
+const transferOptions = ref<UserOption[]>([])
+const transferSearching = ref(false)
 
 const unlinkOpen = ref(false)
 const unlinkTarget = ref<Binding | null>(null)
@@ -432,6 +550,8 @@ function openCreate() {
   createForm.repo = ''
   createForm.branch = 'master'
   createForm.registerHook = true
+  createForm.visibility = 'public'
+  createForm.autoDeploy = meta.info.features?.deployAutoDefault !== false
   createOpen.value = true
   if (createForm.credentialId) loadRepos()
 }
@@ -598,6 +718,8 @@ async function submitCreate() {
       repo: createForm.repo.trim(),
       branch: createForm.branch.trim(),
       registerHook: createForm.registerHook,
+      visibility: createForm.visibility,
+      autoDeploy: createForm.autoDeploy,
     })
     createOpen.value = false
     if (res.webhookSecret) {
@@ -620,6 +742,8 @@ function openEdit(row: Binding) {
   editForm.credentialId = row.credentialId
   editForm.branch = row.branch
   editForm.enabled = row.enabled
+  editForm.autoDeploy = row.autoDeploy !== false
+  editForm.visibility = row.visibility || 'public'
   editOpen.value = true
 }
 
@@ -630,6 +754,8 @@ async function submitEdit() {
       credentialId: editForm.credentialId,
       branch: editForm.branch.trim(),
       enabled: editForm.enabled,
+      autoDeploy: editForm.autoDeploy,
+      visibility: editForm.visibility,
     })
     editOpen.value = false
     ElMessage.success('仓库绑定已更新')
@@ -728,7 +854,51 @@ async function submitUnlink() {
   }
 }
 
-onMounted(load)
+function openVisibility(row: Binding) {
+  visibilityTarget.value = row
+  visibilityOpen.value = true
+}
+
+async function searchTransferUsers(q: string) {
+  const keyword = (q || '').trim()
+  if (!keyword) return
+  transferSearching.value = true
+  try {
+    const res = await searchUsers(keyword)
+    transferOptions.value = res.items
+  } catch {
+    transferOptions.value = []
+  } finally {
+    transferSearching.value = false
+  }
+}
+
+function openTransfer(row: Binding) {
+  transferTarget.value = row
+  transferUsername.value = ''
+  transferOptions.value = row.ownerUsername ? [{ id: row.ownerUserId, username: row.ownerUsername, displayName: '' }] : []
+  transferOpen.value = true
+}
+
+async function submitTransfer() {
+  if (!transferTarget.value || !transferUsername.value.trim()) return
+  saving.value = true
+  try {
+    await adminTransferBinding(transferTarget.value.id, { username: transferUsername.value.trim() })
+    transferOpen.value = false
+    ElMessage.success('仓库归属已转移')
+    await load()
+  } catch (e) {
+    ElMessage.error(errorMessage(e))
+  } finally {
+    saving.value = false
+  }
+}
+
+onMounted(() => {
+  meta.load().catch(() => undefined)
+  load()
+})
 watch(() => props.scope, load)
 
 watch(
@@ -801,6 +971,17 @@ watch(
 }
 .branch-option-default {
   margin-left: 6px;
+}
+.badge-muted {
+  background: var(--surface-muted);
+  color: var(--text-muted);
+}
+.branch-cell,
+.cell-ellipsis {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>
 

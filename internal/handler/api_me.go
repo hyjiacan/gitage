@@ -42,6 +42,8 @@ func (h *Handler) registerMeRoutes(g *gin.RouterGroup) {
 	g.DELETE("/repositories/:id/hook", h.bindingDeleteHook)
 	g.POST("/repositories/:id/deploy", h.bindingDeploy)
 	g.GET("/repositories/:id/config", h.bindingConfig(false))
+	g.GET("/repositories/:id/visibility", h.bindingVisibilityGet(false))
+	g.PUT("/repositories/:id/visibility", h.bindingVisibilityPut(false))
 
 	g.GET("/deploy-tasks", h.taskList(false))
 	g.POST("/deploy-tasks/:id/retry", h.taskRetry(false))
@@ -306,6 +308,51 @@ func (h *Handler) credentialBranches(c *gin.Context) {
 		items = []model.CredentialBranch{}
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items), "truncated": truncated})
+}
+
+// ---- Shared binding visibility handlers ----
+
+func (h *Handler) bindingVisibilityGet(all bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		u := currentUser(c)
+		view, err := h.Platform.GetBindingVisibility(u, c.Param("id"))
+		if err != nil {
+			respondError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, view)
+	}
+}
+
+func (h *Handler) bindingVisibilityPut(all bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		u := currentUser(c)
+		var req struct {
+			Visibility string    `json:"visibility"`
+			UserIDs    *[]string `json:"userIds"`
+			Usernames  *[]string `json:"usernames"`
+		}
+		if err := bindJSON(c, &req); err != nil {
+			respondError(c, err)
+			return
+		}
+		var userIDs, usernames []string
+		replaceUsers := false
+		if req.UserIDs != nil {
+			userIDs = *req.UserIDs
+			replaceUsers = true
+		}
+		if req.Usernames != nil {
+			usernames = *req.Usernames
+			replaceUsers = true
+		}
+		view, err := h.Platform.SetBindingVisibility(u, clientIP(c), c.Param("id"), req.Visibility, userIDs, usernames, replaceUsers)
+		if err != nil {
+			respondError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, view)
+	}
 }
 
 // ---- Shared binding handlers ----

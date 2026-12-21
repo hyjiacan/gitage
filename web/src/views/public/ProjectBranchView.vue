@@ -2,10 +2,20 @@
   <div class="branch-page">
     <DeployBanner :status="deployStatus" />
 
-    <div v-if="error" class="page-container">
+    <div v-if="error || forbidden || unauthorized" class="page-container">
       <div v-if="notFound" class="not-found-block">
         <EmptyState title="项目或分支不存在" description="该仓库分支尚未部署，或地址中的 owner/repo/分支名有误。">
           <router-link to="/projects/">返回项目列表</router-link>
+        </EmptyState>
+      </div>
+      <div v-else-if="forbidden" class="not-found-block">
+        <EmptyState title="无权访问该仓库" description="该仓库分支可能为私有、仅限登录用户或仅限授权用户访问。如需访问请联系仓库所有者或管理员授权。">
+          <a href="/manage/login">切换到有权限的账号登录</a>
+        </EmptyState>
+      </div>
+      <div v-else-if="unauthorized" class="not-found-block">
+        <EmptyState title="请先登录后访问内容" description="站点当前要求登录后才能查看已发布的内容。">
+          <a href="/manage/login">前往登录</a>
         </EmptyState>
       </div>
       <div v-else class="error-alert">
@@ -14,28 +24,29 @@
       </div>
     </div>
 
-    <div v-else-if="loading && !overview" class="loading-block">正在加载项目…</div>
+    <div v-else-if="loading && !overview && !error && !forbidden && !unauthorized" class="loading-block">正在加载项目…</div>
 
     <template v-if="overview">
       <!-- Branch header -->
       <div class="branch-bar">
         <div class="branch-bar-inner">
           <div class="branch-ident">
-            <router-link class="repo-name" :to="`/projects/${encodeURIComponent(owner)}`">{{ owner }}</router-link>
+            <router-link class="repo-name" :to="`/projects/${encodeURIComponent(owner)}`" :title="owner">{{ owner }}</router-link>
             <span class="sep">/</span>
-            <span class="repo-name strong">{{ repo }}</span>
-            <span class="branch-tag mono-text">{{ overview.branch }}</span>
+            <span class="repo-name strong" :title="repo">{{ repo }}</span>
+            <span class="branch-tag mono-text" :title="overview.branch">{{ overview.branch }}</span>
             <a v-if="overview.branchUrl || overview.repoUrl" class="external-link" :href="overview.branchUrl || overview.repoUrl" target="_blank" rel="noopener noreferrer">源码仓库 ↗</a>
           </div>
           <div class="branch-meta">
             <template v-if="latestCommit">
               <span class="commit-msg" :title="latestCommit.message">{{ latestCommit.message }}</span>
-              <span class="faint">· {{ latestCommit.author }} ·</span>
+              <span class="faint commit-author" :title="latestCommit.author">· {{ latestCommit.author }} ·</span>
             </template>
             <RelativeTime :date="overview.updatedAt" />
             <router-link v-if="mode === 'explorer'" class="el-button el-button--small" :to="publicProjectPath(owner, repo, branchKey)">文档首页</router-link>
             <router-link v-else class="el-button el-button--small" :to="publicProjectPath(owner, repo, branchKey) + '?view=dir'">目录浏览</router-link>
             <el-button size="small" @click="openRecent">最近更新</el-button>
+            <el-button v-if="manageableBinding" size="small" @click="visibilityOpen = true">仓库设置</el-button>
           </div>
         </div>
       </div>
@@ -64,21 +75,21 @@
         <main class="doc-main" :class="{ expanded }">
           <div class="doc-file-head">
             <div class="doc-file-title">
-              <h1 class="page-title">{{ file?.name || currentPath }}</h1>
+              <h1 class="page-title" :title="file?.name || currentPath">{{ file?.name || currentPath }}</h1>
               <div class="doc-file-sub faint">
-                <span class="mono-text">{{ currentPath }}</span>
+                <span class="mono-text current-path-text" :title="currentPath">{{ currentPath }}</span>
                 <template v-if="file?.meta?.date">
                   <span>·</span>
                   <RelativeTime :date="file.meta.date" />
                   <UpdateBadge :date="file.meta.date" />
-                  <span class="commit-inline">{{ file.meta.message }}</span>
+                  <span class="commit-inline" :title="file.meta.message">{{ file.meta.message }}</span>
                 </template>
               </div>
             </div>
             <div class="doc-file-actions">
               <router-link v-if="!docLayout" class="el-button el-button--small" :to="parentDirLink">返回目录</router-link>
               <a v-if="currentEditUrl" class="el-button el-button--small" :href="currentEditUrl" target="_blank" rel="noopener noreferrer">在 Git 平台编辑</a>
-              <a class="el-button el-button--small" :href="currentDownloadUrl">下载</a>
+              <a v-if="allowDownload" class="el-button el-button--small" :href="currentDownloadUrl">下载</a>
               <el-button
                 size="small"
                 :aria-pressed="expanded"
@@ -101,6 +112,7 @@
             :repo="repo"
             :branch-key="branchKey"
             :content-root="overview.pageConfig.contentRoot"
+            :allow-download="allowDownload"
             @toc="onToc"
           />
           <nav v-if="toc.length > 0" class="toc-mobile" aria-label="本页目录">
@@ -128,8 +140,8 @@
               <router-link :to="publicProjectPath(owner, repo, branchKey)">根目录</router-link>
               <template v-for="(seg, idx) in crumbSegments" :key="seg.path">
                 <span class="sep">/</span>
-                <router-link v-if="idx < crumbSegments.length - 1" :to="publicProjectPath(owner, repo, branchKey) + encodePath(seg.path) + '/'">{{ seg.name }}</router-link>
-                <span v-else class="current-crumb">{{ seg.name }}</span>
+                <router-link v-if="idx < crumbSegments.length - 1" :to="publicProjectPath(owner, repo, branchKey) + encodePath(seg.path) + '/'" :title="seg.name">{{ seg.name }}</router-link>
+                <span v-else class="current-crumb" :title="seg.name">{{ seg.name }}</span>
               </template>
             </div>
           </div>
@@ -154,6 +166,7 @@
           v-else
           :items="treeItems"
           :loading="treeLoading"
+          :allow-download="allowDownload"
           @open="openNode"
           @download="downloadNode"
           @meta-needed="onMetaNeeded"
@@ -167,25 +180,33 @@
       </div>
     </template>
 
-    <el-drawer v-model="recentDrawer" title="最近更新" size="min(440px, 92vw)" direction="rtl">
+    <el-drawer v-model="recentDrawer" title="最近更新" size="min(880px, 92vw)" direction="rtl">
       <div v-if="recentLoading" class="loading-block">正在加载最近更新…</div>
       <EmptyState v-else-if="recentError" title="加载失败" :description="recentError" />
       <EmptyState v-else-if="recentItems.length === 0" title="暂无更新记录" description="当前文件元信息模式未启用，或该分支暂无可用提交记录。" />
       <ul v-else class="recent-list">
         <li v-for="item in recentItems" :key="item.path" class="recent-item">
-          <button type="button" class="recent-link" @click="openRecentItem(item)">
-            <span class="recent-name">{{ item.name }}</span>
-            <span class="faint mono-text recent-path">{{ item.path }}</span>
+          <button type="button" class="recent-link" :title="item.path" @click="openRecentItem(item)">
+            <span class="recent-name" :title="item.name">{{ item.name }}</span>
+            <span class="faint mono-text recent-path" :title="item.path">{{ item.path }}</span>
           </button>
-          <div class="recent-msg">{{ item.meta.message || '（无提交信息）' }}</div>
+          <div class="recent-msg" :title="item.meta.message">{{ item.meta.message || '（无提交信息）' }}</div>
           <div class="recent-meta">
-            <span class="faint">{{ item.meta.user || '未知作者' }}</span>
+            <span class="faint recent-author" :title="item.meta.user">{{ item.meta.user || '未知作者' }}</span>
             <UpdateBadge :date="item.meta.date" />
             <RelativeTime :date="item.meta.date" />
           </div>
         </li>
       </ul>
     </el-drawer>
+
+    <VisibilityDialog
+      v-if="manageableBinding"
+      v-model="visibilityOpen"
+      scope="me"
+      :binding-id="manageableBinding.id"
+      :binding-title="`${owner}/${repo}@${overview?.branch || ''}`"
+    />
   </div>
 </template>
 
@@ -203,8 +224,11 @@ import type {
   TreeNode,
 } from '@/types'
 import { ApiClientError, errorMessage } from '@/api/client'
-import { getCatalog, getDeployStatus, getFileMeta, getMeta, getOverview, getRecentUpdates, getTree, readFile } from '@/api'
+import { getCatalog, getDeployStatus, getFileMeta, getMeta, getOverview, getRecentUpdates, getTree, listBindings, readFile } from '@/api'
 import { buildRawUrl, encodePath, extname, publicProjectPath } from '@/utils/path'
+import { hasSessionHint, useAuthStore } from '@/stores/auth'
+import type { Binding } from '@/types'
+import VisibilityDialog from '@/components/VisibilityDialog.vue'
 import type { TocItem } from '@/utils/markdown'
 import DeployBanner from '@/components/DeployBanner.vue'
 import RelativeTime from '@/components/RelativeTime.vue'
@@ -217,6 +241,7 @@ import FileSearch from '@/components/FileSearch.vue'
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 
 const owner = computed(() => String(route.params.user || ''))
 const repo = computed(() => String(route.params.project || ''))
@@ -231,6 +256,7 @@ const defaultMeta: MetaInfo = {
   fileInfoMode: 'off',
   features: {},
   version: '',
+  allowDownload: false,
 }
 
 const overview = ref<BranchOverview | null>(null)
@@ -238,7 +264,12 @@ const mode = ref<'doc' | 'explorer' | 'file' | 'empty'>('doc')
 const loading = ref(true)
 const error = ref('')
 const notFound = ref(false)
+const forbidden = ref(false)
+const unauthorized = ref(false)
 const currentPath = ref('')
+const allowDownload = computed(() => metaInfo.value?.allowDownload === true)
+const manageableBinding = ref<Binding | null>(null)
+const visibilityOpen = ref(false)
 
 const file = ref<FileContentResponse | null>(null)
 const fileError = ref('')
@@ -354,6 +385,8 @@ async function load() {
   loading.value = true
   error.value = ''
   notFound.value = false
+  forbidden.value = false
+  unauthorized.value = false
   expanded.value = false
   catalogOpen.value = false
   clearFileState()
@@ -395,11 +428,33 @@ async function load() {
   } catch (e) {
     if (e instanceof ApiClientError && e.status === 404) {
       notFound.value = true
+      overview.value = null
+    } else if (e instanceof ApiClientError && e.status === 403) {
+      forbidden.value = true
+      overview.value = null
+    } else if (e instanceof ApiClientError && e.status === 401) {
+      unauthorized.value = true
+      overview.value = null
     } else {
       error.value = errorMessage(e)
     }
   } finally {
     loading.value = false
+  }
+}
+
+async function loadManageableBinding() {
+  manageableBinding.value = null
+  if (!hasSessionHint()) return
+  try {
+    if (!auth.loaded) await auth.fetchMe()
+    if (!auth.user) return
+    const res = await listBindings('me', { owner: owner.value, repo: repo.value })
+    const match = (res.items || []).find((b) => b.branchKey === branchKey.value)
+    if (!match) return
+    if (auth.isAdmin || match.ownerUserId === auth.user.id) manageableBinding.value = match
+  } catch {
+    manageableBinding.value = null
   }
 }
 
@@ -428,6 +483,16 @@ async function loadFile(rel: string) {
     if (e instanceof ApiClientError && e.status === 404) {
       throw e
     }
+    if (e instanceof ApiClientError && e.status === 403) {
+      forbidden.value = true
+      overview.value = null
+      return
+    }
+    if (e instanceof ApiClientError && e.status === 401) {
+      unauthorized.value = true
+      overview.value = null
+      return
+    }
     fileError.value = errorMessage(e)
   }
 }
@@ -446,6 +511,16 @@ async function loadExplorer(dir: string) {
     if (e instanceof ApiClientError && e.status === 404) {
       // Directory does not exist; let caller decide.
       throw e
+    }
+    if (e instanceof ApiClientError && e.status === 403) {
+      forbidden.value = true
+      overview.value = null
+      return
+    }
+    if (e instanceof ApiClientError && e.status === 401) {
+      unauthorized.value = true
+      overview.value = null
+      return
     }
     treeError.value = errorMessage(e)
   } finally {
@@ -485,6 +560,7 @@ function openNode(node: TreeNode) {
 }
 
 function downloadNode(node: TreeNode) {
+  if (!allowDownload.value) return
   const url = buildRawUrl(owner.value, repo.value, branchKey.value, contentRoot.value, node.path, true)
   window.open(url, '_blank', 'noopener')
 }
@@ -568,6 +644,7 @@ function stopPolling() {
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
   load()
+  loadManageableBinding()
 })
 
 onBeforeUnmount(() => {
@@ -584,6 +661,7 @@ watch(
   () => [route.params.user, route.params.project, route.params.branch, route.params.pathMatch, route.query.view],
   () => {
     load()
+    loadManageableBinding()
   },
   { deep: true },
 )
@@ -616,9 +694,15 @@ watch(
   gap: 6px;
   flex-wrap: wrap;
   font-size: 13.5px;
+  min-width: 0;
+  max-width: 100%;
 }
 .repo-name {
   color: var(--text);
+  max-width: min(340px, 60vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .repo-name.strong {
   font-weight: 600;
@@ -633,6 +717,10 @@ watch(
   padding: 1px 6px;
   font-size: 12px;
   color: var(--text-muted);
+  max-width: min(260px, 55vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .external-link {
   font-size: 12.5px;
@@ -646,11 +734,21 @@ watch(
   font-size: 12.5px;
 }
 .commit-msg {
-  max-width: 320px;
+  max-width: min(320px, 60vw);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-muted);
+}
+.commit-author {
+  max-width: min(180px, 40vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.current-path-text {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .page-container > .info-banner {
   margin-top: 12px;
@@ -709,6 +807,12 @@ watch(
 }
 .mobile-pane-bar {
   display: none;
+}
+.mobile-pane-bar > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .doc-main {
   min-width: 0;
@@ -780,7 +884,7 @@ watch(
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 420px;
+  max-width: min(420px, 70vw);
 }
 .doc-file-actions {
   display: flex;
@@ -887,6 +991,15 @@ watch(
   gap: 4px;
   font-size: 13px;
   color: var(--text-muted);
+  min-width: 0;
+  max-width: 100%;
+}
+.breadcrumbs a,
+.current-crumb {
+  max-width: min(280px, 70vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .current-crumb {
   color: var(--text);
@@ -901,10 +1014,20 @@ watch(
   list-style: none;
   margin: 0;
   padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+@media (min-width: 720px) {
+  .recent-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 20px;
+  }
 }
 .recent-item {
   padding: 10px 0;
   border-bottom: 1px solid var(--border);
+  min-width: 0;
 }
 .recent-link {
   appearance: none;
@@ -927,15 +1050,26 @@ watch(
 .recent-name {
   font-weight: 500;
   font-size: 13.5px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .recent-path {
   font-size: 11.5px;
   overflow-wrap: anywhere;
+  max-width: 100%;
 }
 .recent-msg {
   margin-top: 4px;
   font-size: 13px;
   color: var(--text-muted);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .recent-meta {
   display: flex;
@@ -943,6 +1077,11 @@ watch(
   gap: 6px;
   margin-top: 3px;
   flex-wrap: wrap;
+  min-width: 0;
+}
+.recent-author {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 1199px) {

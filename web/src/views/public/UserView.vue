@@ -1,14 +1,20 @@
 <template>
   <div class="page-container">
-    <h1 class="page-title">用户：{{ user }}</h1>
+    <h1 class="page-title" :title="user">用户：{{ user }}</h1>
     <p class="page-subtitle">该用户下所有已部署的仓库分支。</p>
 
-    <div v-if="error" class="error-alert">
+    <div v-if="unauthorized" class="not-found-block">
+      <EmptyState title="请先登录后访问内容" description="站点当前要求登录后才能查看项目内容。">
+        <a href="/manage/login">前往登录</a>
+      </EmptyState>
+    </div>
+    <div v-else-if="error" class="error-alert">
       <span>{{ error }}</span>
       <el-button size="small" @click="load">重试</el-button>
     </div>
 
-    <div v-if="loading" class="loading-block">正在加载…</div>
+    <div v-if="unauthorized" />
+    <div v-else-if="loading" class="loading-block">正在加载…</div>
     <EmptyState v-else-if="notFound" title="用户不存在" description="该用户下没有任何已部署的项目。">
       <router-link to="/projects/">返回项目列表</router-link>
     </EmptyState>
@@ -26,10 +32,10 @@
         <tbody>
           <tr v-for="item in items" :key="`${item.repo}/${item.branchKey}`">
             <td>
-              <router-link :to="publicProjectPath(item.owner, item.repo, item.branchKey)">{{ item.repo }}</router-link>
+              <router-link :to="publicProjectPath(item.owner, item.repo, item.branchKey)" :title="item.repo">{{ item.repo }}</router-link>
             </td>
-            <td><span class="branch-tag mono-text">{{ item.branch }}</span></td>
-            <td class="desc-cell">{{ description(item) || '—' }}</td>
+            <td><span class="branch-tag mono-text" :title="item.branch">{{ item.branch }}</span></td>
+            <td class="desc-cell" :title="description(item)">{{ description(item) || '—' }}</td>
             <td><RelativeTime :date="item.updatedAt" /></td>
           </tr>
         </tbody>
@@ -54,6 +60,7 @@ const items = ref<ProjectItem[]>([])
 const loading = ref(true)
 const error = ref('')
 const notFound = ref(false)
+const unauthorized = ref(false)
 
 function description(item: ProjectItem): string {
   const repo = item.push?.repository
@@ -64,12 +71,16 @@ async function load() {
   loading.value = true
   error.value = ''
   notFound.value = false
+  unauthorized.value = false
   try {
     const res = await listUserProjects(user.value, { page: 1, pageSize: 100 })
     items.value = res.items
   } catch (e) {
     if (e instanceof ApiClientError && e.status === 404) {
       notFound.value = true
+    } else if (e instanceof ApiClientError && (e.status === 401 || e.status === 403)) {
+      unauthorized.value = true
+      items.value = []
     } else {
       error.value = errorMessage(e)
     }
@@ -100,6 +111,8 @@ watch(user, load)
 .simple-table td {
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  max-width: 420px;
 }
 .simple-table tbody tr:last-child td {
   border-bottom: none;

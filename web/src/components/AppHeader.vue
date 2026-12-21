@@ -1,7 +1,7 @@
 <template>
   <header class="app-header">
     <div class="header-inner">
-      <router-link class="brand" to="/" aria-label="Gitage 首页">Gitage</router-link>
+      <router-link class="brand" to="/" :title="siteName" aria-label="Gitage 首页">{{ siteName }}</router-link>
       <button class="menu-toggle" type="button" :aria-expanded="menuOpen" aria-controls="primary-nav" @click="menuOpen = !menuOpen">
         <span class="menu-bar"></span>
         <span class="menu-bar"></span>
@@ -14,16 +14,24 @@
         <router-link to="/about" active-class="active" @click="menuOpen = false">关于</router-link>
       </nav>
       <div class="header-right">
-        <a class="manage-link" href="/manage/login">登录 / 注册</a>
+        <OnboardingGuide scope="public" button-class="header-guide-btn" trigger-text="使用引导" />
+        <a v-if="auth.user" class="manage-link" href="/manage/profile">管理后台</a>
+        <a v-else class="manage-link" href="/manage/login">登录 / 注册</a>
       </div>
     </div>
   </header>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import { useMetaStore } from '@/stores/meta'
+import { useAuthStore } from '@/stores/auth'
+import OnboardingGuide from '@/components/OnboardingGuide.vue'
 
 const menuOpen = ref(false)
+const meta = useMetaStore()
+const auth = useAuthStore()
+const siteName = computed(() => meta.info.name || 'Gitage')
 </script>
 
 <style scoped>
@@ -42,6 +50,7 @@ const menuOpen = ref(false)
   display: flex;
   align-items: center;
   gap: 24px;
+  min-width: 0;
 }
 .brand {
   font-family: var(--font-mono);
@@ -50,6 +59,11 @@ const menuOpen = ref(false)
   letter-spacing: -0.02em;
   color: var(--text);
   text-decoration: none;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 .brand:hover {
   text-decoration: none;
@@ -60,6 +74,7 @@ const menuOpen = ref(false)
   align-items: center;
   gap: 4px;
   flex: 1;
+  min-width: 0;
 }
 .primary-nav a {
   color: var(--text-muted);
@@ -68,6 +83,7 @@ const menuOpen = ref(false)
   font-size: 14px;
   text-decoration: none;
   border-bottom: 2px solid transparent;
+  white-space: nowrap;
 }
 .primary-nav a:hover {
   color: var(--text);
@@ -80,6 +96,10 @@ const menuOpen = ref(false)
 }
 .header-right {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
 }
 .manage-link {
   display: inline-flex;
@@ -97,6 +117,10 @@ const menuOpen = ref(false)
   border-color: var(--primary);
   color: var(--primary);
   text-decoration: none;
+}
+.header-right :deep(.onboarding-trigger) {
+  height: 30px;
+  font-size: 13px;
 }
 .menu-toggle {
   display: none;
@@ -129,6 +153,9 @@ const menuOpen = ref(false)
     padding: 0 16px;
     gap: 12px;
   }
+  .brand {
+    max-width: 45vw;
+  }
   .menu-toggle {
     display: flex;
   }
@@ -156,7 +183,8 @@ const menuOpen = ref(false)
   .header-right {
     margin-left: 0;
   }
-  .manage-link {
+  .manage-link,
+  .header-right :deep(.onboarding-trigger) {
     height: 36px;
   }
 }

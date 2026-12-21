@@ -7,14 +7,16 @@
         <span class="faint">管理后台</span>
       </div>
       <nav class="side-nav">
-        <div class="nav-group-title">我的管理</div>
+        <div class="nav-group-title">{{ auth.isAuditor ? '账号' : '我的管理' }}</div>
         <router-link to="/manage/profile" active-class="active" @click="sideOpen = false">个人资料</router-link>
-        <router-link to="/manage/credentials" active-class="active" @click="sideOpen = false">我的凭据</router-link>
-        <router-link to="/manage/repositories" active-class="active" @click="sideOpen = false">我的仓库</router-link>
-        <router-link to="/manage/deploys" active-class="active" @click="sideOpen = false">我的部署任务</router-link>
+        <template v-if="!auth.isAuditor">
+          <router-link to="/manage/credentials" active-class="active" @click="sideOpen = false">我的凭据</router-link>
+          <router-link to="/manage/repositories" active-class="active" @click="sideOpen = false">我的仓库</router-link>
+          <router-link to="/manage/deploys" active-class="active" @click="sideOpen = false">我的部署任务</router-link>
+        </template>
 
-        <template v-if="auth.isAdmin">
-          <div class="nav-group-title">系统管理</div>
+        <template v-if="auth.isStaff">
+          <div class="nav-group-title">系统管理{{ auth.isAuditor ? '（只读）' : '' }}</div>
           <router-link to="/manage/system/users" active-class="active" @click="sideOpen = false">用户管理</router-link>
           <router-link to="/manage/system/credentials" active-class="active" @click="sideOpen = false">全部凭据</router-link>
           <router-link to="/manage/system/repositories" active-class="active" @click="sideOpen = false">全部仓库绑定</router-link>
@@ -25,8 +27,12 @@
         </template>
       </nav>
       <div class="side-user">
-        <div class="user-name" :title="auth.user?.username">{{ auth.user?.displayName || auth.user?.username }}</div>
-        <div class="faint">{{ auth.user?.username }} · {{ auth.isAdmin ? '管理员' : '普通用户' }}</div>
+        <div class="user-name" :title="auth.user?.displayName || auth.user?.username">{{ auth.user?.displayName || auth.user?.username }}</div>
+        <div class="faint side-role" :title="`${auth.user?.username} · ${roleLabel}`">{{ auth.user?.username }} · {{ roleLabel }}</div>
+        <div v-if="auth.user && !auth.isAdmin && auth.user.role === 'user'" class="side-trust" :class="{ trusted: auth.user.trusted }">
+          {{ auth.user.trusted ? '可信用户 · 已授权平台功能' : '未授权平台功能（仅可信用户可用）' }}
+        </div>
+        <div v-if="auth.user && auth.user.pendingApproval" class="side-trust">待管理员审批</div>
       </div>
     </aside>
     <div v-if="sideOpen" class="side-backdrop" @click="sideOpen = false"></div>
@@ -36,8 +42,16 @@
         <button type="button" class="side-toggle" :aria-expanded="sideOpen" aria-label="打开导航" @click="sideOpen = !sideOpen">
           <span class="bar"></span><span class="bar"></span><span class="bar"></span>
         </button>
-        <span class="topbar-title">{{ title }}</span>
+        <span class="topbar-title" :title="title">{{ title }}</span>
+        <span v-if="auth.isAuditor" class="badge badge-7d topbar-badge">只读审计员</span>
         <span class="spacer"></span>
+        <OnboardingGuide
+          scope="admin"
+          :user-id="auth.user?.id"
+          :role="auth.user?.role"
+          button-class="topbar-guide-btn"
+          trigger-text="使用引导"
+        />
         <a href="/" class="topbar-link">返回站点</a>
         <el-button size="small" @click="logout">退出登录</el-button>
       </header>
@@ -49,16 +63,29 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useMetaStore } from '@/stores/meta'
+import OnboardingGuide from '@/components/OnboardingGuide.vue'
 
 const auth = useAuthStore()
+const meta = useMetaStore()
 const route = useRoute()
 const router = useRouter()
 const sideOpen = ref(false)
 
 const title = computed(() => (typeof route.meta.title === 'string' ? route.meta.title : '管理'))
+const roleLabel = computed(() => {
+  const role = auth.user?.role
+  if (role === 'admin') return '管理员'
+  if (role === 'auditor') return '只读审计员'
+  return '普通用户'
+})
+
+onMounted(() => {
+  meta.load().catch(() => undefined)
+})
 
 async function logout() {
   await auth.logout()
@@ -172,6 +199,34 @@ async function logout() {
 .topbar-title {
   font-weight: 600;
   font-size: 14.5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.topbar-badge {
+  flex: none;
+}
+.topbar-guide-btn {
+  height: 26px;
+  font-size: 12.5px;
+  padding: 0 9px;
+  flex: none;
+}
+.side-role {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-trust {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--update-24h);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.side-trust.trusted {
+  color: var(--success);
 }
 .topbar-link {
   font-size: 13px;

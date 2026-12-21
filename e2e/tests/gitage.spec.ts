@@ -27,13 +27,25 @@ async function loginAdmin(page: Page, username = 'admin', password = 'admin12345
 
 test.describe.configure({ mode: 'serial' })
 
+test.beforeEach(async ({ page }) => {
+  // Keep the first-visit onboarding guide from covering legacy flows; the guide
+  // itself is verified in hardening.spec.ts.
+  await page.addInitScript(() => {
+    try {
+      localStorage.setItem('gitage.onboarding.disableAuto', '1')
+    } catch {
+      // ignore
+    }
+  })
+})
+
 test('1. 公开站点：首页、项目列表、用户页与文档渲染', async ({ page }) => {
   // 有意访问不存在用户页，预期 API 404 会在控制台产生一条资源加载失败日志
   const errors = trackErrors(page, [/Failed to load resource: the server responded with a status of 404/])
 
   await page.goto('/')
   await expect(page).toHaveTitle(/首页 · Gitage/)
-  await expect(page.locator('.app-header .brand')).toHaveText('Gitage')
+  await expect(page.locator('.app-header .brand')).toHaveText('Gitage E2E')
   await expect(page.locator('h1.page-title')).toHaveCount(0)
   await expect(page.getByRole('heading', { name: '最近项目' })).toBeVisible()
   await expect(page.locator('a.repo-link', { hasText: 'teamcity/docs' }).first()).toBeVisible()
@@ -93,8 +105,8 @@ test('1. 公开站点：首页、项目列表、用户页与文档渲染', async
   // 编辑链接
   const editLink = page.getByRole('link', { name: '在 Git 平台编辑' })
   await expect(editLink).toHaveAttribute('href', 'https://git.example.com/teamcity/docs/_edit/master/docs/guide.md')
-  // 下载链接
-  await expect(page.getByRole('link', { name: '下载', exact: true })).toHaveAttribute('href', '/raw/teamcity/docs/master/guide.md?download=1')
+  // 默认禁止下载：下载入口隐藏（管理员开启后显示，见 hardening.spec.ts）
+  await expect(page.getByRole('link', { name: '下载', exact: true })).toHaveCount(0)
 
   // 多级分支 feature/x
   await page.goto('/projects/teamcity/docs/feature~x/')
@@ -387,14 +399,14 @@ test('4. 系统管理、审计、响应式与错误页', async ({ page }) => {
   await expect(page.getByText('密钥类字段为只写')).toBeVisible()
   const siteNameInput = page.locator('.el-form-item', { hasText: '站点名称' }).locator('input')
   await siteNameInput.fill('Gitage E2E 站点')
-  await page.getByRole('button', { name: '保存运行期配置' }).click()
+  await page.getByRole('button', { name: '保存站点与访问配置' }).click()
   await expect(page.getByText('运行期配置已保存')).toBeVisible()
   // 站点名称生效（首页不再展示顶部标题，通过 meta 接口确认运行期配置已写入）
   const metaResp = await page.request.get(`${BASE}/api/v1/meta`)
   expect(metaResp.status()).toBe(200)
   expect((await metaResp.json()).name).toBe('Gitage E2E 站点')
   await page.goto('/')
-  await expect(page.locator('.app-header .brand')).toHaveText('Gitage')
+  await expect(page.locator('.app-header .brand')).toHaveText('Gitage E2E 站点')
   await expect(page.locator('h1.page-title')).toHaveCount(0)
 
   // 旧路径 /manage/system/config 重定向到系统设置

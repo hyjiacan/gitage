@@ -989,6 +989,13 @@ func TestWebhookDeployAndRawEndToEnd(t *testing.T) {
 	if r.Status != 206 || r.String() != "# He" {
 		t.Errorf("range: %d %q", r.Status, r.String())
 	}
+	// Downloads are disabled by default: explicit download must be rejected without content.
+	r = app.do(reqOpts{path: "/raw/o/r/master/index.md?download=1"})
+	if r.Status != 403 || strings.Contains(r.String(), "Hello") {
+		t.Errorf("default download should be rejected: %d %q", r.Status, r.String())
+	}
+	// Enable downloads for the legacy download assertions below.
+	app.cfg.Content.AllowDownload = true
 	// Download disposition.
 	r = app.do(reqOpts{path: "/raw/o/r/master/index.md?download=1"})
 	if r.Status != 200 || !strings.Contains(r.Header.Get("Content-Disposition"), "attachment") || !strings.Contains(r.Header.Get("Content-Disposition"), "filename*=UTF-8''index.md") {
@@ -1250,6 +1257,7 @@ func TestSetupAndRegistrationHTTP(t *testing.T) {
 	trueVal := true
 	falseVal := false
 	app.cfg.Auth.Local.RegistrationEnabled = &trueVal
+	app.cfg.Auth.Local.RegistrationApproval = &falseVal
 	newClient := app.newJarClient()
 	r = app.do(reqOpts{method: "POST", path: "/api/v1/auth/register", client: newClient, body: map[string]any{
 		"username": "alice", "password": "alicepass1", "displayName": "Alice", "email": "alice@example.com",

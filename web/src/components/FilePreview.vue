@@ -18,7 +18,7 @@
     <!-- Code -->
     <div v-else-if="previewType === 'code'" class="code-view">
       <div class="code-view-header">
-        <span class="mono-text">{{ file.name }}</span>
+        <span class="mono-text code-file-name" :title="file.name">{{ file.name }}</span>
         <span>
           <button type="button" class="copy-btn" @click="copyCode">{{ copied ? '已复制' : '复制代码' }}</button>
         </span>
@@ -32,7 +32,7 @@
     </div>
 
     <!-- PDF -->
-    <PdfViewer v-else-if="previewType === 'pdf'" :url="rawUrl" />
+    <PdfViewer v-else-if="previewType === 'pdf'" :url="rawUrl" :allow-download="allowDownload" />
 
     <!-- Office via kkFileView -->
     <template v-else-if="previewType === 'office'">
@@ -48,15 +48,17 @@
       <div v-else class="card fallback-card">
         <h3>需要配置 kkFileView 才能在线预览 Office 文档</h3>
         <p class="muted">当前未配置 <code>preview.kkfileview_url</code>，可以下载文件后使用本地 Office 软件打开。</p>
-        <a class="el-button el-button--primary" :href="rawUrl + '?download=1'">下载 {{ file.name }}</a>
+        <a v-if="allowDownload" class="el-button el-button--primary" :href="rawUrl + '?download=1'">下载 {{ file.name }}</a>
+        <p v-else class="muted">当前站点已关闭文件下载，请联系管理员开启后再下载。</p>
       </div>
     </template>
 
     <!-- Download fallback -->
     <div v-else class="card fallback-card">
-      <h3>{{ file.name }}</h3>
+      <h3 :title="file.name">{{ file.name }}</h3>
       <p class="muted">该文件类型 ({{ file.ext || '未知' }}) 不支持在线预览，请下载后查看。</p>
-      <a class="el-button el-button--primary" :href="rawUrl + '?download=1'">下载文件</a>
+      <a v-if="allowDownload" class="el-button el-button--primary" :href="rawUrl + '?download=1'">下载文件</a>
+      <p v-else class="muted">当前站点已关闭文件下载，请联系管理员开启后再下载。</p>
     </div>
   </div>
 </template>
@@ -71,14 +73,18 @@ import MarkdownView from './MarkdownView.vue'
 import PdfViewer from './PdfViewer.vue'
 import type { TocItem } from '@/utils/markdown'
 
-const props = defineProps<{
-  file: FileContentResponse
-  meta: MetaInfo
-  owner: string
-  repo: string
-  branchKey: string
-  contentRoot: string
-}>()
+const props = withDefaults(
+  defineProps<{
+    file: FileContentResponse
+    meta: MetaInfo
+    owner: string
+    repo: string
+    branchKey: string
+    contentRoot: string
+    allowDownload?: boolean
+  }>(),
+  { allowDownload: false },
+)
 
 defineEmits<{ (e: 'toc', toc: TocItem[]): void }>()
 
@@ -107,6 +113,12 @@ async function copyCode() {
 <style scoped>
 .file-preview {
   min-width: 0;
+}
+.code-file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .code-view pre {
   margin: 0;
@@ -156,6 +168,7 @@ async function copyCode() {
 .fallback-card h3 {
   margin: 0 0 6px;
   font-size: 16px;
+  overflow-wrap: anywhere;
 }
 .fallback-card p {
   margin: 0 0 14px;

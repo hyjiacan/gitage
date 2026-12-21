@@ -113,9 +113,32 @@ var (
 
 // Roles.
 const (
-	RoleAdmin = "admin"
-	RoleUser  = "user"
+	RoleAdmin   = "admin"
+	RoleUser    = "user"
+	RoleAuditor = "auditor"
 )
+
+// ValidRole reports whether r is a known role.
+func ValidRole(r string) bool {
+	return r == RoleAdmin || r == RoleUser || r == RoleAuditor
+}
+
+// Visibility values for repository bindings.
+const (
+	VisibilityPublic     = "public"
+	VisibilityLoggedIn   = "logged_in"
+	VisibilityRestricted = "restricted"
+	VisibilityAdminOnly  = "admin_only"
+)
+
+// ValidVisibility reports whether v is a known visibility value.
+func ValidVisibility(v string) bool {
+	switch v {
+	case VisibilityPublic, VisibilityLoggedIn, VisibilityRestricted, VisibilityAdminOnly:
+		return true
+	}
+	return false
+}
 
 // Platforms.
 const (
@@ -179,11 +202,18 @@ type User struct {
 	Enabled      bool   `json:"enabled"`
 	// SelfRegistered marks accounts created through public self-registration.
 	// They are untrusted by default and cannot use platform credentials/bindings
-	// until an administrator grants them trusted access (e.g. promotes to admin).
-	SelfRegistered bool           `json:"selfRegistered,omitempty"`
-	CreatedAt      time.Time      `json:"createdAt"`
-	UpdatedAt      time.Time      `json:"updatedAt"`
-	Identities     []AuthIdentity `json:"identities,omitempty"`
+	// until an administrator grants them trusted access.
+	SelfRegistered bool `json:"selfRegistered,omitempty"`
+	// Trusted grants access to platform features (credentials, bindings,
+	// manual deploy) independently of the role. Admin-created users are trusted
+	// by default; self-registered users are untrusted by default.
+	Trusted bool `json:"trusted"`
+	// PendingApproval marks self-registered accounts awaiting administrator
+	// approval (disabled until approved).
+	PendingApproval bool           `json:"pendingApproval,omitempty"`
+	CreatedAt       time.Time      `json:"createdAt"`
+	UpdatedAt       time.Time      `json:"updatedAt"`
+	Identities      []AuthIdentity `json:"identities,omitempty"`
 }
 
 type AuthIdentity struct {
@@ -204,6 +234,9 @@ type Session struct {
 	CreatedAt time.Time `json:"createdAt"`
 	UserAgent string    `json:"userAgent"`
 	IP        string    `json:"ip"`
+	// Joined fields for admin session views.
+	Username    string `json:"username,omitempty"`
+	DisplayName string `json:"displayName,omitempty"`
 }
 
 type PlatformCredential struct {
@@ -215,6 +248,7 @@ type PlatformCredential struct {
 	SecretEnc   string    `json:"-"`
 	Name        string    `json:"name"`
 	OwnerUserID string    `json:"ownerUserId"`
+	Enabled     bool      `json:"enabled"`
 	CreatedAt   time.Time `json:"createdAt"`
 	UpdatedAt   time.Time `json:"updatedAt"`
 }
@@ -252,26 +286,34 @@ type CredentialView struct {
 	SecretLast4  string    `json:"secretLast4"`
 	OwnerUserID  string    `json:"ownerUserId"`
 	OwnerName    string    `json:"ownerUsername,omitempty"`
+	Enabled      bool      `json:"enabled"`
 	CreatedAt    time.Time `json:"createdAt"`
 	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
 type RepositoryBinding struct {
-	ID               string    `json:"id"`
-	CredentialID     string    `json:"credentialId"`
-	Owner            string    `json:"owner"`
-	OwnerUserID      string    `json:"ownerUserId"`
-	Repo             string    `json:"repo"`
-	Branch           string    `json:"branch"`
-	BranchKey        string    `json:"branchKey"`
-	WebhookSecretEnc string    `json:"-"`
-	HookURL          string    `json:"hookUrl"`
-	WebhookID        string    `json:"webhookId"`
-	Enabled          bool      `json:"enabled"`
-	CreatedAt        time.Time `json:"createdAt"`
-	UpdatedAt        time.Time `json:"updatedAt"`
-	CredentialName   string    `json:"credentialName,omitempty"`
-	Platform         string    `json:"platform,omitempty"`
+	ID               string `json:"id"`
+	CredentialID     string `json:"credentialId"`
+	Owner            string `json:"owner"`
+	OwnerUserID      string `json:"ownerUserId"`
+	Repo             string `json:"repo"`
+	Branch           string `json:"branch"`
+	BranchKey        string `json:"branchKey"`
+	WebhookSecretEnc string `json:"-"`
+	HookURL          string `json:"hookUrl"`
+	WebhookID        string `json:"webhookId"`
+	Enabled          bool   `json:"enabled"`
+	// Visibility controls who can view the published content: public (default),
+	// logged_in, restricted (owner + admins + explicitly allowed users), admin_only.
+	Visibility string `json:"visibility"`
+	// AutoDeploy controls whether webhook push/tag events deploy automatically.
+	AutoDeploy        bool      `json:"autoDeploy"`
+	CreatedAt         time.Time `json:"createdAt"`
+	UpdatedAt         time.Time `json:"updatedAt"`
+	CredentialName    string    `json:"credentialName,omitempty"`
+	Platform          string    `json:"platform,omitempty"`
+	OwnerUsername     string    `json:"ownerUsername,omitempty"`
+	CredentialEnabled bool      `json:"credentialEnabled"`
 }
 
 type DeployTask struct {
@@ -395,13 +437,19 @@ type ListResponse struct {
 }
 
 type MetaResponse struct {
-	Name           string         `json:"name"`
-	Description    string         `json:"description"`
-	KKFileViewURL  string         `json:"kkFileViewUrl"`
-	EnableFileInfo bool           `json:"enableFileInfo"`
-	FileInfoMode   string         `json:"fileInfoMode"`
-	Features       map[string]any `json:"features"`
-	Version        string         `json:"version"`
+	Name               string         `json:"name"`
+	Description        string         `json:"description"`
+	KKFileViewURL      string         `json:"kkFileViewUrl"`
+	EnableFileInfo     bool           `json:"enableFileInfo"`
+	FileInfoMode       string         `json:"fileInfoMode"`
+	Features           map[string]any `json:"features"`
+	Version            string         `json:"version"`
+	Timezone           string         `json:"timezone"`
+	AllowDownload      bool           `json:"allowDownload"`
+	AllowAnonymous     bool           `json:"allowAnonymous"`
+	MaintenanceMode    bool           `json:"maintenanceMode"`
+	MaintenanceMessage string         `json:"maintenanceMessage"`
+	Announcement       string         `json:"announcement"`
 }
 
 // ErrorEnvelope is the JSON error body.

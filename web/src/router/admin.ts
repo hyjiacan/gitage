@@ -92,7 +92,7 @@ router.beforeEach(async (to) => {
   if (!auth.user) {
     return { path: '/manage/login', query: { redirect: to.fullPath } }
   }
-  if (to.meta.requiresAdmin && auth.user.role !== 'admin') {
+  if (to.meta.requiresAdmin && auth.user.role !== 'admin' && auth.user.role !== 'auditor') {
     ElMessage.warning('需要管理员权限才能访问该页面')
     return { path: '/manage/profile' }
   }

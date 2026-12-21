@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -31,7 +32,43 @@ const (
 	settingSiteDescription = "site.description"
 	settingKKFileViewURL   = "preview.kkfileview_url"
 
-	settingAuthLocalRegistration = "auth.local.registration_enabled"
+	settingAuthLocalRegistration       = "auth.local.registration_enabled"
+	settingAuthLocalRegistrationApprov = "auth.local.registration_approval"
+	settingAuthPasswordMinLength       = "auth.local.password_min_length"
+	settingAuthPasswordRequireUpper    = "auth.local.password_require_upper"
+	settingAuthPasswordRequireLower    = "auth.local.password_require_lower"
+	settingAuthPasswordRequireDigit    = "auth.local.password_require_digit"
+	settingAuthPasswordRequireSymbol   = "auth.local.password_require_symbol"
+	settingAuthUserMaxCredentials      = "auth.local.user_max_credentials"
+	settingAuthUserMaxBindings         = "auth.local.user_max_bindings"
+
+	settingSecuritySessionTTL     = "security.session_ttl_hours"
+	settingSecurityLoginRateLimit = "security.login_rate_limit"
+
+	settingServerPublicURL = "server.public_url"
+
+	settingSiteMaintenanceMode    = "site.maintenance_mode"
+	settingSiteMaintenanceMessage = "site.maintenance_message"
+	settingSiteAnnouncement       = "site.announcement"
+	settingSiteTimezone           = "site.timezone"
+
+	settingContentAllowDownload     = "content.allow_download"
+	settingContentAllowAnonymous    = "content.allow_anonymous"
+	settingContentDefaultVisibility = "content.default_visibility"
+	settingContentDefaultType       = "content.default_type"
+	settingContentDefaultPath       = "content.default_path"
+	settingContentDefaultIndex      = "content.default_index"
+	settingContentDefaultTag        = "content.default_tag"
+	settingContentDefaultIgnore     = "content.default_ignore"
+
+	settingDeployMaxConcurrent      = "deploy.max_concurrent"
+	settingDeployAutoEnabledDefault = "deploy.auto_enabled_default"
+	settingDeployRetentionDays      = "deploy.retention_days"
+	settingDeployMaxTasks           = "deploy.max_tasks"
+	settingHookAutoSync             = "hook.auto_sync"
+	settingNotifyDeployFailureURL   = "notify.deploy_failure_webhook_url"
+	settingPlatformUserFeatures     = "platform.user_features_enabled"
+	settingAuditRetentionDays       = "audit.retention_days"
 
 	settingOIDCEnabled        = "auth.oidc.enabled"
 	settingOIDCIssuerURL      = "auth.oidc.issuer_url"
@@ -68,6 +105,37 @@ var runtimeConfigKeys = []string{
 	settingSiteDescription,
 	settingKKFileViewURL,
 	settingAuthLocalRegistration,
+	settingAuthLocalRegistrationApprov,
+	settingAuthPasswordMinLength,
+	settingAuthPasswordRequireUpper,
+	settingAuthPasswordRequireLower,
+	settingAuthPasswordRequireDigit,
+	settingAuthPasswordRequireSymbol,
+	settingAuthUserMaxCredentials,
+	settingAuthUserMaxBindings,
+	settingSecuritySessionTTL,
+	settingSecurityLoginRateLimit,
+	settingServerPublicURL,
+	settingSiteMaintenanceMode,
+	settingSiteMaintenanceMessage,
+	settingSiteAnnouncement,
+	settingSiteTimezone,
+	settingContentAllowDownload,
+	settingContentAllowAnonymous,
+	settingContentDefaultVisibility,
+	settingContentDefaultType,
+	settingContentDefaultPath,
+	settingContentDefaultIndex,
+	settingContentDefaultTag,
+	settingContentDefaultIgnore,
+	settingDeployMaxConcurrent,
+	settingDeployAutoEnabledDefault,
+	settingDeployRetentionDays,
+	settingDeployMaxTasks,
+	settingHookAutoSync,
+	settingNotifyDeployFailureURL,
+	settingPlatformUserFeatures,
+	settingAuditRetentionDays,
 	settingOIDCEnabled,
 	settingOIDCIssuerURL,
 	settingOIDCClientID,
@@ -106,15 +174,16 @@ var runtimeConfigKeySet = func() map[string]bool {
 
 // AdminService provides user administration, system config views, and health checks.
 type AdminService struct {
-	Store     *store.Store
-	Auth      *AuthService
-	Cfg       *platform.Config
-	Content   *ContentService
-	Deploy    *DeployService
-	Box       *platform.SecretBox
-	Log       *platform.Logger
-	StartedAt time.Time
-	Version   string
+	Store       *store.Store
+	Auth        *AuthService
+	Cfg         *platform.Config
+	Content     *ContentService
+	Deploy      *DeployService
+	PlatformSvc *PlatformService
+	Box         *platform.SecretBox
+	Log         *platform.Logger
+	StartedAt   time.Time
+	Version     string
 
 	processSampler *platform.ProcessSampler
 	metricsMu      sync.Mutex
@@ -175,7 +244,41 @@ func loadRuntimeOverrides(st *store.Store, cfg *platform.Config, box *platform.S
 	site := cfg.SiteSnapshot()
 	preview := cfg.PreviewSnapshot()
 	auth := cfg.AuthSnapshot()
+	server := cfg.ServerSnapshot()
+	security := cfg.SecuritySnapshot()
+	content := cfg.ContentSnapshot()
+	deploy := cfg.DeploySnapshot()
+	hook := cfg.HookSnapshot()
+	notify := cfg.NotifySnapshot()
+	platformCfg := cfg.PlatformFeaturesSnapshot()
+	audit := cfg.AuditSnapshot()
 	auth.SecretLoadErrors = map[string]string{}
+	loadBool := func(key string, dst **bool) {
+		if v, ok := settingValue(st, key); ok {
+			if b, err := strconv.ParseBool(strings.TrimSpace(v)); err == nil {
+				*dst = boolPtr(b)
+			}
+		}
+	}
+	loadBoolVal := func(key string, dst *bool) {
+		if v, ok := settingValue(st, key); ok {
+			if b, err := strconv.ParseBool(strings.TrimSpace(v)); err == nil {
+				*dst = b
+			}
+		}
+	}
+	loadInt := func(key string, dst *int) {
+		if v, ok := settingValue(st, key); ok {
+			if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+				*dst = n
+			}
+		}
+	}
+	loadStr := func(key string, dst *string) {
+		if v, ok := settingValue(st, key); ok {
+			*dst = strings.TrimSpace(v)
+		}
+	}
 	if v, ok := settingValue(st, settingSiteName); ok && strings.TrimSpace(v) != "" {
 		site.Name = v
 	}
@@ -185,6 +288,36 @@ func loadRuntimeOverrides(st *store.Store, cfg *platform.Config, box *platform.S
 	if v, ok := settingValue(st, settingKKFileViewURL); ok {
 		preview.KKFileViewURL = strings.TrimRight(strings.TrimSpace(v), "/")
 	}
+	loadBoolVal(settingSiteMaintenanceMode, &site.MaintenanceMode)
+	loadStr(settingSiteMaintenanceMessage, &site.MaintenanceMessage)
+	loadStr(settingSiteAnnouncement, &site.Announcement)
+	loadStr(settingSiteTimezone, &site.Timezone)
+
+	// Runtime general settings.
+	loadStr(settingServerPublicURL, &server.PublicURL)
+	server.PublicURL = strings.TrimRight(server.PublicURL, "/")
+	loadInt(settingSecuritySessionTTL, &security.SessionTTLHours)
+	loadInt(settingSecurityLoginRateLimit, &security.LoginRateLimit)
+	loadBoolVal(settingContentAllowDownload, &content.AllowDownload)
+	loadBool(settingContentAllowAnonymous, &content.AllowAnonymous)
+	if v, ok := settingValue(st, settingContentDefaultVisibility); ok && strings.TrimSpace(v) != "" {
+		content.DefaultVisibility = strings.TrimSpace(v)
+	}
+	loadStr(settingContentDefaultType, &content.DefaultType)
+	loadStr(settingContentDefaultPath, &content.DefaultPath)
+	loadStr(settingContentDefaultIndex, &content.DefaultIndex)
+	loadBoolVal(settingContentDefaultTag, &content.DefaultTag)
+	if v, ok := settingValue(st, settingContentDefaultIgnore); ok {
+		content.DefaultIgnore = decodeStringList(v)
+	}
+	loadInt(settingDeployMaxConcurrent, &deploy.MaxConcurrent)
+	loadBool(settingDeployAutoEnabledDefault, &deploy.AutoEnabledDefault)
+	loadInt(settingDeployRetentionDays, &deploy.RetentionDays)
+	loadInt(settingDeployMaxTasks, &deploy.MaxTasks)
+	loadBool(settingHookAutoSync, &hook.AutoSync)
+	loadStr(settingNotifyDeployFailureURL, &notify.DeployFailureWebhookURL)
+	loadBool(settingPlatformUserFeatures, &platformCfg.UserFeaturesEnabled)
+	loadInt(settingAuditRetentionDays, &audit.RetentionDays)
 
 	// Local registration.
 	if v, ok := settingValue(st, settingAuthLocalRegistration); ok {
@@ -192,6 +325,14 @@ func loadRuntimeOverrides(st *store.Store, cfg *platform.Config, box *platform.S
 			auth.Local.RegistrationEnabled = boolPtr(b)
 		}
 	}
+	loadBool(settingAuthLocalRegistrationApprov, &auth.Local.RegistrationApproval)
+	loadInt(settingAuthPasswordMinLength, &auth.Local.PasswordMinLength)
+	loadBoolVal(settingAuthPasswordRequireUpper, &auth.Local.PasswordRequireUpper)
+	loadBoolVal(settingAuthPasswordRequireLower, &auth.Local.PasswordRequireLower)
+	loadBoolVal(settingAuthPasswordRequireDigit, &auth.Local.PasswordRequireDigit)
+	loadBoolVal(settingAuthPasswordRequireSymbol, &auth.Local.PasswordRequireSymbol)
+	loadInt(settingAuthUserMaxCredentials, &auth.Local.UserMaxCredentials)
+	loadInt(settingAuthUserMaxBindings, &auth.Local.UserMaxBindings)
 
 	// OIDC.
 	if v, ok := settingValue(st, settingOIDCEnabled); ok {
@@ -279,7 +420,19 @@ func loadRuntimeOverrides(st *store.Store, cfg *platform.Config, box *platform.S
 	}
 	loadSecretSetting(st, box, log, settingLDAPBindPassword, &auth.LDAP.BindPassword, auth.SecretLoadErrors)
 
-	cfg.ApplyRuntimeSnapshot(&site, &preview, &auth)
+	cfg.ApplyRuntimeUpdate(platform.RuntimeConfigUpdate{
+		Site:     &site,
+		Server:   &server,
+		Security: &security,
+		Preview:  &preview,
+		Auth:     &auth,
+		Content:  &content,
+		Deploy:   &deploy,
+		Hook:     &hook,
+		Notify:   &notify,
+		Platform: &platformCfg,
+		Audit:    &audit,
+	})
 }
 
 // loadSecretSetting loads one encrypted runtime secret. It returns true when a
@@ -331,6 +484,7 @@ type UserInput struct {
 	DisplayName string `json:"displayName"`
 	Email       string `json:"email"`
 	Role        string `json:"role"`
+	Trusted     *bool  `json:"trusted"`
 }
 
 // UserUpdateInput is the admin user update payload.
@@ -339,10 +493,16 @@ type UserUpdateInput struct {
 	Email       *string `json:"email"`
 	Role        *string `json:"role"`
 	Enabled     *bool   `json:"enabled"`
+	Trusted     *bool   `json:"trusted"`
 }
 
 // ListUsers returns paginated users.
 func (a *AdminService) ListUsers(q string, page, pageSize int) ([]model.User, int, error) {
+	return a.ListUsersFiltered(q, "", page, pageSize)
+}
+
+// ListUsersFiltered returns paginated users with optional status filter.
+func (a *AdminService) ListUsersFiltered(q, status string, page, pageSize int) ([]model.User, int, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -352,7 +512,7 @@ func (a *AdminService) ListUsers(q string, page, pageSize int) ([]model.User, in
 	if pageSize > 100 {
 		pageSize = 100
 	}
-	return a.Store.ListUsers(q, (page-1)*pageSize, pageSize)
+	return a.Store.ListUsersFiltered(q, status, (page-1)*pageSize, pageSize)
 }
 
 // GetUser returns one user.
@@ -376,7 +536,7 @@ func (a *AdminService) CreateUser(actor *model.User, ip string, in UserInput) (*
 	if err := ValidateUsername(in.Username); err != nil {
 		return nil, err
 	}
-	if err := ValidatePassword(in.Password); err != nil {
+	if err := a.validatePassword(in.Password); err != nil {
 		return nil, err
 	}
 	display := strings.TrimSpace(in.DisplayName)
@@ -390,8 +550,8 @@ func (a *AdminService) CreateUser(actor *model.User, ip string, in UserInput) (*
 	if in.Role == "" {
 		in.Role = model.RoleUser
 	}
-	if in.Role != model.RoleAdmin && in.Role != model.RoleUser {
-		return nil, model.ValidationField("role", "角色允许 admin 或 user")
+	if in.Role != model.RoleAdmin && in.Role != model.RoleUser && in.Role != model.RoleAuditor {
+		return nil, model.ValidationField("role", "角色允许 admin、user 或 auditor（只读审计员）")
 	}
 	ex, err := a.Store.GetUserByUsername(in.Username)
 	if err != nil {
@@ -407,6 +567,12 @@ func (a *AdminService) CreateUser(actor *model.User, ip string, in UserInput) (*
 	if display == "" {
 		display = in.Username
 	}
+	// Admin-created accounts are trusted for platform features by default;
+	// administrators may explicitly revoke trust when creating the account.
+	trusted := true
+	if in.Trusted != nil {
+		trusted = *in.Trusted
+	}
 	u := &model.User{
 		ID:           platform.NewID("usr"),
 		Username:     in.Username,
@@ -415,13 +581,22 @@ func (a *AdminService) CreateUser(actor *model.User, ip string, in UserInput) (*
 		Email:        email,
 		Role:         in.Role,
 		Enabled:      true,
+		Trusted:      trusted,
 	}
 	if err := a.Store.CreateUser(u); err != nil {
 		writeAudit(a.Store, actor.ID, actor.Username, "user.create", in.Username, "failure", ip, "")
 		return nil, err
 	}
-	writeAudit(a.Store, actor.ID, actor.Username, "user.create", u.ID, "success", ip, "username="+u.Username+" role="+u.Role)
+	writeAudit(a.Store, actor.ID, actor.Username, "user.create", u.ID, "success", ip, "username="+u.Username+" role="+u.Role+" trusted="+boolStr(u.Trusted))
 	return u, nil
+}
+
+// validatePassword applies the runtime password policy.
+func (a *AdminService) validatePassword(password string) error {
+	if a.Cfg != nil {
+		return ValidatePasswordWithPolicy(password, a.Cfg.PasswordPolicy())
+	}
+	return ValidatePassword(password)
 }
 
 // UpdateUser updates displayName/email/role/enabled with last-admin safeguards.
@@ -452,19 +627,26 @@ func (a *AdminService) UpdateUser(actor *model.User, ip, id string, in UserUpdat
 		u.Email = email
 	}
 	if in.Role != nil {
-		if *in.Role != model.RoleAdmin && *in.Role != model.RoleUser {
-			return nil, model.ValidationField("role", "角色允许 admin 或 user")
+		if *in.Role != model.RoleAdmin && *in.Role != model.RoleUser && *in.Role != model.RoleAuditor {
+			return nil, model.ValidationField("role", "角色允许 admin、user 或 auditor（只读审计员）")
 		}
 		if u.Role == model.RoleAdmin && *in.Role != model.RoleAdmin {
 			demotingAdmin = true
 		}
 		u.Role = *in.Role
 	}
+	if in.Trusted != nil {
+		u.Trusted = *in.Trusted
+	}
 	if in.Enabled != nil {
 		if u.Role == model.RoleAdmin && u.Enabled && !*in.Enabled {
 			disablingAdmin = true
 		}
 		u.Enabled = *in.Enabled
+		if u.Enabled {
+			// Enabling an account also clears the pending-approval marker.
+			u.PendingApproval = false
+		}
 	}
 	guard := demotingAdmin || disablingAdmin
 	if guard {
@@ -489,7 +671,7 @@ func (a *AdminService) UpdateUser(actor *model.User, ip, id string, in UserUpdat
 	if ids, err := a.Store.ListIdentitiesByUser(u.ID); err == nil {
 		u.Identities = ids
 	}
-	writeAudit(a.Store, actor.ID, actor.Username, "user.update", u.ID, "success", ip, "")
+	writeAudit(a.Store, actor.ID, actor.Username, "user.update", u.ID, "success", ip, "role="+u.Role+" trusted="+boolStr(u.Trusted)+" enabled="+boolStr(u.Enabled))
 	return u, nil
 }
 
@@ -537,7 +719,7 @@ func (a *AdminService) ResetPassword(actor *model.User, ip, id, newPassword stri
 	if u == nil {
 		return model.ErrNotFound("用户不存在")
 	}
-	if err := ValidatePassword(newPassword); err != nil {
+	if err := a.validatePassword(newPassword); err != nil {
 		return err
 	}
 	hash, err := HashPassword(newPassword)
@@ -581,6 +763,9 @@ func (a *AdminService) ToggleUser(actor *model.User, ip, id string) (*model.User
 		}
 	}
 	u.Enabled = newEnabled
+	if newEnabled {
+		u.PendingApproval = false
+	}
 	updated, err := a.Store.UpdateUserIfKeepAdmin(u, guard)
 	if err != nil {
 		return nil, err
@@ -593,6 +778,46 @@ func (a *AdminService) ToggleUser(actor *model.User, ip, id string) (*model.User
 	}
 	writeAudit(a.Store, actor.ID, actor.Username, "user.toggle", u.ID, "success", ip, "enabled="+boolStr(newEnabled))
 	return u, nil
+}
+
+// ApproveUser approves a pending self-registered account (enables it).
+func (a *AdminService) ApproveUser(actor *model.User, ip, id string) (*model.User, error) {
+	a.userMu.Lock()
+	defer a.userMu.Unlock()
+	u, err := a.Store.GetUser(id)
+	if err != nil {
+		return nil, err
+	}
+	if u == nil {
+		return nil, model.ErrNotFound("用户不存在")
+	}
+	if !u.PendingApproval && u.Enabled {
+		return nil, model.ErrConflict("该用户无需审批")
+	}
+	u.Enabled = true
+	u.PendingApproval = false
+	updated, err := a.Store.UpdateUserIfKeepAdmin(u, false)
+	if err != nil {
+		return nil, err
+	}
+	if !updated {
+		return nil, model.ErrNotFound("用户不存在")
+	}
+	writeAudit(a.Store, actor.ID, actor.Username, "user.approve", u.ID, "success", ip, "username="+u.Username)
+	return u, nil
+}
+
+// ListUserOptions returns active user options for authorization pickers.
+func (a *AdminService) ListUserOptions(q string) ([]UserOption, error) {
+	users, err := a.Store.ListUserOptions(q, 30)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]UserOption, 0, len(users))
+	for _, u := range users {
+		out = append(out, UserOption{ID: u.ID, Username: u.Username, DisplayName: u.DisplayName})
+	}
+	return out, nil
 }
 
 func boolStr(b bool) string {
@@ -711,15 +936,28 @@ func (a *AdminService) ConfigView() map[string]any {
 		_ = os.Remove(name)
 		return true
 	}
+	serverCfg := a.Cfg.ServerSnapshot()
+	securityCfg := a.Cfg.SecuritySnapshot()
+	contentCfg := a.Cfg.ContentSnapshot()
+	deployCfg := a.Cfg.DeploySnapshot()
+	hookCfg := a.Cfg.HookSnapshot()
+	notifyCfg := a.Cfg.NotifySnapshot()
+	platformCfg := a.Cfg.PlatformFeaturesSnapshot()
+	auditCfg := a.Cfg.AuditSnapshot()
+	localCfg := authCfg.Local
 	return map[string]any{
 		"site": map[string]any{
-			"name":        site.Name,
-			"description": site.Description,
+			"name":               site.Name,
+			"description":        site.Description,
+			"maintenanceMode":    site.MaintenanceMode,
+			"maintenanceMessage": site.MaintenanceMessage,
+			"announcement":       site.Announcement,
+			"timezone":           site.Timezone,
 		},
 		"server": map[string]any{
-			"host":      a.Cfg.Server.Host,
-			"port":      a.Cfg.Server.Port,
-			"publicUrl": a.Cfg.Server.PublicURL,
+			"host":      serverCfg.Host,
+			"port":      serverCfg.Port,
+			"publicUrl": serverCfg.PublicURL,
 		},
 		"preview": map[string]any{
 			"kkfileviewUrl": preview.KKFileViewURL,
@@ -742,13 +980,43 @@ func (a *AdminService) ConfigView() map[string]any {
 			"masterKeyConfigured": a.Box.Enabled(),
 			"masterKeyId":         a.Box.KeyID(),
 			"cookieSecure":        a.Cfg.CookieSecureEnabled(),
-			"sessionTtlHours":     a.Cfg.Security.SessionTTLHours,
-			"loginRateLimit":      a.Cfg.Security.LoginRateLimit,
+			"sessionTtlHours":     securityCfg.SessionTTLHours,
+			"loginRateLimit":      securityCfg.LoginRateLimit,
+		},
+		"content": map[string]any{
+			"allowDownload":     contentCfg.AllowDownload,
+			"allowAnonymous":    platform.BoolValue(contentCfg.AllowAnonymous, true),
+			"defaultVisibility": contentCfg.DefaultVisibility,
+			"defaultType":       contentCfg.DefaultType,
+			"defaultPath":       contentCfg.DefaultPath,
+			"defaultIndex":      contentCfg.DefaultIndex,
+			"defaultTag":        contentCfg.DefaultTag,
+			"defaultIgnore":     nonNilSlice(contentCfg.DefaultIgnore),
+		},
+		"hook": map[string]any{
+			"autoSync": platform.BoolValue(hookCfg.AutoSync, true),
+		},
+		"notify": map[string]any{
+			"deployFailureWebhookUrl": notifyCfg.DeployFailureWebhookURL,
+		},
+		"platform": map[string]any{
+			"userFeaturesEnabled": platform.BoolValue(platformCfg.UserFeaturesEnabled, true),
+		},
+		"audit": map[string]any{
+			"retentionDays": auditCfg.RetentionDays,
 		},
 		"auth": map[string]any{
 			"local": map[string]any{
-				"enabled":             localEnabled,
-				"registrationEnabled": localRegistration,
+				"enabled":               localEnabled,
+				"registrationEnabled":   localRegistration,
+				"registrationApproval":  platform.BoolValue(localCfg.RegistrationApproval, true),
+				"passwordMinLength":     localCfg.PasswordMinLength,
+				"passwordRequireUpper":  localCfg.PasswordRequireUpper,
+				"passwordRequireLower":  localCfg.PasswordRequireLower,
+				"passwordRequireDigit":  localCfg.PasswordRequireDigit,
+				"passwordRequireSymbol": localCfg.PasswordRequireSymbol,
+				"userMaxCredentials":    localCfg.UserMaxCredentials,
+				"userMaxBindings":       localCfg.UserMaxBindings,
 			},
 			"oidc": map[string]any{
 				"enabled":             authCfg.OIDC.Enabled,
@@ -797,7 +1065,10 @@ func (a *AdminService) ConfigView() map[string]any {
 		},
 		"warnings": warnings,
 		"deploy": map[string]any{
-			"maxConcurrent": a.Cfg.Deploy.MaxConcurrent,
+			"maxConcurrent":      deployCfg.MaxConcurrent,
+			"autoEnabledDefault": platform.BoolValue(deployCfg.AutoEnabledDefault, true),
+			"retentionDays":      deployCfg.RetentionDays,
+			"maxTasks":           deployCfg.MaxTasks,
 		},
 		"fileInfo": map[string]any{
 			"mode":                  a.Cfg.FileInfo.Mode,
@@ -853,9 +1124,21 @@ func (a *AdminService) UpdateRuntimeConfig(actor *model.User, ip string, patch m
 	authChanged := false
 	touched := map[string]bool{}
 
+	nextSite := a.Cfg.SiteSnapshot()
+	nextServer := a.Cfg.ServerSnapshot()
+	nextSecurity := a.Cfg.SecuritySnapshot()
+	nextContent := a.Cfg.ContentSnapshot()
+	nextDeploy := a.Cfg.DeploySnapshot()
+	nextHook := a.Cfg.HookSnapshot()
+	nextNotify := a.Cfg.NotifySnapshot()
+	nextPlatform := a.Cfg.PlatformFeaturesSnapshot()
+	nextAudit := a.Cfg.AuditSnapshot()
+	siteChanged, serverChanged, securityChanged, contentChanged := false, false, false, false
+	deployChanged, hookChanged, notifyChanged, platformChanged, auditChanged := false, false, false, false, false
+
 	var writes []pendingSetting
 	var secrets []pendingSetting
-	var newSiteName, newSiteDescription, newKK *string
+	var newKK *string
 
 	for _, k := range keys {
 		if !runtimeConfigKeySet[k] {
@@ -874,15 +1157,284 @@ func (a *AdminService) UpdateRuntimeConfig(actor *model.User, ip string, patch m
 			if s == "" {
 				return model.ValidationField(k, "站点名称不能为空")
 			}
-			newSiteName = &s
+			nextSite.Name = s
+			siteChanged = true
 			writes = append(writes, pendingSetting{k, s})
 		case settingSiteDescription:
 			s, err := patchStringValue(v)
 			if err != nil {
 				return model.ValidationField(k, "值必须为字符串")
 			}
-			newSiteDescription = &s
+			nextSite.Description = s
+			siteChanged = true
 			writes = append(writes, pendingSetting{k, s})
+		case settingSiteMaintenanceMode:
+			b, err := patchBoolValue(v)
+			if err != nil {
+				return model.ValidationField(k, "值必须为布尔值")
+			}
+			nextSite.MaintenanceMode = b
+			siteChanged = true
+			writes = append(writes, pendingSetting{k, boolStr(b)})
+		case settingSiteMaintenanceMessage:
+			s, err := patchStringValue(v)
+			if err != nil {
+				return model.ValidationField(k, "值必须为字符串")
+			}
+			if len([]rune(s)) > 1000 {
+				return model.ValidationField(k, "维护提示不能超过 1000 个字符")
+			}
+			nextSite.MaintenanceMessage = s
+			siteChanged = true
+			writes = append(writes, pendingSetting{k, s})
+		case settingSiteAnnouncement:
+			s, err := patchStringValue(v)
+			if err != nil {
+				return model.ValidationField(k, "值必须为字符串")
+			}
+			if len([]rune(s)) > 2000 {
+				return model.ValidationField(k, "公告内容不能超过 2000 个字符")
+			}
+			nextSite.Announcement = s
+			siteChanged = true
+			writes = append(writes, pendingSetting{k, s})
+		case settingSiteTimezone:
+			s, err := patchStringValue(v)
+			if err != nil {
+				return model.ValidationField(k, "值必须为字符串")
+			}
+			if s != "" {
+				if _, lerr := time.LoadLocation(s); lerr != nil {
+					return model.ValidationField(k, "时区必须为合法 IANA 时区名（如 Asia/Shanghai），或留空使用服务器本地时区")
+				}
+			}
+			nextSite.Timezone = s
+			siteChanged = true
+			writes = append(writes, pendingSetting{k, s})
+		case settingServerPublicURL:
+			s, err := patchStringValue(v)
+			if err != nil {
+				return model.ValidationField(k, "值必须为字符串")
+			}
+			s = strings.TrimRight(s, "/")
+			if s != "" && !isHTTPURL(s) {
+				return model.ValidationField(k, "对外地址必须以 http:// 或 https:// 开头")
+			}
+			nextServer.PublicURL = s
+			serverChanged = true
+			writes = append(writes, pendingSetting{k, s})
+		case settingSecuritySessionTTL:
+			n, err := patchIntValue(v)
+			if err != nil || n < 1 || n > 8760 {
+				return model.ValidationField(k, "会话有效期必须为 1-8760 之间的整数（小时）")
+			}
+			nextSecurity.SessionTTLHours = n
+			securityChanged = true
+			writes = append(writes, pendingSetting{k, strconv.Itoa(n)})
+		case settingSecurityLoginRateLimit:
+			n, err := patchIntValue(v)
+			if err != nil || n < 1 || n > 1000 {
+				return model.ValidationField(k, "限流阈值必须为 1-1000 之间的整数")
+			}
+			nextSecurity.LoginRateLimit = n
+			securityChanged = true
+			writes = append(writes, pendingSetting{k, strconv.Itoa(n)})
+		case settingContentAllowDownload:
+			b, err := patchBoolValue(v)
+			if err != nil {
+				return model.ValidationField(k, "值必须为布尔值")
+			}
+			nextContent.AllowDownload = b
+			contentChanged = true
+			writes = append(writes, pendingSetting{k, boolStr(b)})
+		case settingContentAllowAnonymous:
+			b, err := patchBoolValue(v)
+			if err != nil {
+				return model.ValidationField(k, "值必须为布尔值")
+			}
+			nextContent.AllowAnonymous = boolPtr(b)
+			contentChanged = true
+			writes = append(writes, pendingSetting{k, boolStr(b)})
+		case settingContentDefaultVisibility:
+			s, err := patchStringValue(v)
+			if err != nil || !model.ValidVisibility(s) {
+				return model.ValidationField(k, "默认可见性允许 public|logged_in|restricted|admin_only")
+			}
+			nextContent.DefaultVisibility = s
+			contentChanged = true
+			writes = append(writes, pendingSetting{k, s})
+		case settingContentDefaultType:
+			s, err := patchStringValue(v)
+			if err != nil {
+				return model.ValidationField(k, "值必须为字符串")
+			}
+			if len(s) > 50 {
+				return model.ValidationField(k, "内容类型不能超过 50 个字符")
+			}
+			nextContent.DefaultType = s
+			contentChanged = true
+			writes = append(writes, pendingSetting{k, s})
+		case settingContentDefaultPath:
+			s, err := patchStringValue(v)
+			if err != nil {
+				return model.ValidationField(k, "值必须为字符串")
+			}
+			norm, ok := normalizeTemplatePath(s)
+			if !ok {
+				return model.ValidationField(k, "内容路径非法（不能为绝对路径、上级目录或隐藏目录）")
+			}
+			if norm == "" {
+				norm = "docs"
+			}
+			nextContent.DefaultPath = norm
+			contentChanged = true
+			writes = append(writes, pendingSetting{k, norm})
+		case settingContentDefaultIndex:
+			s, err := patchStringValue(v)
+			if err != nil {
+				return model.ValidationField(k, "值必须为字符串")
+			}
+			norm, ok := normalizeTemplatePath(s)
+			if !ok {
+				return model.ValidationField(k, "首页文件路径非法（不能为绝对路径、上级目录或隐藏目录）")
+			}
+			nextContent.DefaultIndex = norm
+			contentChanged = true
+			writes = append(writes, pendingSetting{k, norm})
+		case settingContentDefaultTag:
+			b, err := patchBoolValue(v)
+			if err != nil {
+				return model.ValidationField(k, "值必须为布尔值")
+			}
+			nextContent.DefaultTag = b
+			contentChanged = true
+			writes = append(writes, pendingSetting{k, boolStr(b)})
+		case settingContentDefaultIgnore:
+			list, err := patchStringListValue(v)
+			if err != nil {
+				return model.ValidationField(k, "值必须为字符串数组或逗号/空白分隔字符串")
+			}
+			if len(list) > 100 {
+				return model.ValidationField(k, "忽略规则不能超过 100 项")
+			}
+			for _, item := range list {
+				if len(item) > 200 || strings.Contains(item, "..") {
+					return model.ValidationField(k, "忽略规则项非法（不能包含 .. 且不超过 200 个字符）")
+				}
+			}
+			nextContent.DefaultIgnore = list
+			contentChanged = true
+			writes = append(writes, pendingSetting{k, encodeStringList(list)})
+		case settingDeployMaxConcurrent:
+			n, err := patchIntValue(v)
+			if err != nil || n < 1 || n > 16 {
+				return model.ValidationField(k, "部署并发数必须为 1-16 之间的整数")
+			}
+			nextDeploy.MaxConcurrent = n
+			deployChanged = true
+			writes = append(writes, pendingSetting{k, strconv.Itoa(n)})
+		case settingDeployAutoEnabledDefault:
+			b, err := patchBoolValue(v)
+			if err != nil {
+				return model.ValidationField(k, "值必须为布尔值")
+			}
+			nextDeploy.AutoEnabledDefault = boolPtr(b)
+			deployChanged = true
+			writes = append(writes, pendingSetting{k, boolStr(b)})
+		case settingDeployRetentionDays:
+			n, err := patchIntValue(v)
+			if err != nil || n < 0 || n > 3650 {
+				return model.ValidationField(k, "部署任务保留天数必须为 0-3650 之间的整数（0 表示不按时间清理）")
+			}
+			nextDeploy.RetentionDays = n
+			deployChanged = true
+			writes = append(writes, pendingSetting{k, strconv.Itoa(n)})
+		case settingDeployMaxTasks:
+			n, err := patchIntValue(v)
+			if err != nil || n < 0 || n > 100000 {
+				return model.ValidationField(k, "部署任务最大保留条数必须为 0-100000 之间的整数（0 表示不限制）")
+			}
+			nextDeploy.MaxTasks = n
+			deployChanged = true
+			writes = append(writes, pendingSetting{k, strconv.Itoa(n)})
+		case settingHookAutoSync:
+			b, err := patchBoolValue(v)
+			if err != nil {
+				return model.ValidationField(k, "值必须为布尔值")
+			}
+			nextHook.AutoSync = boolPtr(b)
+			hookChanged = true
+			writes = append(writes, pendingSetting{k, boolStr(b)})
+		case settingNotifyDeployFailureURL:
+			s, err := patchStringValue(v)
+			if err != nil {
+				return model.ValidationField(k, "值必须为字符串")
+			}
+			if s != "" {
+				if verr := ValidateDeployNotifyURL(s); verr != nil {
+					return model.ValidationField(k, "通知地址非法："+verr.Error())
+				}
+			}
+			nextNotify.DeployFailureWebhookURL = s
+			notifyChanged = true
+			writes = append(writes, pendingSetting{k, s})
+		case settingPlatformUserFeatures:
+			b, err := patchBoolValue(v)
+			if err != nil {
+				return model.ValidationField(k, "值必须为布尔值")
+			}
+			nextPlatform.UserFeaturesEnabled = boolPtr(b)
+			platformChanged = true
+			writes = append(writes, pendingSetting{k, boolStr(b)})
+		case settingAuditRetentionDays:
+			n, err := patchIntValue(v)
+			if err != nil || n < 0 || n > 3650 {
+				return model.ValidationField(k, "审计日志保留天数必须为 0-3650 之间的整数（0 表示永久保留）")
+			}
+			nextAudit.RetentionDays = n
+			auditChanged = true
+			writes = append(writes, pendingSetting{k, strconv.Itoa(n)})
+		case settingAuthLocalRegistrationApprov:
+			b, err := patchBoolValue(v)
+			if err != nil {
+				return model.ValidationField(k, "值必须为布尔值")
+			}
+			nextAuth.Local.RegistrationApproval = boolPtr(b)
+			writes = append(writes, pendingSetting{k, boolStr(b)})
+		case settingAuthPasswordMinLength:
+			n, err := patchIntValue(v)
+			if err != nil || n < 8 || n > 64 {
+				return model.ValidationField(k, "密码最小长度必须为 8-64 之间的整数")
+			}
+			nextAuth.Local.PasswordMinLength = n
+			writes = append(writes, pendingSetting{k, strconv.Itoa(n)})
+		case settingAuthPasswordRequireUpper, settingAuthPasswordRequireLower, settingAuthPasswordRequireDigit, settingAuthPasswordRequireSymbol:
+			b, err := patchBoolValue(v)
+			if err != nil {
+				return model.ValidationField(k, "值必须为布尔值")
+			}
+			switch k {
+			case settingAuthPasswordRequireUpper:
+				nextAuth.Local.PasswordRequireUpper = b
+			case settingAuthPasswordRequireLower:
+				nextAuth.Local.PasswordRequireLower = b
+			case settingAuthPasswordRequireDigit:
+				nextAuth.Local.PasswordRequireDigit = b
+			case settingAuthPasswordRequireSymbol:
+				nextAuth.Local.PasswordRequireSymbol = b
+			}
+			writes = append(writes, pendingSetting{k, boolStr(b)})
+		case settingAuthUserMaxCredentials, settingAuthUserMaxBindings:
+			n, err := patchIntValue(v)
+			if err != nil || n < 0 || n > 100000 {
+				return model.ValidationField(k, "配额必须为 0-100000 之间的整数（0 表示不限）")
+			}
+			if k == settingAuthUserMaxCredentials {
+				nextAuth.Local.UserMaxCredentials = n
+			} else {
+				nextAuth.Local.UserMaxBindings = n
+			}
+			writes = append(writes, pendingSetting{k, strconv.Itoa(n)})
 		case settingKKFileViewURL:
 			s, err := patchStringValue(v)
 			if err != nil {
@@ -1166,17 +1718,6 @@ func (a *AdminService) UpdateRuntimeConfig(actor *model.User, ip string, patch m
 		return err
 	}
 
-	var siteUpdate *platform.SiteConfig
-	if newSiteName != nil || newSiteDescription != nil {
-		s := a.Cfg.SiteSnapshot()
-		if newSiteName != nil {
-			s.Name = *newSiteName
-		}
-		if newSiteDescription != nil {
-			s.Description = *newSiteDescription
-		}
-		siteUpdate = &s
-	}
 	var previewUpdate *platform.PreviewConfig
 	if newKK != nil {
 		p := a.Cfg.PreviewSnapshot()
@@ -1187,13 +1728,40 @@ func (a *AdminService) UpdateRuntimeConfig(actor *model.User, ip string, patch m
 	if authChanged {
 		authUpdate = &nextAuth
 	}
-	if siteUpdate != nil || previewUpdate != nil || authUpdate != nil {
-		a.Cfg.ApplyRuntimeSnapshot(siteUpdate, previewUpdate, authUpdate)
+	update := platform.RuntimeConfigUpdate{Preview: previewUpdate, Auth: authUpdate}
+	if siteChanged {
+		update.Site = &nextSite
 	}
+	if serverChanged {
+		update.Server = &nextServer
+	}
+	if securityChanged {
+		update.Security = &nextSecurity
+	}
+	if contentChanged {
+		update.Content = &nextContent
+	}
+	if deployChanged {
+		update.Deploy = &nextDeploy
+	}
+	if hookChanged {
+		update.Hook = &nextHook
+	}
+	if notifyChanged {
+		update.Notify = &nextNotify
+	}
+	if platformChanged {
+		update.Platform = &nextPlatform
+	}
+	if auditChanged {
+		update.Audit = &nextAudit
+	}
+	a.Cfg.ApplyRuntimeUpdate(update)
 	if authChanged && a.Auth != nil {
 		if a.Auth.Cfg != nil && a.Auth.Cfg != a.Cfg {
 			a.Auth.Cfg.ApplyRuntimeSnapshot(nil, nil, &nextAuth)
 		}
+		a.Auth.ApplyRateLimits()
 		if len(touched) > 0 {
 			a.Auth.ReloadProviders()
 			if touched["oidc"] && nextAuth.OIDC.Enabled {
@@ -1204,10 +1772,82 @@ func (a *AdminService) UpdateRuntimeConfig(actor *model.User, ip string, patch m
 			}
 		}
 	}
+	if securityChanged && a.Auth != nil {
+		a.Auth.ApplyRateLimits()
+	}
+	if deployChanged && a.Deploy != nil {
+		a.Deploy.Notify()
+	}
+	if contentChanged && a.Content != nil {
+		// Default content template / visibility-affecting settings changed:
+		// clear derived content caches so new reads take effect immediately.
+		a.Content.Cache.Clear()
+		a.Content.BumpGlobal()
+	}
+	if (serverChanged || hookChanged) && a.Cfg.HookAutoSync() && a.Cfg.PublicURL() != "" {
+		ps := a.PlatformService()
+		if ps != nil {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+				defer cancel()
+				ps.SyncAllHooks(ctx, actor, ip)
+			}()
+		}
+	}
 
 	actorID, actorName := actorOf(actor)
 	writeAudit(a.Store, actorID, actorName, "config.update", "runtime", "success", ip, strings.Join(keys, ","))
 	return nil
+}
+
+// PlatformService returns the platform service wired for admin side effects.
+// AdminService keeps an optional reference set by NewAdminService callers.
+func (a *AdminService) PlatformService() *PlatformService {
+	return a.PlatformSvc
+}
+
+// normalizeTemplatePath normalizes a runtime content path template. The second
+// result is false for unsafe values (absolute, traversal, backslash escapes,
+// hidden segments or reserved artifact names).
+func normalizeTemplatePath(p string) (string, bool) {
+	p = strings.TrimSpace(strings.ReplaceAll(p, "\\", "/"))
+	p = strings.Trim(p, "/")
+	if p == "." || p == "" {
+		return "", true
+	}
+	if len(p) > 300 {
+		return "", false
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", false
+		}
+		if strings.HasPrefix(seg, ".") {
+			return "", false
+		}
+		if seg == "gitage.config.json" || seg == "gitage.push.json" {
+			return "", false
+		}
+	}
+	return p, true
+}
+
+func patchIntValue(v any) (int, error) {
+	switch t := v.(type) {
+	case float64:
+		if t != math.Trunc(t) {
+			return 0, errors.New("not an int")
+		}
+		return int(t), nil
+	case int:
+		return t, nil
+	case int64:
+		return int(t), nil
+	case string:
+		n, err := strconv.Atoi(strings.TrimSpace(t))
+		return n, err
+	}
+	return 0, errors.New("not an int")
 }
 
 func cloneAuthConfig(c platform.AuthConfig) platform.AuthConfig {
@@ -1629,7 +2269,7 @@ func (a *AdminService) Health() map[string]any {
 		"deploy": map[string]any{
 			"running":       len(tasks),
 			"queued":        len(queued),
-			"maxConcurrent": a.Cfg.Deploy.MaxConcurrent,
+			"maxConcurrent": a.Cfg.DeployMaxConcurrent(),
 		},
 		"fileInfo": map[string]any{
 			"mode":            a.Cfg.FileInfo.Mode,

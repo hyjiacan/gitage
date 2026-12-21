@@ -385,6 +385,11 @@ func (c *ContentService) IndexBranch(ctx context.Context, owner, repo, branchKey
 		if p == "" || strings.HasPrefix(p, "../") {
 			continue
 		}
+		// Never index hidden files, internal artifacts or unsafe paths so recent
+		// updates can never leak them.
+		if !isSafeIndexedContentPath(p) {
+			continue
+		}
 		if seen[p] {
 			continue
 		}
@@ -438,7 +443,10 @@ func (c *ContentService) ClearFileMetaAndRebuild() error {
 	return nil
 }
 
-// RecentUpdates returns recently modified files for a branch.
+// RecentUpdates returns recently modified visible files for a branch.
+// Hidden files, internal artifacts (.assets, gitage config/push files), unsafe
+// paths, symlinks, directories and deleted entries are filtered BEFORE the
+// result limit is applied.
 func (c *ContentService) RecentUpdates(owner, repo, branchKey string, limit int) ([]RecentItem, error) {
 	bi, err := c.loadBranch(owner, repo, branchKey)
 	if err != nil {
@@ -455,16 +463,18 @@ func (c *ContentService) RecentUpdates(owner, repo, branchKey string, limit int)
 	}
 	unlock := c.Locks.RLock(bi.fullName())
 	defer unlock()
-	records, err := c.Store.ListRecentFileMeta(owner, repo, branchKey, limit*2)
+	// Fetch a large candidate window, then filter before applying the limit.
+	records, err := c.Store.ListRecentFileMeta(owner, repo, branchKey, 2000)
 	if err != nil {
 		return nil, err
 	}
-	var items []RecentItem
+	items := make([]RecentItem, 0, limit)
+	seen := map[string]bool{}
 	for _, r := range records {
-		abs := filepath.Join(bi.ContentAbs, filepath.FromSlash(r.Path))
-		if !platform.FileExists(abs) {
+		if seen[r.Path] || !c.isVisibleContentFile(bi, r.Path) {
 			continue
 		}
+		seen[r.Path] = true
 		items = append(items, RecentItem{
 			Path: r.Path,
 			Name: filepath.Base(r.Path),
@@ -481,24 +491,34 @@ func (c *ContentService) RecentUpdates(owner, repo, branchKey string, limit int)
 			if werr != nil {
 				return nil
 			}
-			if len(candidates) >= 100 {
+			if len(candidates) >= 500 {
 				return filepath.SkipAll
 			}
-			if d.IsDir() {
-				name := d.Name()
-				if p != bi.ContentAbs && (strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".assets")) {
+			if p != bi.ContentAbs && d.Type()&os.ModeSymlink != 0 {
+				if d.IsDir() {
 					return filepath.SkipDir
 				}
 				return nil
 			}
-			if reservedArtifactNames[d.Name()] || strings.HasPrefix(d.Name(), ".") {
+			if d.IsDir() {
+				name := d.Name()
+				if p != bi.ContentAbs && (strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".assets") || reservedArtifactNames[name]) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if reservedArtifactNames[d.Name()] || strings.HasPrefix(d.Name(), ".") || strings.HasSuffix(d.Name(), ".assets") {
 				return nil
 			}
 			rel, rerr := filepath.Rel(bi.ContentAbs, p)
 			if rerr != nil {
 				return nil
 			}
-			candidates = append(candidates, filepath.ToSlash(rel))
+			relSlash := filepath.ToSlash(rel)
+			if !c.isVisibleContentFile(bi, relSlash) {
+				return nil
+			}
+			candidates = append(candidates, relSlash)
 			return nil
 		})
 		metas := c.lazyMetaBatch(bi, candidates)

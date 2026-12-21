@@ -1,10 +1,15 @@
+export type UserRole = 'admin' | 'user' | 'auditor'
+
 export interface User {
   id: string
   username: string
   displayName: string
   email: string
-  role: 'admin' | 'user'
+  role: UserRole
   enabled: boolean
+  selfRegistered?: boolean
+  trusted: boolean
+  pendingApproval?: boolean
   createdAt: string
   updatedAt: string
   identities?: AuthIdentity[]
@@ -27,6 +32,12 @@ export interface MetaInfo {
   fileInfoMode: 'off' | 'lazy' | 'indexed'
   features: Record<string, unknown>
   version: string
+  timezone?: string
+  allowDownload?: boolean
+  allowAnonymous?: boolean
+  maintenanceMode?: boolean
+  maintenanceMessage?: string
+  announcement?: string
 }
 
 export interface FileMeta {
@@ -162,9 +173,12 @@ export interface Credential {
   secretLast4: string
   ownerUserId: string
   ownerUsername?: string
+  enabled: boolean
   createdAt: string
   updatedAt: string
 }
+
+export type Visibility = 'public' | 'logged_in' | 'restricted' | 'admin_only'
 
 export interface Binding {
   id: string
@@ -173,15 +187,43 @@ export interface Binding {
   platform?: string
   owner: string
   ownerUserId: string
+  ownerUsername?: string
   repo: string
   branch: string
   branchKey: string
   hookUrl: string
   webhookId: string
   enabled: boolean
+  visibility: Visibility
+  autoDeploy: boolean
+  credentialEnabled?: boolean
   createdAt: string
   updatedAt: string
   webhookSecret?: string
+}
+
+export interface UserOption {
+  id: string
+  username: string
+  displayName: string
+}
+
+export interface BindingVisibility {
+  bindingId: string
+  visibility: Visibility
+  users: UserOption[]
+}
+
+export interface AdminSessionItem {
+  id: string
+  userId: string
+  username: string
+  displayName: string
+  ip: string
+  userAgent: string
+  createdAt: string
+  expiresAt: string
+  current: boolean
 }
 
 export interface ListResponse<T> {

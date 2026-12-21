@@ -14,14 +14,19 @@
       <span class="faint">共 {{ total }} 个分支</span>
     </div>
 
-    <div v-if="error" class="error-alert">
+    <div v-if="unauthorized" class="not-found-block">
+      <EmptyState title="请先登录后访问内容" description="站点当前要求登录后才能查看已发布的项目。">
+        <a href="/manage/login">前往登录</a>
+      </EmptyState>
+    </div>
+    <div v-else-if="error" class="error-alert">
       <span>加载失败：{{ error }}</span>
       <el-button size="small" @click="load">重试</el-button>
     </div>
 
     <div v-if="loading" class="loading-block">正在加载项目列表…</div>
-    <EmptyState v-else-if="items.length === 0" title="没有匹配的项目" description="尝试清空用户过滤条件，或确认项目已完成部署。" />
-    <div v-else class="table-wrap">
+    <EmptyState v-else-if="!unauthorized && items.length === 0" title="没有匹配的项目" description="尝试清空用户过滤条件，或确认项目已完成部署。" />
+    <div v-else-if="!unauthorized" class="table-wrap">
       <table class="simple-table">
         <thead>
           <tr>
@@ -34,11 +39,11 @@
         <tbody>
           <tr v-for="item in items" :key="`${item.owner}/${item.repo}/${item.branchKey}`">
             <td>
-              <router-link :to="publicProjectPath(item.owner, item.repo, item.branchKey)">{{ item.owner }}/{{ item.repo }}</router-link>
-              <span v-if="item.readme" class="faint mono-text readme-hint">{{ item.readme }}</span>
+              <router-link :to="publicProjectPath(item.owner, item.repo, item.branchKey)" :title="`${item.owner}/${item.repo}`">{{ item.owner }}/{{ item.repo }}</router-link>
+              <span v-if="item.readme" class="faint mono-text readme-hint" :title="item.readme">{{ item.readme }}</span>
             </td>
-            <td><span class="branch-tag mono-text">{{ item.branch }}</span></td>
-            <td class="desc-cell">{{ description(item) || '—' }}</td>
+            <td><span class="branch-tag mono-text" :title="item.branch">{{ item.branch }}</span></td>
+            <td class="desc-cell" :title="description(item)">{{ description(item) || '—' }}</td>
             <td><RelativeTime :date="item.updatedAt" /></td>
           </tr>
         </tbody>
@@ -61,7 +66,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import type { ProjectItem } from '@/types'
-import { errorMessage } from '@/api/client'
+import { ApiClientError, errorMessage } from '@/api/client'
 import { listProjects } from '@/api'
 import { publicProjectPath } from '@/utils/path'
 import RelativeTime from '@/components/RelativeTime.vue'
@@ -76,6 +81,7 @@ const items = ref<ProjectItem[]>([])
 const total = ref(0)
 const loading = ref(true)
 const error = ref('')
+const unauthorized = ref(false)
 
 function description(item: ProjectItem): string {
   const repo = item.push?.repository
@@ -96,12 +102,17 @@ function reloadFromFirstPage() {
 async function load() {
   loading.value = true
   error.value = ''
+  unauthorized.value = false
   try {
     const res = await listProjects({ user: appliedUser.value || undefined, sort: sortBy.value, page: page.value, pageSize })
     items.value = res.items
     total.value = res.total
   } catch (e) {
-    error.value = errorMessage(e)
+    if (e instanceof ApiClientError && (e.status === 401 || e.status === 403)) {
+      unauthorized.value = true
+    } else {
+      error.value = errorMessage(e)
+    }
   } finally {
     loading.value = false
   }
@@ -130,6 +141,8 @@ onMounted(load)
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
+  overflow-wrap: anywhere;
+  max-width: 420px;
 }
 .simple-table tbody tr:last-child td {
   border-bottom: none;
@@ -139,6 +152,14 @@ onMounted(load)
 }
 .readme-hint {
   margin-left: 8px;
+  overflow-wrap: anywhere;
+}
+.branch-tag {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: inline-block;
+  vertical-align: middle;
 }
 .branch-tag {
   background: var(--surface-muted);
@@ -159,5 +180,6 @@ onMounted(load)
   display: flex;
   justify-content: flex-end;
   margin-top: 14px;
+  overflow-x: auto;
 }
 </style>

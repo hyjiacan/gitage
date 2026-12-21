@@ -149,3 +149,12 @@ func (s *Store) ListSettings() (map[string]string, error) {
 	}
 	return out, rows.Err()
 }
+
+// DeleteAuditLogsBefore removes audit log rows older than cutoff.
+func (s *Store) DeleteAuditLogsBefore(cutoff time.Time) (int64, error) {
+	res, err := s.DB.Exec(`DELETE FROM audit_log WHERE unixepoch(created_at, 'subsec') < unixepoch(?, 'subsec')`, timeStr(cutoff))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}

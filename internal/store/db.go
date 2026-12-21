@@ -196,6 +196,26 @@ var migrations = [][]string{
 	{
 		`ALTER TABLE admin_user ADD COLUMN self_registered INTEGER NOT NULL DEFAULT 0`,
 	},
+	// Version 3: auditor role, trusted flag, registration approval, credential
+	// enable flag, repository binding visibility/auto-deploy and authorized users.
+	// The auditor role is stored in a dedicated column so the original role
+	// CHECK constraint stays valid without rebuilding the table.
+	{
+		`ALTER TABLE admin_user ADD COLUMN trusted INTEGER NOT NULL DEFAULT 1`,
+		`ALTER TABLE admin_user ADD COLUMN pending_approval INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE admin_user ADD COLUMN auditor INTEGER NOT NULL DEFAULT 0`,
+		`UPDATE admin_user SET trusted = 0 WHERE self_registered = 1 AND role <> 'admin'`,
+		`ALTER TABLE platform_credential ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1`,
+		`ALTER TABLE repository_binding ADD COLUMN visibility TEXT NOT NULL DEFAULT 'public'`,
+		`ALTER TABLE repository_binding ADD COLUMN auto_deploy INTEGER NOT NULL DEFAULT 1`,
+		`CREATE TABLE IF NOT EXISTS repository_visibility_user (
+			binding_id TEXT NOT NULL REFERENCES repository_binding(id) ON DELETE CASCADE,
+			user_id TEXT NOT NULL REFERENCES admin_user(id) ON DELETE CASCADE,
+			created_at TEXT NOT NULL,
+			PRIMARY KEY (binding_id, user_id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_binding_visibility_user ON repository_visibility_user(user_id)`,
+	},
 }
 
 func (s *Store) migrate() error {
