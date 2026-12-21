@@ -71,7 +71,7 @@ func printUsage() {
 }
 
 func configPathFromFlags(fs *flag.FlagSet) *string {
-	p := fs.String("config", os.Getenv("GITAGE_CONFIG"), "path to config YAML")
+	p := fs.String("config", "", "path to config YAML")
 	return p
 }
 
@@ -105,7 +105,7 @@ func buildApp(cfg *platform.Config, log *platform.Logger) (*app, error) {
 		_ = st.DB.QueryRow(`SELECT (SELECT COUNT(*) FROM platform_credential WHERE secret_enc <> '') + (SELECT COUNT(*) FROM repository_binding WHERE webhook_secret_enc <> '') + (SELECT COUNT(*) FROM settings WHERE key IN ('auth.oidc.client_secret','auth.oauth2.client_secret','auth.ldap.bind_password') AND value <> '')`).Scan(&encCount)
 		if encCount > 0 {
 			st.Close()
-			return nil, errors.New("存在加密存储的凭据/Webhook Secret/认证密钥，但未配置主密钥（GITAGE_MASTER_KEY 或 security.master_key）；已按 fail-closed 策略拒绝启动")
+			return nil, errors.New("存在加密存储的凭据/Webhook Secret/认证密钥，但未配置主密钥（security.master_key）；已按 fail-closed 策略拒绝启动")
 		}
 	}
 	// Apply runtime overrides after the secret box exists so encrypted auth secrets can be decrypted.
@@ -129,16 +129,10 @@ func buildApp(cfg *platform.Config, log *platform.Logger) (*app, error) {
 	adminSvc := service.NewAdminService(st, authSvc, cfg, contentSvc, deploySvc, box, log, Version)
 	adminSvc.PlatformSvc = platformSvc
 
-	var webFS fs.FS
-	if dir := os.Getenv("GITAGE_WEB_DIR"); dir != "" {
-		webFS = os.DirFS(dir)
-	} else {
-		sub, err := fs.Sub(web.DistFS, "dist")
-		if err != nil {
-			st.Close()
-			return nil, fmt.Errorf("加载嵌入前端资源失败: %w", err)
-		}
-		webFS = sub
+	webFS, err := fs.Sub(web.DistFS, "dist")
+	if err != nil {
+		st.Close()
+		return nil, fmt.Errorf("加载嵌入前端资源失败: %w", err)
 	}
 	h := handler.New(cfg, st, authSvc, platformSvc, contentSvc, deploySvc, adminSvc, webhookSvc, log, webFS, Version)
 	router := h.Router()
@@ -188,25 +182,12 @@ func runServe(args []string) int {
 	}
 	defer application.store.Close()
 
-	// Optional one-time admin bootstrap via env (no hardcoded defaults).
-	if bu := strings.TrimSpace(os.Getenv("GITAGE_BOOTSTRAP_ADMIN_USERNAME")); bu != "" {
-		if bp := os.Getenv("GITAGE_BOOTSTRAP_ADMIN_PASSWORD"); bp != "" {
-			if n, _ := application.store.CountUsers(); n == 0 {
-				if _, err := application.auth.CreateAdmin(bu, bp, bu, ""); err != nil {
-					log.Error("引导管理员创建失败", "error", err)
-				} else {
-					log.Info("已通过环境变量创建初始管理员", "username", bu)
-				}
-			}
-		}
-	}
-
 	application.deploy.Start()
 	if application.auth.SetupRequired() {
-		if application.auth.SetupTokenFromEnv() {
-			log.Info("首次初始化尚未完成：初始化接口仅允许本机访问，远程初始化需提供 GITAGE_SETUP_TOKEN 环境变量中的令牌")
-		} else if tok := application.auth.SetupToken(); tok != "" {
-			log.Warn("首次初始化尚未完成：/api/v1/setup/init 默认仅允许本机访问；远程初始化请提供一次性 setup token（也可通过 GITAGE_SETUP_TOKEN 预设）", "setupToken", tok)
+		if application.auth.SetupToken() != "" {
+			log.Info("首次初始化尚未完成：请访问 /manage 初始化页面创建管理员（已配置 security.setup_token，远程初始化需填写该令牌）")
+		} else {
+			log.Warn("首次初始化尚未完成：请访问 /manage 初始化页面创建初始管理员（用户名与密码在页面设置）")
 		}
 	}
 	// Background maintenance: purge expired sessions for the lifetime of the process.
@@ -276,7 +257,7 @@ func runInitAdmin(args []string) int {
 	fset := flag.NewFlagSet("init-admin", flag.ContinueOnError)
 	cfgPath := configPathFromFlags(fset)
 	username := fset.String("username", "admin", "admin username")
-	password := fset.String("password", "", "admin password (or GITAGE_ADMIN_PASSWORD)")
+	password := fset.String("password", "", "admin password")
 	displayName := fset.String("display-name", "", "display name")
 	email := fset.String("email", "", "email")
 	if err := fset.Parse(args); err != nil {
@@ -304,9 +285,6 @@ func runInitAdmin(args []string) int {
 	auth := service.NewAuthService(st, cfg, box, log)
 	pw := *password
 	if pw == "" {
-		pw = os.Getenv("GITAGE_ADMIN_PASSWORD")
-	}
-	if pw == "" {
 		// Interactive prompt when stdin is a terminal; otherwise fail.
 		if info, err := os.Stdin.Stat(); err == nil && (info.Mode()&os.ModeCharDevice) != 0 {
 			reader := bufio.NewReader(os.Stdin)
@@ -316,7 +294,7 @@ func runInitAdmin(args []string) int {
 		}
 	}
 	if pw == "" {
-		fmt.Fprintln(os.Stderr, "必须通过 --password 或 GITAGE_ADMIN_PASSWORD 提供密码（至少 8 位）")
+		fmt.Fprintln(os.Stderr, "必须通过 --password 提供密码（至少 8 位）")
 		return 1
 	}
 	u, err := auth.CreateAdmin(strings.TrimSpace(*username), pw, strings.TrimSpace(*displayName), strings.TrimSpace(*email))

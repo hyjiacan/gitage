@@ -23,7 +23,7 @@ Gitage 是基于 Git 的内网静态站点与文档站点服务：通过 Webhook
 - **内容格式兼容**：`projects/<owner>/<repo>/<branchKey>/` + `gitage.push.json`（Gitea 兼容结构）+ `gitage.config.json`（`type/path/index/branch/tag/ignore`）
 - **多级分支**：`branchKey` 可逆转义（`~`→`~~`、`/`→`~`，如 `feature/x` → `feature~x`）；API 同时返回 `branch` 与 `branchKey`
 - **部署流水线**：Webhook 强验签（每仓库自动生成 Secret，支持 Gitea/Gogs/GitLab/GitHub）→ SQLite 持久化队列（同 `owner/repo` 串行、跨仓并发、重启恢复）→ staging 构建 + per-fullName 读写锁原子发布（失败保留旧版）
-- **认证与权限**：本地账密（argon2id 哈希，`gitage init-admin` 创建管理员，无默认密码）+ 可插拔 OIDC/OAuth2/LDAP；角色 `admin`/`user`/`auditor`（只读审计员），并与角色独立的「可信用户」平台功能授权（管理员创建用户默认可信、自助注册默认不可信）；自助注册可配置审批；可配置密码策略、会话有效期、登录/注册限流与每用户凭据/绑定配额；HttpOnly Session Cookie + CSRF（`X-Requested-With` + `Origin/Referer`）；无管理员 Bearer Token；全部管理写操作写入审计日志
+- **认证与权限**：本地账密（argon2id 哈希，首次管理员通过初始化页面创建，无默认密码）+ 可插拔 OIDC/OAuth2/LDAP；角色 `admin`/`user`/`auditor`（只读审计员），并与角色独立的「可信用户」平台功能授权（管理员创建用户默认可信、自助注册默认不可信）；自助注册可配置审批；可配置密码策略、会话有效期、登录/注册限流与每用户凭据/绑定配额；HttpOnly Session Cookie + CSRF（`X-Requested-With` + `Origin/Referer`）；无管理员 Bearer Token；全部管理写操作写入审计日志
 - **Git 平台凭据**：多平台/多实例 PAT（`token`，默认）或显式 `basic`；AES-256-GCM（`v1:<key_id>:<nonce>:<ciphertext>` + AAD）加密存储，接口脱敏，日志脱敏；凭据仅经 `GIT_ASKPASS` 环境变量注入 git，不出现在 argv/URL/`.git/config`/日志；克隆地址由凭据 `base_url` 推导，不信任载荷 `clone_url`
 - **Hook 自动管理**：按凭据/绑定变更与服务启动幂等自动维护平台 Webhook（`hook.auto_sync` 运行期开关），保留手动注册/更新/删除
 - **内容服务**：首页/项目/用户列表、文档页（markdown-it + highlight.js + mermaid + TOC + 目录树）、目录浏览（排序/筛选/更新高亮）、文件预览分流（Office/Visio/XMind/PPT → kkFileView；PDF → pdfjs-dist；图片/SVG/文本/代码前端原生）；仓库可见性 `public|logged_in|restricted|admin_only`（所有者可维护授权用户），匿名访问开关、下载开关（默认禁止显式下载）、维护模式与站点公告、时区统一展示口径；首次使用引导 Onboarding（公开站点与管理后台可跳过、可重新打开）
@@ -81,40 +81,34 @@ go build -o gitage ./cmd/gitage
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o gitage-linux ./cmd/gitage
 ```
 
-### 3. 初始化配置与管理员
+### 3. 准备配置文件并启动
 
 ```bash
 cp config.example.yaml config.yaml
-# 编辑 config.yaml：设置 server.public_url、security.master_key（或环境变量 GITAGE_MASTER_KEY）等
-
-./gitage init-admin --config config.yaml --username admin --password '<至少 8 位密码>'
-# 也可用环境变量 GITAGE_ADMIN_PASSWORD 避免密码进入 shell 历史
-```
-
-### 4. 启动服务
-
-```bash
+# 编辑 config.yaml：所有配置均在此文件中可见（server.public_url、security.master_key、内容/部署/通知等）
 ./gitage --config config.yaml
-# 可选参数: --host / --port；环境变量: GITAGE_CONFIG、GITAGE_WEB_DIR（外置前端目录）、GITAGE_MASTER_KEY 等
+# 可选参数: --host / --port
 ```
 
 访问：
 
 - 公开站点：`http://localhost:1997/`
-- 管理后台：`http://localhost:1997/manage`（使用 `init-admin` 创建的账号登录；普通用户可管理自己的凭据/仓库绑定/Hook/部署任务，管理员可访问「系统管理」）
+- 管理后台：`http://localhost:1997/manage`（首次启动会进入**初始化页面**，由你设置初始管理员的用户名和密码；创建后该页面自动关闭。普通用户可管理自己的凭据/仓库绑定/Hook/部署任务，管理员可访问「系统管理」）
 
 健康检查：`GET /healthz`。
+
+> 配置只来自 `config.yaml`，不再通过环境变量覆盖；运行期配置可在管理后台「系统设置」修改并持久化到 SQLite。
 
 ### Docker
 
 ```bash
+cp config.example.yaml config.yaml   # 按需修改 config.yaml
 # 构建并启动 gitage（另可 --profile preview 启动 kkFileView sidecar）
 docker compose up -d --build
-# 首次创建管理员
-docker compose exec gitage gitage init-admin --config /app/config/config.yaml --username admin
+# 首次访问 http://localhost:1997/manage 在初始化页面创建管理员
 ```
 
-> 镜像默认不读取外部配置文件：使用内置默认值 + `GITAGE_*` 环境变量启动（compose 已预设常用变量，主密钥通过 `GITAGE_MASTER_KEY` 提供，未设置时不会写入加密凭据）。如需挂载 `config.yaml`，请同时设置 `GITAGE_CONFIG=/app/config/config.yaml` 或传入 `--config /app/config/config.yaml`；生产请务必设置主密钥与 `public_url`。
+> compose 将 `./config.yaml` 挂载到容器 `/app/config.yaml` 并以 `--config /app/config.yaml` 启动；生产请务必在 `config.yaml` 中设置 `security.master_key` 与 `server.public_url`。
 
 ## 开发
 

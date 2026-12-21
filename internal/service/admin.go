@@ -1268,8 +1268,12 @@ func (a *AdminService) UpdateRuntimeConfig(actor *model.User, ip string, patch m
 			if err != nil {
 				return model.ValidationField(k, "值必须为字符串")
 			}
+			s = strings.TrimSpace(s)
 			if len(s) > 50 {
 				return model.ValidationField(k, "内容类型不能超过 50 个字符")
+			}
+			if s != "" && s != "markdown" && s != "static" {
+				return model.ValidationField(k, "默认 type 允许留空、static 或 markdown")
 			}
 			nextContent.DefaultType = s
 			contentChanged = true

@@ -629,6 +629,7 @@ func TestRuntimeConfigNewKeysValidationAndPersistence(t *testing.T) {
 		{"notify.deploy_failure_webhook_url": "http://127.0.0.1:9/hook"},
 		{"content.default_path": "../escape"},
 		{"content.default_ignore": []string{"../bad"}},
+		{"content.default_type": "unknown-type"},
 	}
 	for _, patch := range bad {
 		if err := adm.UpdateRuntimeConfig(admin, "1.1.1.1", patch); err == nil {

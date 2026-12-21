@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -82,6 +81,9 @@ type SecurityConfig struct {
 	CookieSecure    *bool  `yaml:"cookie_secure"`
 	SessionTTLHours int    `yaml:"session_ttl_hours"`
 	LoginRateLimit  int    `yaml:"login_rate_limit"`
+	// SetupToken optionally protects first-run remote initialization.
+	// When empty, the setup page may be used from any client until the first admin exists.
+	SetupToken string `yaml:"setup_token"`
 }
 
 type AuthConfig struct {
@@ -257,7 +259,8 @@ func DefaultConfig() *Config {
 	}
 }
 
-// LoadConfig loads YAML from path (may be empty -> defaults + env), applies env overrides and validates.
+// LoadConfig loads YAML from path (may be empty -> defaults) and validates it.
+// All configuration comes from the YAML file; environment variables are not used.
 func LoadConfig(path string) (*Config, error) {
 	cfg := DefaultConfig()
 	cfg.ConfigDir, _ = os.Getwd()
@@ -278,81 +281,10 @@ func LoadConfig(path string) (*Config, error) {
 		b := true
 		cfg.Security.CookieSecure = &b
 	}
-	applyEnvOverrides(cfg)
 	if err := cfg.NormalizeAndValidate(); err != nil {
 		return nil, err
 	}
 	return cfg, nil
-}
-
-func applyEnvOverrides(cfg *Config) {
-	envStr := func(key string, dst *string) {
-		if v, ok := os.LookupEnv(key); ok {
-			*dst = v
-		}
-	}
-	envBool := func(key string, dst **bool) {
-		if v, ok := os.LookupEnv(key); ok {
-			if b, err := strconv.ParseBool(v); err == nil {
-				*dst = boolPtr(b)
-			}
-		}
-	}
-	envBoolVal := func(key string, dst *bool) {
-		if v, ok := os.LookupEnv(key); ok {
-			if b, err := strconv.ParseBool(v); err == nil {
-				*dst = b
-			}
-		}
-	}
-	envStr("GITAGE_SITE_NAME", &cfg.Site.Name)
-	envStr("GITAGE_SITE_DESCRIPTION", &cfg.Site.Description)
-	envStr("GITAGE_SITE_TIMEZONE", &cfg.Site.Timezone)
-	envBoolVal("GITAGE_SITE_MAINTENANCE_MODE", &cfg.Site.MaintenanceMode)
-	envStr("GITAGE_SITE_MAINTENANCE_MESSAGE", &cfg.Site.MaintenanceMessage)
-	envStr("GITAGE_SITE_ANNOUNCEMENT", &cfg.Site.Announcement)
-	envStr("GITAGE_SERVER_HOST", &cfg.Server.Host)
-	envInt := func(key string, dst *int) {
-		if v, ok := os.LookupEnv(key); ok {
-			if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
-				*dst = n
-			}
-		}
-	}
-	envInt("GITAGE_SERVER_PORT", &cfg.Server.Port)
-	envStr("GITAGE_SERVER_PUBLIC_URL", &cfg.Server.PublicURL)
-	envStr("GITAGE_PATHS_PROJECT_ROOT", &cfg.Paths.ProjectRoot)
-	envStr("GITAGE_PATHS_CHECKOUT_ROOT", &cfg.Paths.CheckoutRoot)
-	envStr("GITAGE_PATHS_LOG_DIR", &cfg.Paths.LogDir)
-	envStr("GITAGE_PATHS_DATA_DIR", &cfg.Paths.DataDir)
-	envStr("GITAGE_DATABASE_PATH", &cfg.Database.Path)
-	envStr("GITAGE_LOG_LEVEL", &cfg.Log.Level)
-	envStr("GITAGE_PREVIEW_KKFILEVIEW_URL", &cfg.Preview.KKFileViewURL)
-	envStr("GITAGE_SECURITY_MASTER_KEY", &cfg.Security.MasterKey)
-	if v, ok := os.LookupEnv("GITAGE_MASTER_KEY"); ok && cfg.Security.MasterKey == "" {
-		cfg.Security.MasterKey = v
-	}
-	envBool("GITAGE_SECURITY_COOKIE_SECURE", &cfg.Security.CookieSecure)
-	envInt("GITAGE_SECURITY_SESSION_TTL_HOURS", &cfg.Security.SessionTTLHours)
-	envInt("GITAGE_SECURITY_LOGIN_RATE_LIMIT", &cfg.Security.LoginRateLimit)
-	envInt("GITAGE_DEPLOY_MAX_CONCURRENT", &cfg.Deploy.MaxConcurrent)
-	envInt("GITAGE_DEPLOY_RETENTION_DAYS", &cfg.Deploy.RetentionDays)
-	envInt("GITAGE_DEPLOY_MAX_TASKS", &cfg.Deploy.MaxTasks)
-	envBool("GITAGE_DEPLOY_AUTO_ENABLED_DEFAULT", &cfg.Deploy.AutoEnabledDefault)
-	envBoolVal("GITAGE_CONTENT_ALLOW_DOWNLOAD", &cfg.Content.AllowDownload)
-	envBool("GITAGE_CONTENT_ALLOW_ANONYMOUS", &cfg.Content.AllowAnonymous)
-	envStr("GITAGE_CONTENT_DEFAULT_VISIBILITY", &cfg.Content.DefaultVisibility)
-	envBool("GITAGE_HOOK_AUTO_SYNC", &cfg.Hook.AutoSync)
-	envStr("GITAGE_NOTIFY_DEPLOY_FAILURE_WEBHOOK_URL", &cfg.Notify.DeployFailureWebhookURL)
-	envBool("GITAGE_PLATFORM_USER_FEATURES_ENABLED", &cfg.Platform.UserFeaturesEnabled)
-	envInt("GITAGE_AUDIT_RETENTION_DAYS", &cfg.Audit.RetentionDays)
-	envStr("GITAGE_FILE_INFO_MODE", &cfg.FileInfo.Mode)
-	envInt("GITAGE_FILE_INFO_INITIAL_SCAN_DAYS", &cfg.FileInfo.InitialScanDays)
-	envInt("GITAGE_FILE_INFO_INITIAL_SCAN_MAX_COMMITS", &cfg.FileInfo.InitialScanMaxCommits)
-	envBool("GITAGE_AUTH_LOCAL_ENABLED", &cfg.Auth.Local.Enabled)
-	envBool("GITAGE_AUTH_LOCAL_REGISTRATION_ENABLED", &cfg.Auth.Local.RegistrationEnabled)
-	envBool("GITAGE_AUTH_LOCAL_REGISTRATION_APPROVAL", &cfg.Auth.Local.RegistrationApproval)
-	envInt("GITAGE_AUTH_LOCAL_PASSWORD_MIN_LENGTH", &cfg.Auth.Local.PasswordMinLength)
 }
 
 // NormalizeAndValidate resolves relative paths against ConfigDir and validates values.
@@ -428,6 +360,10 @@ func (c *Config) NormalizeAndValidate() error {
 	}
 	if c.Content.DefaultPath == "" {
 		c.Content.DefaultPath = "docs"
+	}
+	c.Content.DefaultType = strings.TrimSpace(c.Content.DefaultType)
+	if c.Content.DefaultType != "" && c.Content.DefaultType != "markdown" && c.Content.DefaultType != "static" {
+		return fmt.Errorf("content.default_type 非法: %s (允许留空/static/markdown)", c.Content.DefaultType)
 	}
 	if c.Content.DefaultIgnore == nil {
 		c.Content.DefaultIgnore = []string{}

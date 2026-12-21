@@ -10,7 +10,8 @@ import (
 	"gitage/internal/model"
 )
 
-func TestLoadConfigDefaultsAndEnv(t *testing.T) {
+func TestLoadConfigDefaultsIgnoreEnv(t *testing.T) {
+	// Environment variables must not override configuration; config file is the single source.
 	t.Setenv("GITAGE_SERVER_PORT", "2097")
 	t.Setenv("GITAGE_MASTER_KEY", "env-key")
 	t.Setenv("GITAGE_FILE_INFO_MODE", "lazy")
@@ -19,14 +20,11 @@ func TestLoadConfigDefaultsAndEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	if cfg.Server.Port != 2097 || cfg.Security.MasterKey != "env-key" || cfg.FileInfo.Mode != "lazy" || cfg.Deploy.MaxConcurrent != 5 {
-		t.Fatalf("env overrides not applied: %+v", cfg)
+	if cfg.Server.Port != 1997 || cfg.Security.MasterKey != "" || cfg.FileInfo.Mode != "indexed" || cfg.Deploy.MaxConcurrent != 3 {
+		t.Fatalf("config should use defaults and ignore env: %+v", cfg)
 	}
 	if !cfg.CookieSecureEnabled() || !cfg.LocalAuthEnabled() {
 		t.Fatal("expected secure cookie and local auth defaults")
-	}
-	if cfg.FileInfo.Mode != "lazy" {
-		t.Fatal("mode mismatch")
 	}
 }
 

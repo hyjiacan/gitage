@@ -38,15 +38,15 @@
             <el-form-item label="邮箱（可选）">
               <el-input v-model="email" type="email" autocomplete="email" placeholder="请输入邮箱（可选）" />
             </el-form-item>
-            <el-form-item label="初始化令牌（远程访问时必填）">
+            <el-form-item label="初始化令牌（可选）">
               <el-input
                 v-model="setupToken"
                 type="password"
                 show-password
                 autocomplete="off"
-                placeholder="本机访问可留空；远程初始化需填写启动日志或 GITAGE_SETUP_TOKEN 中的令牌"
+                placeholder="默认留空；如 config.yaml 配置了 security.setup_token，远程初始化需填写该令牌"
               />
-              <div class="faint field-hint">初始化接口默认仅允许本机（loopback）访问；其他来源需提供一次性初始化令牌。</div>
+              <div class="faint field-hint">未配置 security.setup_token 时可直接在初始化页面创建管理员；配置后远程访问需提供该令牌。</div>
             </el-form-item>
             <el-button type="primary" native-type="submit" :loading="submitting" @click="submit">
               {{ submitting ? '初始化中…' : '创建管理员并进入后台' }}

@@ -107,7 +107,7 @@ func ValidationField(field, message string) *APIError {
 // Common domain errors.
 var (
 	ErrNoAdmin         = NewError(http.StatusServiceUnavailable, CodeServiceUnavailable, "系统尚未初始化管理员，请先运行 gitage init-admin")
-	ErrMasterKeyNeeded = NewError(http.StatusPreconditionFailed, CodePreconditionFailed, "未配置主密钥（GITAGE_MASTER_KEY 或 security.master_key），无法处理加密凭据")
+	ErrMasterKeyNeeded = NewError(http.StatusPreconditionFailed, CodePreconditionFailed, "未配置主密钥（security.master_key），无法处理加密凭据")
 	ErrDeploying       = NewError(http.StatusServiceUnavailable, CodeDeploying, "项目正在部署，请稍后重试")
 )
 

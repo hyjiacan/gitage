@@ -33,7 +33,7 @@ See `README.md` for the full feature list, configuration, API summary, and migra
 
 ### Runtime directories
 
-`projects/` (published content truth), `repos/` (git worktrees), `data/` (SQLite DB), `logs/` — configured via `config.yaml` / `GITAGE_*` env vars.
+`projects/` (published content truth), `repos/` (git worktrees), `data/` (SQLite DB), `logs/` — configured via `config.yaml` (all configuration lives in this file; no env-var overrides).
 
 ## Key Conventions
 
@@ -67,5 +67,5 @@ cd e2e && yarn install && yarn test
 ## Important Notes
 
 - Runtime data (`projects/`, `repos/`, `data/`, `logs/`) is not source code.
-- Never commit real credentials or weak default master keys; `security.master_key` / `GITAGE_MASTER_KEY` is required to write encrypted credentials (fail-closed).
+- Never commit real credentials or weak default master keys; `security.master_key` in `config.yaml` is required to write encrypted credentials (fail-closed).
 - `web/dist/`, `legacy/`, and `_bmad-output/` are reference/build artifacts; avoid editing them in code changes.

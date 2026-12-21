@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"net/mail"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -349,8 +348,7 @@ type AuthService struct {
 	pending         map[string]pendingLogin
 	setupMu         sync.Mutex
 	provMu          sync.RWMutex
-	setupToken      string
-	setupTokenEnv   bool
+	setupToken string
 }
 
 // NewAuthService wires local auth and any configured external providers.
@@ -376,12 +374,7 @@ func NewAuthService(st *store.Store, cfg *platform.Config, box *platform.SecretB
 		RegisterLimiter: NewLoginRateLimiter(argonLimit, 15*time.Minute),
 		SetupLimiter:    NewLoginRateLimiter(argonLimit, 15*time.Minute),
 		pending:         map[string]pendingLogin{},
-	}
-	if tok := strings.TrimSpace(os.Getenv("GITAGE_SETUP_TOKEN")); tok != "" {
-		a.setupToken = tok
-		a.setupTokenEnv = true
-	} else if tok, err := platform.RandomToken(24); err == nil {
-		a.setupToken = tok
+		setupToken:      strings.TrimSpace(cfg.Security.SetupToken),
 	}
 	a.Providers = a.buildProviders()
 	a.ApplyRateLimits()
@@ -420,11 +413,8 @@ func (a *AuthService) ApplyRateLimits() {
 	}
 }
 
-// SetupToken returns the one-time token required for remote setup/init calls.
+// SetupToken returns the optional setup token configured via security.setup_token.
 func (a *AuthService) SetupToken() string { return a.setupToken }
-
-// SetupTokenFromEnv reports whether the setup token came from GITAGE_SETUP_TOKEN.
-func (a *AuthService) SetupTokenFromEnv() bool { return a.setupTokenEnv }
 
 func (a *AuthService) buildProviders() map[string]ExternalProvider {
 	authCfg := a.Cfg.AuthSnapshot()
@@ -706,10 +696,10 @@ func (a *AuthService) setupInitialAdmin(username, password, displayName, email, 
 		return nil, "", model.NewError(429, model.CodeRateLimited, "初始化请求过于频繁，请稍后再试")
 	}
 	a.SetupLimiter.Fail(key)
-	if !isLoopbackClientIP(ip) {
+	if !isLoopbackClientIP(ip) && a.setupToken != "" {
 		provided := strings.TrimSpace(providedToken)
-		if provided == "" || a.setupToken == "" || subtle.ConstantTimeCompare([]byte(provided), []byte(a.setupToken)) != 1 {
-			return nil, "", model.NewError(403, model.CodeForbidden, "初始化接口默认仅允许本机访问；远程初始化请提供一次性初始化令牌（见启动日志或 GITAGE_SETUP_TOKEN）")
+		if provided == "" || subtle.ConstantTimeCompare([]byte(provided), []byte(a.setupToken)) != 1 {
+			return nil, "", model.NewError(403, model.CodeForbidden, "远程初始化需要提供 security.setup_token 配置的初始化令牌")
 		}
 	}
 	username = strings.TrimSpace(username)

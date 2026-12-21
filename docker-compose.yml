@@ -6,20 +6,14 @@ services:
     restart: unless-stopped
     ports:
       - "1997:1997"
-    environment:
-      # 生产部署请设置主密钥（未设置时不会用默认口令加密，而是拒绝写入加密凭据）与对外地址；
-      # 或挂载 config.yaml 并设置 GITAGE_CONFIG=/app/config/config.yaml
-      GITAGE_SECURITY_MASTER_KEY: "${GITAGE_MASTER_KEY:-}"
-      GITAGE_SERVER_PUBLIC_URL: "${GITAGE_PUBLIC_URL:-http://localhost:1997}"
-      GITAGE_PREVIEW_KKFILEVIEW_URL: "${GITAGE_KKFILEVIEW_URL:-http://kkfileview:8012}"
-      GITAGE_SECURITY_COOKIE_SECURE: "${GITAGE_COOKIE_SECURE:-false}"
+    # 所有配置来自 config.yaml（首次使用前复制 config.example.yaml 为 config.yaml 并按需修改）
+    command: ["--config", "/app/config.yaml"]
     volumes:
+      - ./config.yaml:/app/config.yaml:ro
       - ./projects:/app/projects
       - ./repos:/app/repos
       - ./data:/app/data
       - ./logs:/app/logs
-      # 如需挂载外部配置：取消下一行注释，并把 GITAGE_CONFIG 设为 /app/config/config.yaml
-      # - ./config.yaml:/app/config/config.yaml:ro
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:1997/healthz"]
       interval: 30s

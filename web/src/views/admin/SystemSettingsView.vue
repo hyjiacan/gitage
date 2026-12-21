@@ -82,7 +82,14 @@
         <p class="hint">当仓库分支缺少 gitage.config.json 时使用以下默认内容配置（与现有内置默认一致）。</p>
         <el-form :disabled="readonly" label-width="180px" style="max-width: 760px" @submit.prevent>
           <el-form-item label="默认 type">
-            <el-input v-model="form.defaultType" maxlength="50" placeholder="例如 markdown（留空）" />
+            <el-radio-group v-model="form.defaultType">
+              <el-radio value="">静态站点（默认）</el-radio>
+              <el-radio value="markdown">Markdown 文档站</el-radio>
+            </el-radio-group>
+            <div class="faint field-hint">
+              静态站点：适用于普通 HTML/CSS/JS 静态站点、前端构建产物；默认首页为 index.html，按文件原样提供访问与目录浏览。<br />
+              Markdown 文档站：适用于 docs/ 下的 Markdown 文档仓库；默认首页为 index.md（不存在时回退 readme.md），按文档阅读视图展示。
+            </div>
           </el-form-item>
           <el-form-item label="默认 path">
             <el-input v-model="form.defaultPath" maxlength="300" placeholder="docs" />

@@ -172,7 +172,7 @@ func runMigrate(args []string) int {
 			continue
 		}
 		if !box.Enabled() {
-			fmt.Fprintln(os.Stderr, "导入旧 tokens 需要配置主密钥（GITAGE_MASTER_KEY 或 security.master_key）")
+			fmt.Fprintln(os.Stderr, "导入旧 tokens 需要配置主密钥（security.master_key）")
 			return 1
 		}
 		id := platform.NewID("cred")

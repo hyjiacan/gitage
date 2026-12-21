@@ -1,5 +1,5 @@
-# Gitage 配置文件示例（复制为 config.yaml 后按需修改）
-# 所有相对路径相对本配置文件所在目录；可用 GITAGE_ 环境变量覆盖（如 GITAGE_SERVER_PORT、GITAGE_SECURITY_MASTER_KEY）。
+# Gitage 配置文件示例（复制为 config.yaml 后按需修改；所有配置均在本文件内完成）
+# 所有相对路径相对本配置文件所在目录。
 
 site:
   name: Gitage
@@ -38,10 +38,12 @@ preview:
   kkfileview_url: ""
 
 security:
-  # 主密钥：用于 AES-256-GCM 加密 Git 平台 Token 与 Webhook Secret。
-  # 也可通过 GITAGE_MASTER_KEY 或 GITAGE_SECURITY_MASTER_KEY 提供；存在加密数据时必须配置（fail-closed）。
+  # 主密钥：用于 AES-256-GCM 加密 Git 平台 Token 与 Webhook Secret；存在加密数据时必须配置（fail-closed）。
   # 支持 64 位 hex、base64 编码的 32 字节密钥或任意口令（经 SHA-256 派生）。
   master_key: ""
+  # 首次初始化令牌（可选，留空表示允许在初始化页面直接创建管理员）；
+  # 配置后，非本机访问调用初始化接口时需在初始化页面填写该令牌。
+  setup_token: ""
   # Session Cookie 的 Secure 属性。对外 HTTPS 部署请保持 true；纯 HTTP 内网部署请显式改为 false。
   cookie_secure: true
   session_ttl_hours: 168      # 1-8760；运行期可改（security.session_ttl_hours），作用于新会话与滑动续期
@@ -49,7 +51,7 @@ security:
 
 auth:
   local:
-    enabled: true             # 管理员通过初始化页面或 `gitage init-admin` 创建，无默认密码
+    enabled: true             # 首次管理员通过初始化页面创建，无默认密码
     # 安全提示：自助注册默认关闭。开启后任何能访问站点的人都可注册账号；
     # 自助注册账号默认不可信，不可创建平台凭据、仓库绑定或手动部署（避免 SSRF/本地仓库泄露），
     # 需由管理员在用户管理中开启「可信用户」授权后才可使用平台功能（不必提升为管理员）。
@@ -103,6 +105,9 @@ content:
   # 新建仓库绑定默认可见性：public | logged_in | restricted | admin_only
   default_visibility: public
   # 仓库缺少 gitage.config.json 时使用的默认内容配置模板（与内置默认一致）
+  # type 可选值：
+  #   "" / static —— 静态站点模式（默认）：适合普通 HTML/CSS/JS 站点或前端构建产物，默认首页 index.html
+  #   markdown    —— Markdown 文档站模式：适合 docs/ 下的 Markdown 文档仓库，默认首页 index.md（回退 readme.md）
   default_type: ""
   default_path: docs
   default_index: ""

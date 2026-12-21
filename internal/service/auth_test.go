@@ -462,12 +462,13 @@ func TestRegisterRateLimit(t *testing.T) {
 
 func TestSetupRemoteRequiresTokenAndRateLimit(t *testing.T) {
 	cfg := testConfig(t)
+	cfg.Security.SetupToken = "configured-setup-token"
 	st := testStore(t, cfg)
 	box := testBox(t, cfg)
 	auth := NewAuthService(st, cfg, box, testLogger())
 	token := auth.SetupToken()
-	if token == "" {
-		t.Fatal("expected generated setup token")
+	if token != cfg.Security.SetupToken {
+		t.Fatal("expected setup token from config")
 	}
 	remoteIP := "198.51.100.7"
 	if _, _, err := auth.SetupInitialAdminWithToken("root", "rootpass1", "", "", remoteIP, "ua", ""); err == nil || model.AsAPIError(err).HTTPStatus != 403 {
@@ -487,6 +488,7 @@ func TestSetupRemoteRequiresTokenAndRateLimit(t *testing.T) {
 	}
 	// Setup limiter caps attempts per IP.
 	cfg2 := testConfig(t)
+	cfg2.Security.SetupToken = "configured-setup-token"
 	st2 := testStore(t, cfg2)
 	auth2 := NewAuthService(st2, cfg2, box, testLogger())
 	for i := 0; i < 5; i++ {
@@ -494,6 +496,20 @@ func TestSetupRemoteRequiresTokenAndRateLimit(t *testing.T) {
 	}
 	if _, _, err := auth2.SetupInitialAdminWithToken("root", "rootpass1", "", "", "198.51.100.8", "ua", auth2.SetupToken()); err == nil || model.AsAPIError(err).HTTPStatus != 429 {
 		t.Fatalf("setup rate limit should return 429, got %v", err)
+	}
+}
+
+func TestSetupRemoteWithoutConfiguredTokenAllowed(t *testing.T) {
+	cfg := testConfig(t)
+	st := testStore(t, cfg)
+	box := testBox(t, cfg)
+	auth := NewAuthService(st, cfg, box, testLogger())
+	if auth.SetupToken() != "" {
+		t.Fatal("default setup token should be empty")
+	}
+	u, sess, err := auth.SetupInitialAdminWithToken("root", "rootpass1", "Root", "", "198.51.100.9", "ua", "")
+	if err != nil || u == nil || u.Role != model.RoleAdmin || sess == "" {
+		t.Fatalf("remote setup without configured token should succeed: %+v %q %v", u, sess, err)
 	}
 }
 
