@@ -75,6 +75,7 @@
               <el-button size="small" :disabled="!canMutate || row.credentialEnabled === false" :loading="busyId === row.id" @click="onRegisterHook(row)">{{ row.webhookId ? '更新 Hook' : '注册 Hook' }}</el-button>
               <el-button v-if="row.webhookId && canMutate" size="small" :disabled="busyId === row.id" @click="onDeleteHook(row)">删除 Hook</el-button>
               <el-button size="small" @click="onViewConfig(row)">查看配置</el-button>
+              <el-button size="small" :title="`在新窗口打开项目页面：${row.owner}/${row.repo}@${row.branch}`" @click="openProjectPage(row)">打开站点</el-button>
               <el-button v-if="canManageVisibility(row)" size="small" @click="openVisibility(row)">可见性</el-button>
               <el-button size="small" type="primary" plain :disabled="!canMutate || !row.enabled || row.credentialEnabled === false" @click="onDeploy(row)">手动部署</el-button>
               <el-button v-if="canMutate" size="small" @click="openEdit(row)">编辑</el-button>
@@ -293,15 +294,16 @@
       </template>
     </el-dialog>
 
-    <!-- One-time secret dialog -->
-    <el-dialog v-model="secretOpen" title="Webhook Secret" width="min(560px, 94vw)">
+    <!-- Hook registered dialog -->
+    <el-dialog v-model="secretOpen" title="Webhook 已注册" width="min(560px, 94vw)">
       <div class="secret-once">
-        <strong>请立即保存该 Secret。</strong>它只在本次响应中显示一次，平台 Hook 已自动写入该 Secret；若丢失可再次点击「更新 Hook」重新生成。
+        <strong>平台 Hook 已自动写入 Secret，服务端也已加密保存，无需手动记录。</strong>
+        以下内容仅供手动配置平台 Hook 或排障时参考：
         <div style="margin-top: 8px"><code>{{ secretValue }}</code></div>
       </div>
       <p class="faint">回调地址：{{ secretHookUrl }}</p>
       <template #footer>
-        <el-button type="primary" @click="secretOpen = false">我已保存</el-button>
+        <el-button type="primary" @click="secretOpen = false">关闭</el-button>
       </template>
     </el-dialog>
 
@@ -357,6 +359,7 @@ import {
   updateBinding,
 } from '@/api'
 import { errorMessage } from '@/api/client'
+import { publicProjectPath } from '@/utils/path'
 import EmptyState from '@/components/EmptyState.vue'
 import VisibilityDialog from '@/components/VisibilityDialog.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -735,6 +738,10 @@ async function submitCreate() {
   } finally {
     saving.value = false
   }
+}
+
+function openProjectPage(row: Binding) {
+  window.open(publicProjectPath(row.owner, row.repo, row.branchKey), '_blank', 'noopener,noreferrer')
 }
 
 function openEdit(row: Binding) {

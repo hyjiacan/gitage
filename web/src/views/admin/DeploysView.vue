@@ -52,6 +52,21 @@
             <div v-if="row.attempt > 0" class="faint">重试 {{ row.attempt }} 次</div>
           </template>
         </el-table-column>
+        <el-table-column label="进度" min-width="220">
+          <template #default="{ row }">
+            <div class="deploy-progress">
+              <el-progress
+                :percentage="deployProgressPercent(row)"
+                :status="row.status === 'success' ? 'success' : row.status === 'failed' ? 'exception' : undefined"
+                :stroke-width="10"
+              />
+              <div class="progress-stage">
+                <span>{{ deployStageLabel(row.progressStage, row.status) }}</span>
+                <span v-if="row.progressDetail" class="faint"> · {{ row.progressDetail }}</span>
+              </div>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column label="提交" width="100">
           <template #default="{ row }"><span class="mono-text faint">{{ row.commitAfter ? row.commitAfter.slice(0, 7) : '—' }}</span></template>
         </el-table-column>
@@ -89,6 +104,7 @@ import type { DeployTask } from '@/types'
 import type { Scope } from '@/api'
 import { listDeployTasks, retryDeployTask } from '@/api'
 import { errorMessage } from '@/api/client'
+import { deployProgressPercent, deployStageLabel } from '@/utils/deploy'
 import EmptyState from '@/components/EmptyState.vue'
 import RelativeTime from '@/components/RelativeTime.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -113,7 +129,7 @@ const error = ref('')
 const statusFilter = ref('')
 const ownerFilter = ref('')
 const repoFilter = ref('')
-const autoRefresh = ref(false)
+const autoRefresh = ref(true)
 const retryingId = ref('')
 let timer: number | null = null
 
@@ -167,7 +183,7 @@ function startTimer() {
   if (timer !== null) return
   timer = window.setInterval(() => {
     if (document.visibilityState === 'visible') load(true)
-  }, 4000)
+  }, 3000)
 }
 
 function stopTimer() {
@@ -198,6 +214,15 @@ onBeforeUnmount(stopTimer)
   display: flex;
   justify-content: flex-end;
   margin-top: 14px;
+}
+.deploy-progress {
+  min-width: 0;
+}
+.progress-stage {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 .error-text {
   display: -webkit-box;

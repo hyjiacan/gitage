@@ -291,12 +291,27 @@ func TestDeployTasks(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("claim failed: %v %v", ok, err)
 	}
+	claimed, _ := st.GetDeployTask("task_1")
+	if claimed.Progress != 5 || claimed.ProgressStage != model.DeployStagePreparing {
+		t.Fatalf("claim should set initial progress: %+v", claimed)
+	}
 	if ok2, _ := st.ClaimTask("task_1"); ok2 {
 		t.Fatal("double claim should fail")
+	}
+	if err := st.UpdateTaskProgress("task_1", 65, model.DeployStageBuilding, "构建发布副本"); err != nil {
+		t.Fatalf("update progress: %v", err)
+	}
+	progressed, _ := st.GetDeployTask("task_1")
+	if progressed.Progress != 65 || progressed.ProgressStage != model.DeployStageBuilding || progressed.ProgressDetail != "构建发布副本" {
+		t.Fatalf("updated progress: %+v", progressed)
 	}
 	// Running reset.
 	if n, err := st.ResetRunningToQueued(); err != nil || n != 1 {
 		t.Fatalf("reset running: %d %v", n, err)
+	}
+	reset, _ := st.GetDeployTask("task_1")
+	if reset.Progress != 0 || reset.ProgressStage != model.DeployStageQueued {
+		t.Fatalf("reset should clear progress: %+v", reset)
 	}
 	// Finish failed then retry.
 	_, _ = st.ClaimTask("task_1")
@@ -316,6 +331,24 @@ func TestDeployTasks(t *testing.T) {
 	}
 	if ok, _ := st.RetryTask("task_1"); ok {
 		t.Fatal("retry of queued task should fail")
+	}
+	// Success finishes at 100% and clamps progress values.
+	if ok, err := st.ClaimTask("task_m1"); err != nil || !ok {
+		t.Fatalf("claim task_m1: %v %v", ok, err)
+	}
+	if err := st.UpdateTaskProgress("task_m1", 150, model.DeployStagePublishing, "发布"); err != nil {
+		t.Fatal(err)
+	}
+	m1, _ := st.GetDeployTask("task_m1")
+	if m1.Progress != 100 {
+		t.Fatalf("progress should clamp to 100, got %d", m1.Progress)
+	}
+	if err := st.FinishTask("task_m1", model.TaskSuccess, "", "def456"); err != nil {
+		t.Fatal(err)
+	}
+	m1, _ = st.GetDeployTask("task_m1")
+	if m1.Progress != 100 || m1.ProgressStage != model.DeployStageDone || m1.ProgressDetail != "部署完成" {
+		t.Fatalf("finished success progress: %+v", m1)
 	}
 	// List filter with pagination.
 	items, total, err := st.ListDeployTasks(TaskFilter{OwnerUserID: "u1", Page: 1, PageSize: 2})

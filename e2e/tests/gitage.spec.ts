@@ -302,13 +302,13 @@ test('3. 管理后台：登录、凭据、仓库 Hook、手动部署与发布验
   await expect(dialog.getByPlaceholder('例如 docs')).toHaveValue('mockrepo')
   await expect(dialog.locator('.el-form-item', { hasText: '分支' }).locator('.el-select')).toContainText('master')
   await dialog.getByRole('button', { name: '保存' }).click()
-  // 一次性 Secret 对话框
-  const secretDialog = page.locator('.el-dialog', { hasText: 'Webhook Secret' })
+  // Hook 已注册对话框（Secret 自动写入平台 Hook，无需手动记录）
+  const secretDialog = page.locator('.el-dialog', { hasText: 'Webhook 已注册' })
   await expect(secretDialog).toBeVisible()
   const secretText = (await secretDialog.locator('code').first().textContent())?.trim() || ''
   expect(secretText).toMatch(/^[0-9a-f]{64}$/)
   await expect(secretDialog).toContainText('http://127.0.0.1:18197/hook/')
-  await secretDialog.getByRole('button', { name: '我已保存' }).click()
+  await secretDialog.getByRole('button', { name: '关闭', exact: true }).click()
   let repoRow = page.locator('.el-table__row', { hasText: 'mockorg/mockrepo' })
   await expect(repoRow).toBeVisible()
   await expect(repoRow).toContainText('已注册')

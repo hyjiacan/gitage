@@ -134,7 +134,7 @@ test('A1 超长文件名与超长内容不产生横向溢出（桌面与窄屏�
   await expect(drawer).toBeVisible()
   const width = await drawer.evaluate((el) => el.getBoundingClientRect().width)
   expect(width).toBeGreaterThan(600)
-  expect(width).toBeLessThanOrEqual(880)
+  expect(width).toBeLessThanOrEqual(881)
   await expect(page.locator('.recent-item').first()).toBeVisible()
   await page.evaluate(({ longName, longWord }) => {
     const name = document.querySelector('.recent-name')

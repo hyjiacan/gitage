@@ -152,6 +152,9 @@ export interface DeployTask {
   status: 'queued' | 'running' | 'success' | 'failed'
   error: string
   attempt: number
+  progress?: number
+  progressStage?: string
+  progressDetail?: string
   createdAt: string
   startedAt: string
   finishedAt: string

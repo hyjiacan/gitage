@@ -12,12 +12,12 @@ import (
 // ErrDuplicateDelivery is returned when a webhook delivery was already recorded.
 var ErrDuplicateDelivery = errors.New("duplicate delivery")
 
-const taskCols = `t.id, t.repository_binding_id, t.delivery_id, t.event, t.ref, t.branch, t.commit_before, t.commit_after, t.status, t.error, t.attempt, t.payload_json, t.push_json, t.created_at, t.started_at, t.finished_at, COALESCE(b.owner,''), COALESCE(b.repo,''), COALESCE(b.branch_key,'')`
+const taskCols = `t.id, t.repository_binding_id, t.delivery_id, t.event, t.ref, t.branch, t.commit_before, t.commit_after, t.status, t.error, t.attempt, t.progress, t.progress_stage, t.progress_detail, t.payload_json, t.push_json, t.created_at, t.started_at, t.finished_at, COALESCE(b.owner,''), COALESCE(b.repo,''), COALESCE(b.branch_key,'')`
 
 func scanTask(scanner interface{ Scan(...any) error }) (*model.DeployTask, error) {
 	var t model.DeployTask
 	var created, started, finished string
-	err := scanner.Scan(&t.ID, &t.RepositoryBindingID, &t.DeliveryID, &t.Event, &t.Ref, &t.Branch, &t.CommitBefore, &t.CommitAfter, &t.Status, &t.Error, &t.Attempt, &t.PayloadJSON, &t.PushJSON, &created, &started, &finished, &t.Owner, &t.Repo, &t.BranchKey)
+	err := scanner.Scan(&t.ID, &t.RepositoryBindingID, &t.DeliveryID, &t.Event, &t.Ref, &t.Branch, &t.CommitBefore, &t.CommitAfter, &t.Status, &t.Error, &t.Attempt, &t.Progress, &t.ProgressStage, &t.ProgressDetail, &t.PayloadJSON, &t.PushJSON, &created, &started, &finished, &t.Owner, &t.Repo, &t.BranchKey)
 	if err != nil {
 		return nil, err
 	}
@@ -37,8 +37,14 @@ func (s *Store) CreateDeployTask(t *model.DeployTask) error {
 	if t.Status == "" {
 		t.Status = model.TaskQueued
 	}
-	_, err := s.DB.Exec(`INSERT INTO deploy_task (id, repository_binding_id, delivery_id, event, ref, branch, commit_before, commit_after, status, error, attempt, payload_json, push_json, created_at, started_at, finished_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		t.ID, t.RepositoryBindingID, t.DeliveryID, t.Event, t.Ref, t.Branch, t.CommitBefore, t.CommitAfter, t.Status, t.Error, t.Attempt, t.PayloadJSON, t.PushJSON, timeStr(t.CreatedAt), timeStr(t.StartedAt), timeStr(t.FinishedAt))
+	if t.ProgressStage == "" {
+		t.ProgressStage = model.DeployStageQueued
+	}
+	if t.ProgressDetail == "" && t.Status == model.TaskQueued {
+		t.ProgressDetail = "等待执行"
+	}
+	_, err := s.DB.Exec(`INSERT INTO deploy_task (id, repository_binding_id, delivery_id, event, ref, branch, commit_before, commit_after, status, error, attempt, progress, progress_stage, progress_detail, payload_json, push_json, created_at, started_at, finished_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		t.ID, t.RepositoryBindingID, t.DeliveryID, t.Event, t.Ref, t.Branch, t.CommitBefore, t.CommitAfter, t.Status, t.Error, t.Attempt, t.Progress, t.ProgressStage, t.ProgressDetail, t.PayloadJSON, t.PushJSON, timeStr(t.CreatedAt), timeStr(t.StartedAt), timeStr(t.FinishedAt))
 	if err != nil {
 		msg := strings.ToLower(err.Error())
 		if strings.Contains(msg, "unique constraint failed: deploy_task.repository_binding_id, deploy_task.delivery_id") ||
@@ -62,7 +68,8 @@ func (s *Store) GetDeployTask(id string) (*model.DeployTask, error) {
 
 // ClaimTask atomically moves a queued task to running. Returns false if it was not queued.
 func (s *Store) ClaimTask(id string) (bool, error) {
-	res, err := s.DB.Exec(`UPDATE deploy_task SET status = 'running', started_at = ? WHERE id = ? AND status = 'queued'`, nowStr(), id)
+	res, err := s.DB.Exec(`UPDATE deploy_task SET status = 'running', started_at = ?, progress = 5, progress_stage = ?, progress_detail = ? WHERE id = ? AND status = 'queued'`,
+		nowStr(), model.DeployStagePreparing, "任务已领取，开始部署", id)
 	if err != nil {
 		return false, err
 	}
@@ -70,16 +77,36 @@ func (s *Store) ClaimTask(id string) (bool, error) {
 	return n == 1, nil
 }
 
+// UpdateTaskProgress updates a task's percentage, current stage and detail text.
+func (s *Store) UpdateTaskProgress(id string, progress int, stage, detail string) error {
+	if progress < 0 {
+		progress = 0
+	}
+	if progress > 100 {
+		progress = 100
+	}
+	_, err := s.DB.Exec(`UPDATE deploy_task SET progress = ?, progress_stage = ?, progress_detail = ? WHERE id = ?`, progress, stage, detail, id)
+	return err
+}
+
 // FinishTask records a terminal task status.
 func (s *Store) FinishTask(id, status, errMsg, commitAfter string) error {
-	_, err := s.DB.Exec(`UPDATE deploy_task SET status = ?, error = ?, commit_after = CASE WHEN ? <> '' THEN ? ELSE commit_after END, finished_at = ? WHERE id = ?`,
-		status, errMsg, commitAfter, commitAfter, nowStr(), id)
+	_, err := s.DB.Exec(`UPDATE deploy_task SET status = ?, error = ?,
+		commit_after = CASE WHEN ? <> '' THEN ? ELSE commit_after END,
+		progress = CASE WHEN ? = 'success' THEN 100 ELSE progress END,
+		progress_stage = CASE WHEN ? = 'success' THEN ? WHEN ? = 'failed' THEN ? ELSE progress_stage END,
+		progress_detail = CASE WHEN ? = 'success' THEN ? ELSE progress_detail END,
+		finished_at = ? WHERE id = ?`,
+		status, errMsg, commitAfter, commitAfter,
+		status, status, model.DeployStageDone, status, model.DeployStageFailed, status, "部署完成",
+		nowStr(), id)
 	return err
 }
 
 // RetryTask moves a failed task back to queued and increments attempt.
 func (s *Store) RetryTask(id string) (bool, error) {
-	res, err := s.DB.Exec(`UPDATE deploy_task SET status = 'queued', error = '', started_at = '', finished_at = '', attempt = attempt + 1 WHERE id = ? AND status = 'failed'`, id)
+	res, err := s.DB.Exec(`UPDATE deploy_task SET status = 'queued', error = '', started_at = '', finished_at = '', attempt = attempt + 1, progress = 0, progress_stage = ?, progress_detail = ? WHERE id = ? AND status = 'failed'`,
+		model.DeployStageQueued, "等待重新执行", id)
 	if err != nil {
 		return false, err
 	}
@@ -89,7 +116,8 @@ func (s *Store) RetryTask(id string) (bool, error) {
 
 // ResetRunningToQueued resets interrupted tasks on startup.
 func (s *Store) ResetRunningToQueued() (int64, error) {
-	res, err := s.DB.Exec(`UPDATE deploy_task SET status = 'queued', started_at = '' WHERE status = 'running'`)
+	res, err := s.DB.Exec(`UPDATE deploy_task SET status = 'queued', started_at = '', progress = 0, progress_stage = ?, progress_detail = ? WHERE status = 'running'`,
+		model.DeployStageQueued, "服务重启，任务重新排队")
 	if err != nil {
 		return 0, err
 	}

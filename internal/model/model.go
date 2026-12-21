@@ -172,6 +172,17 @@ const (
 	TaskFailed  = "failed"
 )
 
+// Deploy task progress stages.
+const (
+	DeployStageQueued     = "queued"
+	DeployStagePreparing  = "preparing"
+	DeployStageSyncing    = "syncing"
+	DeployStageBuilding   = "building"
+	DeployStagePublishing = "publishing"
+	DeployStageDone       = "done"
+	DeployStageFailed     = "failed"
+)
+
 // Preview types.
 const (
 	PreviewOffice   = "office"
@@ -328,6 +339,9 @@ type DeployTask struct {
 	Status              string    `json:"status"`
 	Error               string    `json:"error"`
 	Attempt             int       `json:"attempt"`
+	Progress            int       `json:"progress"`
+	ProgressStage       string    `json:"progressStage"`
+	ProgressDetail      string    `json:"progressDetail"`
 	PayloadJSON         string    `json:"-"`
 	PushJSON            string    `json:"-"`
 	CreatedAt           time.Time `json:"createdAt"`

@@ -70,6 +70,13 @@ func (d *DeployService) Notify() {
 	}
 }
 
+// setProgress records a task progress snapshot; failures are logged and never abort deployment.
+func (d *DeployService) setProgress(taskID string, progress int, stage, detail string) {
+	if err := d.Store.UpdateTaskProgress(taskID, progress, stage, detail); err != nil && d.Log != nil {
+		d.Log.Warn("更新部署进度失败", "task", taskID, "error", err)
+	}
+}
+
 // Start recovers state and launches the scheduler.
 func (d *DeployService) Start() {
 	if n, err := d.Store.ResetRunningToQueued(); err != nil && d.Log != nil {
@@ -281,6 +288,7 @@ func (d *DeployService) execute(task model.DeployTask) {
 	ctx, cancel := context.WithTimeout(d.ctx, 20*time.Minute)
 	defer cancel()
 
+	d.setProgress(task.ID, 10, model.DeployStagePreparing, "校验完成，准备部署工作区")
 	staging := filepath.Join(d.stagingRoot(), task.ID)
 	commit, err := d.buildStaging(ctx, task, binding, cred, gitCred, cloneURL, worktree, staging)
 	if err != nil {
@@ -290,6 +298,7 @@ func (d *DeployService) execute(task model.DeployTask) {
 	}
 	target := filepath.Join(d.Cfg.Paths.ProjectRoot, binding.Owner, binding.Repo, binding.BranchKey)
 	full := BranchFullName(binding.Owner, binding.Repo, binding.BranchKey)
+	d.setProgress(task.ID, 75, model.DeployStagePublishing, "正在发布新版本")
 	unlock := d.Locks.Lock(full)
 	err = d.publish(staging, target, binding.Owner, binding.Repo, binding.BranchKey)
 	unlock()
@@ -299,6 +308,7 @@ func (d *DeployService) execute(task model.DeployTask) {
 		return
 	}
 	d.Content.BumpBranch(binding.Owner, binding.Repo, binding.BranchKey)
+	d.setProgress(task.ID, 95, model.DeployStagePublishing, "发布完成，正在收尾")
 	if err := d.Store.FinishTask(task.ID, model.TaskSuccess, "", commit); err != nil && d.Log != nil {
 		d.Log.Error("记录部署成功状态出错", "task", task.ID, "error", err)
 	}
@@ -324,9 +334,11 @@ func (d *DeployService) execute(task model.DeployTask) {
 func (d *DeployService) buildStaging(ctx context.Context, task model.DeployTask, binding *model.RepositoryBinding, cred *model.PlatformCredential, gitCred *platform.GitCredential, cloneURL, worktree, staging string) (string, error) {
 	unlock := d.Content.LockWorktree(binding.Owner, binding.Repo, binding.BranchKey)
 	defer unlock()
+	d.setProgress(task.ID, 20, model.DeployStageSyncing, "正在同步远程仓库代码")
 	if err := d.syncWorktree(ctx, worktree, cloneURL, binding.Branch, task, gitCred); err != nil {
 		return "", err
 	}
+	d.setProgress(task.ID, 45, model.DeployStageBuilding, "正在读取内容配置")
 	headOut, err := d.Git.Run(ctx, worktree, gitCred, "rev-parse", "HEAD")
 	if err != nil {
 		return "", err
@@ -355,10 +367,12 @@ func (d *DeployService) buildStaging(ctx context.Context, task model.DeployTask,
 	if err := os.RemoveAll(staging); err != nil {
 		return "", err
 	}
+	d.setProgress(task.ID, 55, model.DeployStageBuilding, "正在构建发布副本")
 	if _, err := platform.CopyTreeWithIgnore(worktree, staging, cfg.Ignore); err != nil {
 		_ = os.RemoveAll(staging)
 		return "", fmt.Errorf("构建发布副本失败: %w", err)
 	}
+	d.setProgress(task.ID, 70, model.DeployStageBuilding, "发布副本构建完成")
 	return commit, nil
 }
 
@@ -371,6 +385,7 @@ func (d *DeployService) syncWorktree(ctx context.Context, worktree, cloneURL, br
 		if platform.DirExists(worktree) {
 			_ = os.RemoveAll(worktree)
 		}
+		d.setProgress(task.ID, 24, model.DeployStageSyncing, "正在克隆远程仓库")
 		if _, err := d.Git.Run(ctx, filepath.Dir(worktree), cred, "clone", "--branch", branch, "--single-branch", "--no-tags", cloneURL, worktree); err != nil {
 			return err
 		}
@@ -384,27 +399,33 @@ func (d *DeployService) syncWorktree(ctx context.Context, worktree, cloneURL, br
 		if tag == "" {
 			return errors.New("标签引用为空")
 		}
+		d.setProgress(task.ID, 30, model.DeployStageSyncing, "正在拉取标签 "+tag)
 		if _, err := d.Git.Run(ctx, worktree, cred, "fetch", "--prune", "origin", "+refs/tags/"+tag+":refs/tags/"+tag); err != nil {
 			return err
 		}
+		d.setProgress(task.ID, 36, model.DeployStageSyncing, "正在检出标签 "+tag)
 		if _, err := d.Git.Run(ctx, worktree, cred, "checkout", "-f", "--detach", "refs/tags/"+tag); err != nil {
 			return err
 		}
 		if _, err := d.Git.Run(ctx, worktree, cred, "reset", "--hard", "refs/tags/"+tag); err != nil {
 			return err
 		}
+		d.setProgress(task.ID, 42, model.DeployStageSyncing, "正在清理工作区")
 		_, err := d.Git.Run(ctx, worktree, cred, "clean", "-fdx")
 		return err
 	}
+	d.setProgress(task.ID, 30, model.DeployStageSyncing, "正在拉取分支 "+branch)
 	if _, err := d.Git.Run(ctx, worktree, cred, "fetch", "--prune", "origin", "+refs/heads/"+branch+":refs/remotes/origin/"+branch); err != nil {
 		return err
 	}
+	d.setProgress(task.ID, 36, model.DeployStageSyncing, "正在检出分支 "+branch)
 	if _, err := d.Git.Run(ctx, worktree, cred, "checkout", "-f", "-B", branch, "refs/remotes/origin/"+branch); err != nil {
 		return err
 	}
 	if _, err := d.Git.Run(ctx, worktree, cred, "reset", "--hard", "refs/remotes/origin/"+branch); err != nil {
 		return err
 	}
+	d.setProgress(task.ID, 42, model.DeployStageSyncing, "正在清理工作区")
 	_, err := d.Git.Run(ctx, worktree, cred, "clean", "-fdx")
 	return err
 }

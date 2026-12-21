@@ -216,6 +216,12 @@ var migrations = [][]string{
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_binding_visibility_user ON repository_visibility_user(user_id)`,
 	},
+	// Version 4: deployment task progress.
+	{
+		`ALTER TABLE deploy_task ADD COLUMN progress INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE deploy_task ADD COLUMN progress_stage TEXT NOT NULL DEFAULT 'queued'`,
+		`ALTER TABLE deploy_task ADD COLUMN progress_detail TEXT NOT NULL DEFAULT ''`,
+	},
 }
 
 func (s *Store) migrate() error {
