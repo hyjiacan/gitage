@@ -116,16 +116,56 @@ func (s *Store) ListUsers(q string, offset, limit int) ([]model.User, int, error
 	}
 	defer rows.Close()
 	var out []model.User
+	var userIDs []string
 	for rows.Next() {
 		u, err := scanUser(rows)
 		if err != nil {
 			return nil, 0, err
 		}
-		ids, _ := s.ListIdentitiesByUser(u.ID)
-		u.Identities = ids
 		out = append(out, *u)
+		userIDs = append(userIDs, u.ID)
 	}
-	return out, total, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	rows.Close()
+	idents, err := s.listIdentitiesByUsers(userIDs)
+	if err != nil {
+		return nil, 0, err
+	}
+	for i := range out {
+		out[i].Identities = idents[out[i].ID]
+	}
+	return out, total, nil
+}
+
+// listIdentitiesByUsers batches identity lookup for a set of users, preserving
+// per-user created_at ordering.
+func (s *Store) listIdentitiesByUsers(userIDs []string) (map[string][]model.AuthIdentity, error) {
+	out := make(map[string][]model.AuthIdentity, len(userIDs))
+	if len(userIDs) == 0 {
+		return out, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(userIDs)), ",")
+	args := make([]any, len(userIDs))
+	for i, id := range userIDs {
+		args[i] = id
+	}
+	rows, err := s.DB.Query(`SELECT id, user_id, provider, subject, email, display_name, raw_json, created_at FROM auth_identity WHERE user_id IN (`+placeholders+`) ORDER BY user_id, created_at`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id model.AuthIdentity
+		var created string
+		if err := rows.Scan(&id.ID, &id.UserID, &id.Provider, &id.Subject, &id.Email, &id.DisplayName, &id.RawJSON, &created); err != nil {
+			return nil, err
+		}
+		id.CreatedAt = parseTimeStr(created)
+		out[id.UserID] = append(out[id.UserID], id)
+	}
+	return out, rows.Err()
 }
 
 // UpdateUser updates mutable fields of a user.

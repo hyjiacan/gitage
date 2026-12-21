@@ -243,6 +243,64 @@ func loginWith(t *testing.T, client *http.Client, baseURL, username, password st
 	}
 }
 
+func TestUserInputValidationHTTP(t *testing.T) {
+	app := newTestApp(t)
+	if r := app.login("admin", "admin12345"); r.Status != 200 {
+		t.Fatalf("admin login: %d %s", r.Status, r.Body)
+	}
+	expectValidation := func(r testResp, field string) {
+		t.Helper()
+		if r.Status != 400 {
+			t.Fatalf("status = %d, want 400: %s", r.Status, r.Body)
+		}
+		errObj := r.JSON(t)["error"].(map[string]any)
+		if errObj["code"] != "VALIDATION_ERROR" {
+			t.Fatalf("code = %v, want VALIDATION_ERROR: %s", errObj["code"], r.Body)
+		}
+		details, _ := errObj["details"].(map[string]any)
+		if details["field"] != field {
+			t.Fatalf("field = %v, want %s: %s", details["field"], field, r.Body)
+		}
+	}
+
+	// Admin create validation.
+	r := app.do(reqOpts{method: "POST", path: "/api/v1/admin/users", body: map[string]any{
+		"username": "badmail", "password": "password1", "email": "not-an-email",
+	}})
+	expectValidation(r, "email")
+	r = app.do(reqOpts{method: "POST", path: "/api/v1/admin/users", body: map[string]any{
+		"username": "longname", "password": "password1", "displayName": strings.Repeat("名", 101),
+	}})
+	expectValidation(r, "displayName")
+
+	r = app.do(reqOpts{method: "POST", path: "/api/v1/admin/users", body: map[string]any{
+		"username": "normal", "password": "password1", "displayName": "Normal", "email": "normal@example.com",
+	}})
+	if r.Status != 201 {
+		t.Fatalf("create valid user: %d %s", r.Status, r.Body)
+	}
+	userID := r.JSON(t)["id"].(string)
+
+	// Admin update validation.
+	r = app.do(reqOpts{method: "PATCH", path: "/api/v1/admin/users/" + userID, body: map[string]any{"email": "bad@"}})
+	expectValidation(r, "email")
+	r = app.do(reqOpts{method: "PATCH", path: "/api/v1/admin/users/" + userID, body: map[string]any{"displayName": strings.Repeat("名", 101)}})
+	expectValidation(r, "displayName")
+
+	// Profile update validation.
+	userClient := app.newJarClient()
+	loginWith(t, userClient, app.ts.URL, "normal", "password1")
+	r = app.do(reqOpts{method: "PATCH", path: "/api/v1/me/profile", body: map[string]any{"email": "bad-email"}, client: userClient})
+	expectValidation(r, "email")
+	r = app.do(reqOpts{method: "PATCH", path: "/api/v1/me/profile", body: map[string]any{"displayName": strings.Repeat("名", 101)}, client: userClient})
+	expectValidation(r, "displayName")
+
+	r = app.do(reqOpts{method: "PATCH", path: "/api/v1/me/profile", body: map[string]any{"displayName": "新名字", "email": "new@example.com"}, client: userClient})
+	if r.Status != 200 || !strings.Contains(r.String(), "new@example.com") {
+		t.Fatalf("valid profile update: %d %s", r.Status, r.Body)
+	}
+}
+
 func TestRoutingSPAAndSecurityHeaders(t *testing.T) {
 	app := newTestApp(t)
 	// healthz
@@ -971,6 +1029,20 @@ func TestWebhookDeployAndRawEndToEnd(t *testing.T) {
 	r = app.do(reqOpts{path: "/raw/o/r/master/sub"})
 	if r.Status != 302 || r.Header.Get("Location") != "/projects/o/r/master/sub" {
 		t.Errorf("raw subdir redirect: %d loc=%q", r.Status, r.Header.Get("Location"))
+	}
+	// Directory redirects preserve the original query string.
+	r = app.do(reqOpts{path: "/raw/o/r/master/?download=1"})
+	if r.Status != 302 || r.Header.Get("Location") != "/projects/o/r/master/?view=dir&download=1" {
+		t.Errorf("raw root dir redirect query: %d loc=%q", r.Status, r.Header.Get("Location"))
+	}
+	r = app.do(reqOpts{path: "/raw/o/r/master/sub?download=1"})
+	if r.Status != 302 || r.Header.Get("Location") != "/projects/o/r/master/sub?download=1" {
+		t.Errorf("raw subdir redirect query: %d loc=%q", r.Status, r.Header.Get("Location"))
+	}
+	// Explicit view parameter is kept without duplicating view=dir.
+	r = app.do(reqOpts{path: "/raw/o/r/master/?view=tree&download"})
+	if r.Status != 302 || r.Header.Get("Location") != "/projects/o/r/master/?view=tree&download" {
+		t.Errorf("raw root dir explicit view: %d loc=%q", r.Status, r.Header.Get("Location"))
 	}
 	// Traversal defense.
 	r = app.do(reqOpts{path: "/raw/o/r/master/%2e%2e/%2e%2e/secret"})

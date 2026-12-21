@@ -81,6 +81,52 @@ func TestUserAndIdentityCRUD(t *testing.T) {
 	}
 }
 
+func TestListUsersBatchIdentities(t *testing.T) {
+	st := newTestStore(t)
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	users := []*model.User{
+		{ID: "usr_a", Username: "alpha", Role: model.RoleUser, Enabled: true, CreatedAt: base},
+		{ID: "usr_b", Username: "bravo", Role: model.RoleUser, Enabled: true, CreatedAt: base.Add(time.Minute)},
+		{ID: "usr_c", Username: "charlie", Role: model.RoleUser, Enabled: true, CreatedAt: base.Add(2 * time.Minute)},
+	}
+	for _, u := range users {
+		if err := st.CreateUser(u); err != nil {
+			t.Fatalf("create user: %v", err)
+		}
+	}
+	for _, id := range []*model.AuthIdentity{
+		{ID: "idn_a2", UserID: "usr_a", Provider: "oidc", Subject: "a2", CreatedAt: base.Add(2 * time.Hour)},
+		{ID: "idn_a1", UserID: "usr_a", Provider: "ldap", Subject: "a1", CreatedAt: base.Add(time.Hour)},
+		{ID: "idn_c1", UserID: "usr_c", Provider: "oidc", Subject: "c1", CreatedAt: base.Add(3 * time.Hour)},
+	} {
+		if err := st.CreateIdentity(id); err != nil {
+			t.Fatalf("create identity: %v", err)
+		}
+	}
+	got, total, err := st.ListUsers("", 0, 10)
+	if err != nil || total != 3 || len(got) != 3 {
+		t.Fatalf("list users: total=%d len=%d err=%v", total, len(got), err)
+	}
+	if len(got[0].Identities) != 2 || got[0].Identities[0].ID != "idn_a1" || got[0].Identities[1].ID != "idn_a2" {
+		t.Fatalf("usr_a identities/order wrong: %+v", got[0].Identities)
+	}
+	if len(got[1].Identities) != 0 {
+		t.Fatalf("usr_b identities should be empty: %+v", got[1].Identities)
+	}
+	if len(got[2].Identities) != 1 || got[2].Identities[0].ID != "idn_c1" {
+		t.Fatalf("usr_c identities wrong: %+v", got[2].Identities)
+	}
+	// Page containing only one user still joins that user's identities.
+	page, total, err := st.ListUsers("", 1, 1)
+	if err != nil || total != 3 || len(page) != 1 || page[0].ID != "usr_b" || len(page[0].Identities) != 0 {
+		t.Fatalf("paged list users: %+v total=%d err=%v", page, total, err)
+	}
+	page, _, err = st.ListUsers("", 2, 1)
+	if err != nil || len(page) != 1 || page[0].ID != "usr_c" || len(page[0].Identities) != 1 {
+		t.Fatalf("paged list users 2: %+v err=%v", page, err)
+	}
+}
+
 func TestSessions(t *testing.T) {
 	st := newTestStore(t)
 	u := &model.User{ID: "usr_1", Username: "admin", Role: model.RoleAdmin, Enabled: true}
@@ -115,6 +161,45 @@ func TestSessions(t *testing.T) {
 	}
 	if s, _ := st.GetSession("hash3"); s != nil {
 		t.Fatal("other session should be deleted")
+	}
+	// Variable-width RFC3339Nano expiry values: a second-precision timestamp in
+	// the current second sorts lexicographically after a fractional now string
+	// ("...:SSZ" > "...:SS.xxxZ"), but it is already expired.
+	sec := time.Now().UTC().Truncate(time.Second)
+	for !time.Now().UTC().After(sec) {
+		time.Sleep(time.Microsecond)
+	}
+	if _, err := st.DB.Exec(`INSERT INTO session (id_hash, user_id, expires_at, created_at, user_agent, ip) VALUES (?,?,?,?,?,?)`,
+		"hash_sec", u.ID, sec.Format(time.RFC3339), timeStr(sec), "", ""); err != nil {
+		t.Fatalf("insert variable-width session: %v", err)
+	}
+	_ = st.CreateSession(&model.Session{IDHash: "hash_future", UserID: u.ID, ExpiresAt: time.Now().Add(time.Hour)})
+	list, err = st.ListSessionsByUser(u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sess := range list {
+		if sess.IDHash == "hash_sec" {
+			t.Fatalf("expired second-precision session listed as active: %+v", list)
+		}
+	}
+	foundFuture := false
+	for _, sess := range list {
+		if sess.IDHash == "hash_future" {
+			foundFuture = true
+		}
+	}
+	if !foundFuture {
+		t.Fatalf("future session missing: %+v", list)
+	}
+	if err := st.DeleteExpiredSessions(); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := st.GetSession("hash_sec"); s != nil {
+		t.Fatal("expired second-precision session not deleted")
+	}
+	if s, _ := st.GetSession("hash_future"); s == nil {
+		t.Fatal("future session should remain")
 	}
 }
 

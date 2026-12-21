@@ -558,6 +558,63 @@ func TestContentSearchFiles(t *testing.T) {
 	}
 }
 
+func TestPublishLocksReleaseIdleEntries(t *testing.T) {
+	p := NewPublishLocks()
+	runlock := p.RLock("alice/docs/master")
+	if len(p.locks) != 1 {
+		t.Fatalf("expected 1 publish lock entry, got %d", len(p.locks))
+	}
+	runlock2 := p.RLock("alice/docs/master")
+	runlock()
+	if len(p.locks) != 1 {
+		t.Fatalf("entry evicted while another reader active: %d", len(p.locks))
+	}
+	unlock2 := p.Lock("alice/docs/feature~x") // distinct key shares the map while active
+	if len(p.locks) != 2 {
+		t.Fatalf("expected 2 lock entries, got %d", len(p.locks))
+	}
+	runlock2()
+	if len(p.locks) != 1 {
+		t.Fatalf("idle entry not released correctly: %d", len(p.locks))
+	}
+	unlock2()
+	if len(p.locks) != 0 {
+		t.Fatalf("all entries should be evicted: %d", len(p.locks))
+	}
+}
+
+func TestPublishLocksEvictsIdleKeys(t *testing.T) {
+	p := NewPublishLocks()
+	runlock := p.RLock("alice/docs/master")
+	if len(p.locks) != 1 {
+		t.Fatalf("expected 1 lock entry, got %d", len(p.locks))
+	}
+	runlock()
+	if len(p.locks) != 0 {
+		t.Fatalf("idle read lock entry not evicted: %d", len(p.locks))
+	}
+	unlock := p.Lock("alice/docs/master")
+	if len(p.locks) != 1 {
+		t.Fatalf("expected 1 lock entry, got %d", len(p.locks))
+	}
+	unlock()
+	if len(p.locks) != 0 {
+		t.Fatalf("idle publish lock entry not evicted: %d", len(p.locks))
+	}
+}
+
+func TestWorktreeLocksEvictIdleKeys(t *testing.T) {
+	c := &ContentService{}
+	unlock := c.LockWorktree("alice", "docs", "master")
+	if len(c.worktrees) != 1 {
+		t.Fatalf("expected 1 worktree lock entry, got %d", len(c.worktrees))
+	}
+	unlock()
+	if len(c.worktrees) != 0 {
+		t.Fatalf("idle worktree lock entry not evicted: %d", len(c.worktrees))
+	}
+}
+
 func TestContentFileReadAndRawResolve(t *testing.T) {
 	f := setupContentFixture(t)
 	resp, err := f.content.ReadFile("alice", "docs", "master", "guide.md")
@@ -582,6 +639,15 @@ func TestContentFileReadAndRawResolve(t *testing.T) {
 	}
 	if bin.Content != "" || bin.RawURL != "/raw/alice/docs/master/image.png" || bin.PreviewType != model.PreviewImage {
 		t.Errorf("binary read wrong: %+v", bin)
+	}
+	// BranchKey '~' is preserved and path segments are escaped.
+	writeFile(t, filepath.Join(f.cfg.Paths.ProjectRoot, "alice", "docs", "feature~x", "docs", "pic one#.png"), "fake")
+	esc, err := f.content.ReadFile("alice", "docs", "feature~x", "pic one#.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if esc.RawURL != "/raw/alice/docs/feature~x/pic%20one%23.png" {
+		t.Errorf("escaped rawUrl wrong: %q", esc.RawURL)
 	}
 	// Rejections.
 	for _, p := range []string{"", "../x", ".hidden.md", "..", "gitage.config.json", ".assets/x.css", "a\\b"} {

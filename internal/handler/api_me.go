@@ -66,12 +66,17 @@ func (h *Handler) apiMeProfilePatch(c *gin.Context) {
 		return
 	}
 	if req.DisplayName != nil {
-		u.DisplayName = strings.TrimSpace(*req.DisplayName)
+		display := strings.TrimSpace(*req.DisplayName)
+		if err := service.ValidateDisplayName(display); err != nil {
+			respondError(c, err)
+			return
+		}
+		u.DisplayName = display
 	}
 	if req.Email != nil {
 		email := strings.TrimSpace(*req.Email)
-		if email != "" && !strings.Contains(email, "@") {
-			respondError(c, model.ValidationField("email", "邮箱格式不正确"))
+		if err := service.ValidateEmail(email); err != nil {
+			respondError(c, err)
 			return
 		}
 		u.Email = email

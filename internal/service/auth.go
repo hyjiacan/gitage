@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/mail"
 	"os"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
 
@@ -118,12 +120,51 @@ func ValidateEmail(email string) error {
 	if email == "" {
 		return nil
 	}
+	invalid := model.ValidationField("email", "邮箱格式不正确")
 	if len(email) > 254 || strings.ContainsAny(email, " \t\r\n") {
-		return model.ValidationField("email", "邮箱格式不正确")
+		return invalid
+	}
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Name != "" || addr.Address != email {
+		return invalid
 	}
 	at := strings.LastIndex(email, "@")
-	if at <= 0 || at == len(email)-1 || strings.Contains(email[:at], "@") || strings.Contains(email[at+1:], "@") {
-		return model.ValidationField("email", "邮箱格式不正确")
+	if at <= 0 || at == len(email)-1 {
+		return invalid
+	}
+	local, domain := email[:at], email[at+1:]
+	if len(local) > 64 || strings.HasPrefix(local, ".") || strings.HasSuffix(local, ".") || strings.Contains(local, "..") {
+		return invalid
+	}
+	for _, r := range local {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || strings.ContainsRune("!#$%&'*+-/=?^_`{|}~.", r) {
+			continue
+		}
+		return invalid
+	}
+	if !strings.Contains(domain, ".") || strings.HasPrefix(domain, ".") || strings.HasSuffix(domain, ".") || strings.Contains(domain, "..") {
+		return invalid
+	}
+	for _, label := range strings.Split(domain, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return invalid
+		}
+		for _, r := range label {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' {
+				continue
+			}
+			return invalid
+		}
+	}
+	return nil
+}
+
+const maxDisplayNameLength = 100
+
+// ValidateDisplayName bounds display names on user create/update/profile endpoints.
+func ValidateDisplayName(displayName string) error {
+	if utf8.RuneCountInString(strings.TrimSpace(displayName)) > maxDisplayNameLength {
+		return model.ValidationField("displayName", "显示名称不能超过 100 个字符")
 	}
 	return nil
 }

@@ -19,6 +19,48 @@ import (
 	"gitage/internal/store"
 )
 
+func TestAdminUserInputValidation(t *testing.T) {
+	cfg := testConfig(t)
+	st := testStore(t, cfg)
+	box := testBox(t, cfg)
+	auth := NewAuthService(st, cfg, box, testLogger())
+	admin, _ := auth.CreateAdmin("admin", "admin12345", "Admin", "admin@example.com")
+	content := NewContentService(st, cfg, testLogger(), NewPublishLocks(), nil, nil)
+	adm := NewAdminService(st, auth, cfg, content, nil, box, testLogger(), "test")
+
+	badCreates := []UserInput{
+		{Username: "badmail", Password: "password1", Email: "not-an-email"},
+		{Username: "longname", Password: "password1", DisplayName: strings.Repeat("名", 101)},
+	}
+	for _, in := range badCreates {
+		_, err := adm.CreateUser(admin, "1.1.1.1", in)
+		if err == nil {
+			t.Errorf("CreateUser(%+v) should fail", in)
+			continue
+		}
+		ae := model.AsAPIError(err)
+		if ae.HTTPStatus != 400 || ae.Code != model.CodeValidation {
+			t.Errorf("CreateUser(%+v) error = %v", in, err)
+		}
+	}
+	u, err := adm.CreateUser(admin, "1.1.1.1", UserInput{Username: "gooduser", Password: "password1", Email: "good@example.com"})
+	if err != nil {
+		t.Fatalf("create valid user: %v", err)
+	}
+	badEmail := "bad-email"
+	if _, err := adm.UpdateUser(admin, "1.1.1.1", u.ID, UserUpdateInput{Email: &badEmail}); err == nil || model.AsAPIError(err).Code != model.CodeValidation {
+		t.Errorf("UpdateUser bad email should be validation error: %v", err)
+	}
+	longName := strings.Repeat("名", 101)
+	if _, err := adm.UpdateUser(admin, "1.1.1.1", u.ID, UserUpdateInput{DisplayName: &longName}); err == nil || model.AsAPIError(err).Code != model.CodeValidation {
+		t.Errorf("UpdateUser long displayName should be validation error: %v", err)
+	}
+	stored, _ := st.GetUser(u.ID)
+	if stored.Email != "good@example.com" || stored.DisplayName != "gooduser" {
+		t.Fatalf("failed updates mutated user: %+v", stored)
+	}
+}
+
 func TestAdminUserManagement(t *testing.T) {
 	cfg := testConfig(t)
 	st := testStore(t, cfg)

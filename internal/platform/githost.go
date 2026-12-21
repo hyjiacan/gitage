@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -75,18 +77,86 @@ type HostClient struct {
 	HTTP     *http.Client
 	// APIBase overrides computed API root (tests).
 	APIBase string
+	// RestrictRedirects restricts redirects to the original origin and blocks
+	// loopback/private/link-local targets (used for non-admin credentials).
+	RestrictRedirects bool
 }
 
 // NewHostClient creates a HostClient with a bounded HTTP timeout.
 func NewHostClient(platformName, baseURL, authType, username, secret string) *HostClient {
-	return &HostClient{
+	c := &HostClient{
 		Platform: platformName,
 		BaseURL:  strings.TrimRight(baseURL, "/"),
 		AuthType: authType,
 		Username: username,
 		Secret:   secret,
-		HTTP:     &http.Client{Timeout: 20 * time.Second},
 	}
+	c.HTTP = &http.Client{
+		Timeout:       20 * time.Second,
+		CheckRedirect: c.checkRedirect,
+	}
+	return c
+}
+
+// checkRedirect prevents non-admin credentials from following redirects to
+// private/internal hosts or across origins, while allowing legitimate
+// same-origin platform redirects.
+func (c *HostClient) checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if !c.RestrictRedirects {
+		return nil
+	}
+	if len(via) > 0 && sameOriginURL(via[0].URL, req.URL) {
+		return nil
+	}
+	if blockedRedirectHost(req.URL.Hostname()) {
+		return fmt.Errorf("拒绝重定向到受限地址: %s", req.URL.Hostname())
+	}
+	if len(via) > 0 {
+		return fmt.Errorf("拒绝跨源重定向: %s -> %s", via[0].URL.Host, req.URL.Host)
+	}
+	return nil
+}
+
+// blockedRedirectHost reports loopback/private/link-local and other
+// non-public targets that a restricted redirect must not reach.
+func blockedRedirectHost(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == "" {
+		return true
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsUnspecified() || ip.IsPrivate() ||
+		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast()
+}
+
+func normalizedOrigin(u *url.URL) string {
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if port == "" {
+		switch strings.ToLower(u.Scheme) {
+		case "http":
+			port = "80"
+		case "https":
+			port = "443"
+		}
+	}
+	return strings.ToLower(u.Scheme) + "://" + net.JoinHostPort(host, port)
+}
+
+func sameOriginURL(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return normalizedOrigin(a) == normalizedOrigin(b)
 }
 
 func (c *HostClient) apiBase() string {

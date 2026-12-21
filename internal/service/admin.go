@@ -379,6 +379,14 @@ func (a *AdminService) CreateUser(actor *model.User, ip string, in UserInput) (*
 	if err := ValidatePassword(in.Password); err != nil {
 		return nil, err
 	}
+	display := strings.TrimSpace(in.DisplayName)
+	if err := ValidateDisplayName(display); err != nil {
+		return nil, err
+	}
+	email := strings.TrimSpace(in.Email)
+	if err := ValidateEmail(email); err != nil {
+		return nil, err
+	}
 	if in.Role == "" {
 		in.Role = model.RoleUser
 	}
@@ -396,7 +404,6 @@ func (a *AdminService) CreateUser(actor *model.User, ip string, in UserInput) (*
 	if err != nil {
 		return nil, err
 	}
-	display := strings.TrimSpace(in.DisplayName)
 	if display == "" {
 		display = in.Username
 	}
@@ -405,7 +412,7 @@ func (a *AdminService) CreateUser(actor *model.User, ip string, in UserInput) (*
 		Username:     in.Username,
 		PasswordHash: hash,
 		DisplayName:  display,
-		Email:        strings.TrimSpace(in.Email),
+		Email:        email,
 		Role:         in.Role,
 		Enabled:      true,
 	}
@@ -431,10 +438,18 @@ func (a *AdminService) UpdateUser(actor *model.User, ip, id string, in UserUpdat
 	demotingAdmin := false
 	disablingAdmin := false
 	if in.DisplayName != nil {
-		u.DisplayName = strings.TrimSpace(*in.DisplayName)
+		display := strings.TrimSpace(*in.DisplayName)
+		if err := ValidateDisplayName(display); err != nil {
+			return nil, err
+		}
+		u.DisplayName = display
 	}
 	if in.Email != nil {
-		u.Email = strings.TrimSpace(*in.Email)
+		email := strings.TrimSpace(*in.Email)
+		if err := ValidateEmail(email); err != nil {
+			return nil, err
+		}
+		u.Email = email
 	}
 	if in.Role != nil {
 		if *in.Role != model.RoleAdmin && *in.Role != model.RoleUser {
@@ -1092,6 +1107,11 @@ func (a *AdminService) UpdateRuntimeConfig(actor *model.User, ip string, patch m
 			if err != nil {
 				return model.ValidationField(k, "值必须为字符串")
 			}
+			if strings.TrimSpace(s) != "" {
+				if err := validateLDAPUserFilter(s); err != nil {
+					return err
+				}
+			}
 			nextAuth.LDAP.UserFilter = s
 			writes = append(writes, pendingSetting{k, s})
 		case settingLDAPDisplayName:
@@ -1403,6 +1423,9 @@ func validateTouchedAuthProviders(cfg platform.AuthConfig, touched map[string]bo
 		}
 		if strings.TrimSpace(cfg.LDAP.UserFilter) == "" {
 			return model.ValidationField(settingLDAPUserFilter, "启用 LDAP 时必须配置 user_filter")
+		}
+		if err := validateLDAPUserFilter(cfg.LDAP.UserFilter); err != nil {
+			return err
 		}
 		if u, err := url.Parse(cfg.LDAP.URL); err == nil && u.Scheme == "ldap" && !cfg.LDAP.StartTLS {
 			return model.ValidationField(settingLDAPStartTLS, "LDAP 使用 ldap:// 时必须启用 start_tls，或改用 ldaps://")

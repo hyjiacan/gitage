@@ -256,6 +256,19 @@ const requestedMeta = new Set<string>()
 const deployStatus = ref<DeployStatus>({ state: 'idle' })
 let pollTimer: number | null = null
 let lastDeployState: string = 'idle'
+let activeBranchIdent = ''
+
+function branchIdent(): string {
+  return `${owner.value}||${repo.value}||${branchKey.value}`
+}
+
+function resetDeployStateIfBranchChanged() {
+  const ident = branchIdent()
+  if (ident === activeBranchIdent) return
+  activeBranchIdent = ident
+  lastDeployState = 'idle'
+  deployStatus.value = { state: 'idle' }
+}
 
 const recentDrawer = ref(false)
 const recentLoading = ref(false)
@@ -337,6 +350,7 @@ function clearFileState() {
 }
 
 async function load() {
+  resetDeployStateIfBranchChanged()
   loading.value = true
   error.value = ''
   notFound.value = false
@@ -520,8 +534,11 @@ function openRecentItem(item: RecentItem) {
 
 async function pollDeploy() {
   if (!owner.value || !repo.value || !branchKey.value) return
+  const ident = branchIdent()
   try {
     const st = await getDeployStatus(owner.value, repo.value, branchKey.value)
+    // Ignore responses that arrive after navigating to a different branch/project.
+    if (ident !== activeBranchIdent || ident !== branchIdent()) return
     const prev = lastDeployState
     deployStatus.value = st
     lastDeployState = st.state

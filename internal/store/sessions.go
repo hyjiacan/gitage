@@ -58,8 +58,11 @@ func (s *Store) DeleteSessionsByUser(userID, exceptHash string) error {
 }
 
 // ListSessionsByUser lists active sessions of a user.
+// Timestamps are compared/ordered with unixepoch(...,'subsec') rather than as
+// raw strings because stored RFC3339Nano values have variable-width fractions
+// (e.g. "...:00Z" sorts after "...:00.5Z" lexicographically).
 func (s *Store) ListSessionsByUser(userID string) ([]model.Session, error) {
-	rows, err := s.DB.Query(`SELECT id_hash, user_id, expires_at, created_at, user_agent, ip FROM session WHERE user_id = ? AND expires_at > ? ORDER BY created_at DESC`, userID, nowStr())
+	rows, err := s.DB.Query(`SELECT id_hash, user_id, expires_at, created_at, user_agent, ip FROM session WHERE user_id = ? AND unixepoch(expires_at, 'subsec') > unixepoch(?, 'subsec') ORDER BY unixepoch(created_at, 'subsec') DESC`, userID, nowStr())
 	if err != nil {
 		return nil, err
 	}
@@ -80,6 +83,6 @@ func (s *Store) ListSessionsByUser(userID string) ([]model.Session, error) {
 
 // DeleteExpiredSessions removes expired sessions.
 func (s *Store) DeleteExpiredSessions() error {
-	_, err := s.DB.Exec(`DELETE FROM session WHERE expires_at <= ?`, nowStr())
+	_, err := s.DB.Exec(`DELETE FROM session WHERE COALESCE(unixepoch(expires_at, 'subsec'), 0) <= unixepoch(?, 'subsec')`, nowStr())
 	return err
 }

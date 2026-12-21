@@ -217,6 +217,97 @@ func TestHostClientGitHubAndGogs(t *testing.T) {
 	}
 }
 
+func TestHostClientRestrictedRedirects(t *testing.T) {
+	targetHits := 0
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHits++
+		_ = json.NewEncoder(w).Encode(map[string]any{"login": "redirected"})
+	}))
+	defer target.Close()
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+r.URL.Path, http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	restricted := NewHostClient("gitea", redirector.URL, "token", "", "pat123")
+	restricted.RestrictRedirects = true
+	if _, err := restricted.TestConnection(context.Background()); err == nil {
+		t.Fatal("restricted client should reject cross-origin redirect")
+	}
+	if targetHits != 0 {
+		t.Fatalf("restricted client reached redirect target %d times", targetHits)
+	}
+
+	// Admin/unrestricted credentials keep following legitimate platform redirects.
+	unrestricted := NewHostClient("gitea", redirector.URL, "token", "", "pat123")
+	if u, err := unrestricted.TestConnection(context.Background()); err != nil || u != "redirected" {
+		t.Fatalf("unrestricted redirect failed: %q %v", u, err)
+	}
+	if targetHits != 1 {
+		t.Fatalf("unrestricted client target hits = %d, want 1", targetHits)
+	}
+}
+
+func TestHostClientRestrictedSameOriginRedirectAllowed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/user":
+			http.Redirect(w, r, "/api/v1/user/", http.StatusMovedPermanently)
+		case "/api/v1/user/":
+			_ = json.NewEncoder(w).Encode(map[string]any{"login": "same-origin"})
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	restricted := NewHostClient("gitea", srv.URL, "token", "", "pat123")
+	restricted.RestrictRedirects = true
+	u, err := restricted.TestConnection(context.Background())
+	if err != nil || u != "same-origin" {
+		t.Fatalf("same-origin redirect should be allowed: %q %v", u, err)
+	}
+}
+
+func TestHostClientRestrictedRedirectPolicy(t *testing.T) {
+	c := NewHostClient("gitea", "https://git.example.com", "token", "", "pat123")
+	c.RestrictRedirects = true
+	mk := func(raw string) *http.Request {
+		req, err := http.NewRequest(http.MethodGet, raw, nil)
+		if err != nil {
+			t.Fatalf("new request %q: %v", raw, err)
+		}
+		return req
+	}
+	orig := mk("https://git.example.com/api/v1/user")
+	allowed := []string{
+		"https://git.example.com/api/v1/user/",
+		"https://GIT.EXAMPLE.COM/api/v1/user",
+		"https://git.example.com:443/api/v1/user",
+	}
+	for _, raw := range allowed {
+		if err := c.checkRedirect(mk(raw), []*http.Request{orig}); err != nil {
+			t.Errorf("same-origin redirect to %s blocked: %v", raw, err)
+		}
+	}
+	blocked := []string{
+		"http://git.example.com/api/v1/user",
+		"https://git.example.com:8443/api/v1/user",
+		"https://evil.example.com/api/v1/user",
+		"http://127.0.0.1/api/v1/user",
+		"http://10.0.0.5/api/v1/user",
+		"http://169.254.169.254/latest/meta-data",
+		"http://[::1]/api/v1/user",
+		"http://[fc00::1]/api/v1/user",
+		"http://[fe80::1]/api/v1/user",
+		"http://localhost/api/v1/user",
+	}
+	for _, raw := range blocked {
+		if err := c.checkRedirect(mk(raw), []*http.Request{orig}); err == nil {
+			t.Errorf("restricted redirect to %s should be blocked", raw)
+		}
+	}
+}
+
 func TestHostClientErrorDoesNotLeakSecret(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
@@ -681,5 +772,39 @@ func TestHostClientListErrorsRedactSecret(t *testing.T) {
 	}
 	if _, _, err := c2.ListBranches(context.Background(), "o", "r"); err == nil {
 		t.Fatal("expected parse error for malformed branch list")
+	}
+}
+
+func TestHostClientGetFileEscapesPathSegments(t *testing.T) {
+	owner, repo := "o o", "r#r"
+	ref, filePath := "feature~x/bad?", "a b/c#d.md"
+	wantRefQuery := "ref=feature~x%2Fbad%3F"
+	cases := []struct {
+		platform string
+		wantPath string
+		body     string
+	}{
+		{"gogs", "/api/v1/repos/o%20o/r%23r/raw/a%20b/c%23d.md", "hi"},
+		{"gitea", "/api/v1/repos/o%20o/r%23r/contents/a%20b/c%23d.md", `{"content":"aGk=","encoding":"base64"}`},
+		{"gitlab", "/api/v4/projects/o%20o%2Fr%23r/repository/files/a%20b%2Fc%23d.md/raw", "hi"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.platform, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.EscapedPath() != tc.wantPath {
+					t.Errorf("escaped path = %q, want %q", r.URL.EscapedPath(), tc.wantPath)
+				}
+				if r.URL.RawQuery != wantRefQuery {
+					t.Errorf("raw query = %q, want %q", r.URL.RawQuery, wantRefQuery)
+				}
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			client := NewHostClient(tc.platform, srv.URL, "token", "", "tok")
+			data, err := client.GetFile(context.Background(), owner, repo, ref, filePath)
+			if err != nil || string(data) != "hi" {
+				t.Fatalf("GetFile = %q, %v", data, err)
+			}
+		})
 	}
 }

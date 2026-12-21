@@ -442,15 +442,45 @@ func (p *oauth2Provider) Authenticate(ctx context.Context, username, password st
 
 // ---- LDAP ----
 
+// validateLDAPUserFilter ensures the admin-configured user_filter has exactly
+// one %s placeholder for the escaped username, instead of passing arbitrary
+// format strings to fmt.Sprintf.
+func validateLDAPUserFilter(filter string) error {
+	filter = strings.TrimSpace(filter)
+	if filter == "" {
+		return model.ValidationField(settingLDAPUserFilter, "user_filter 不能为空")
+	}
+	if strings.Count(filter, "%s") != 1 || strings.Contains(strings.ReplaceAll(filter, "%s", ""), "%") {
+		return model.ValidationField(settingLDAPUserFilter, "user_filter 必须包含且仅包含一个 %s 占位符")
+	}
+	return nil
+}
+
+func ldapUserFilterWithUsername(filter, username string) (string, error) {
+	filter = strings.TrimSpace(filter)
+	if err := validateLDAPUserFilter(filter); err != nil {
+		return "", err
+	}
+	return strings.Replace(filter, "%s", ldap.EscapeFilter(username), 1), nil
+}
+
 type ldapProvider struct {
-	cfg     platform.LDAPConfig
-	enabled bool
+	cfg       platform.LDAPConfig
+	enabled   bool
+	filterErr error
 }
 
 func newLDAPProvider(c platform.LDAPConfig) *ldapProvider {
 	u, err := url.Parse(c.URL)
 	ok := err == nil && c.URL != "" && c.BaseDN != "" && c.UserFilter != "" && (u.Scheme == "ldaps" || (u.Scheme == "ldap" && c.StartTLS))
-	return &ldapProvider{cfg: c, enabled: ok}
+	var filterErr error
+	if ok {
+		filterErr = validateLDAPUserFilter(c.UserFilter)
+		if filterErr != nil {
+			ok = false
+		}
+	}
+	return &ldapProvider{cfg: c, enabled: ok, filterErr: filterErr}
 }
 
 func (p *ldapProvider) Name() string  { return "ldap" }
@@ -458,6 +488,9 @@ func (p *ldapProvider) Kind() string  { return "ldap" }
 func (p *ldapProvider) Enabled() bool { return p.enabled }
 func (p *ldapProvider) Ready() bool   { return p.enabled }
 func (p *ldapProvider) InitError() string {
+	if p.filterErr != nil {
+		return model.AsAPIError(p.filterErr).Message
+	}
 	if p.enabled {
 		return ""
 	}
@@ -479,11 +512,18 @@ func (p *ldapProvider) HandleCallback(ctx context.Context, code, nonce, verifier
 }
 
 func (p *ldapProvider) Authenticate(ctx context.Context, username, password string) (*model.AuthIdentity, error) {
+	if p.filterErr != nil {
+		return nil, p.filterErr
+	}
 	if !p.enabled {
 		return nil, errors.New("ldap provider not available")
 	}
 	if username == "" || password == "" {
 		return nil, errors.New("empty credentials")
+	}
+	filter, err := ldapUserFilterWithUsername(p.cfg.UserFilter, username)
+	if err != nil {
+		return nil, err
 	}
 	u, err := url.Parse(p.cfg.URL)
 	if err != nil {
@@ -510,7 +550,6 @@ func (p *ldapProvider) Authenticate(ctx context.Context, username, password stri
 			return nil, fmt.Errorf("ldap service bind failed: %w", err)
 		}
 	}
-	filter := fmt.Sprintf(p.cfg.UserFilter, ldap.EscapeFilter(username))
 	attrs := []string{"dn", "cn", p.cfg.DisplayNameAttr, p.cfg.EmailAttr}
 	if attrs[2] == "" {
 		attrs[2] = "displayName"

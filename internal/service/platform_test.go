@@ -100,6 +100,54 @@ func TestPlatformServiceCredentialReposAndBranches(t *testing.T) {
 	}
 }
 
+func TestPlatformServiceCredentialRedirectRestriction(t *testing.T) {
+	cfg := testConfig(t)
+	st := testStore(t, cfg)
+	box := testBox(t, cfg)
+	admin := createTestAdmin(t, st, cfg)
+	normal := &model.User{ID: platform.NewID("usr"), Username: "normal", Role: model.RoleUser, Enabled: true}
+	if err := st.CreateUser(normal); err != nil {
+		t.Fatalf("create normal user: %v", err)
+	}
+	ps := NewPlatformService(st, cfg, box, testLogger())
+
+	adminView, err := ps.CreateCredential(admin, "127.0.0.1", CredentialInput{
+		Platform: model.PlatformGitea, BaseURL: "https://git.example.com", AuthType: model.AuthToken, Name: "admin-cred", Secret: "tok",
+	})
+	if err != nil {
+		t.Fatalf("create admin credential: %v", err)
+	}
+	adminCred, err := st.GetCredential(adminView.ID)
+	if err != nil || adminCred == nil {
+		t.Fatalf("load admin credential: %v", err)
+	}
+	adminClient, _, err := ps.credClient(adminCred)
+	if err != nil {
+		t.Fatalf("admin credClient: %v", err)
+	}
+	if adminClient.RestrictRedirects {
+		t.Fatal("admin credential should allow redirects")
+	}
+
+	userView, err := ps.CreateCredential(normal, "127.0.0.1", CredentialInput{
+		Platform: model.PlatformGitea, BaseURL: "https://git.example.com", AuthType: model.AuthToken, Name: "user-cred", Secret: "tok",
+	})
+	if err != nil {
+		t.Fatalf("create user credential: %v", err)
+	}
+	userCred, err := st.GetCredential(userView.ID)
+	if err != nil || userCred == nil {
+		t.Fatalf("load user credential: %v", err)
+	}
+	userClient, _, err := ps.credClient(userCred)
+	if err != nil {
+		t.Fatalf("user credClient: %v", err)
+	}
+	if !userClient.RestrictRedirects {
+		t.Fatal("non-admin credential should restrict redirects")
+	}
+}
+
 func TestPlatformServiceCredentialListErrorsRedacted(t *testing.T) {
 	cfg := testConfig(t)
 	st := testStore(t, cfg)

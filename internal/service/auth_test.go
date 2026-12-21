@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -46,6 +47,40 @@ func TestPasswordHashing(t *testing.T) {
 	}
 	if err := ValidateUsername("good.user-1"); err != nil {
 		t.Fatalf("valid username rejected: %v", err)
+	}
+}
+
+func TestEmailAndDisplayNameValidation(t *testing.T) {
+	validEmails := []string{"", "user@example.com", "first.last+tag@sub.example.co", "  user@example.com  "}
+	for _, email := range validEmails {
+		if err := ValidateEmail(email); err != nil {
+			t.Errorf("ValidateEmail(%q) = %v, want nil", email, err)
+		}
+	}
+	invalidEmails := []string{
+		"plain", "user@", "@example.com", "user@@example.com", "user @example.com",
+		"user@example", "user@.com", "user@example..com", "user@-example.com",
+		"user@example-.com", ".user@example.com", "user.@example.com", "a..b@example.com",
+		"user@example.com\r\nBcc:x@example.com", strings.Repeat("a", 250) + "@example.com",
+	}
+	for _, email := range invalidEmails {
+		err := ValidateEmail(email)
+		if err == nil {
+			t.Errorf("ValidateEmail(%q) = nil, want error", email)
+			continue
+		}
+		ae := model.AsAPIError(err)
+		if ae.HTTPStatus != 400 || ae.Code != model.CodeValidation || ae.Details["field"] != "email" {
+			t.Errorf("ValidateEmail(%q) error envelope = %d %s %v", email, ae.HTTPStatus, ae.Code, ae.Details)
+		}
+	}
+	if err := ValidateDisplayName(strings.Repeat("名", 100)); err != nil {
+		t.Errorf("100-rune displayName rejected: %v", err)
+	}
+	if err := ValidateDisplayName(strings.Repeat("名", 101)); err == nil {
+		t.Fatal("101-rune displayName should be rejected")
+	} else if ae := model.AsAPIError(err); ae.HTTPStatus != 400 || ae.Code != model.CodeValidation || ae.Details["field"] != "displayName" {
+		t.Errorf("displayName error envelope wrong: %v", ae)
 	}
 }
 

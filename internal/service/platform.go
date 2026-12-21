@@ -314,7 +314,24 @@ func (s *PlatformService) credClient(c *model.PlatformCredential) (*platform.Hos
 	if err != nil {
 		return nil, "", fmt.Errorf("解密凭据失败（请检查主密钥）: %w", err)
 	}
-	return platform.NewHostClient(c.Platform, c.BaseURL, c.AuthType, c.Username, secret), secret, nil
+	client := platform.NewHostClient(c.Platform, c.BaseURL, c.AuthType, c.Username, secret)
+	if !s.credentialOwnerIsAdmin(c) {
+		client.RestrictRedirects = true
+	}
+	return client, secret, nil
+}
+
+// credentialOwnerIsAdmin reports whether the credential belongs to an admin
+// account; non-admin credentials get stricter redirect handling.
+func (s *PlatformService) credentialOwnerIsAdmin(c *model.PlatformCredential) bool {
+	if c == nil || c.OwnerUserID == "" {
+		return false
+	}
+	owner, err := s.Store.GetUser(c.OwnerUserID)
+	if err != nil || owner == nil {
+		return false
+	}
+	return owner.Role == model.RoleAdmin
 }
 
 // TestCredential validates a stored credential against the platform API.

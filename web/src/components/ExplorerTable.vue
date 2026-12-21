@@ -51,7 +51,7 @@
                   <UpdateBadge :date="item.meta.date" />
                 </div>
               </template>
-              <span v-else class="faint">{{ item.type === 'dir' ? '—' : '—' }}</span>
+              <span v-else class="faint">—</span>
             </td>
             <td class="msg-cell" :title="item.meta?.message || ''">
               <span v-if="item.meta && item.meta.message" class="msg-text">{{ item.meta.message }}</span>

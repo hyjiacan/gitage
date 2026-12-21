@@ -53,11 +53,21 @@ func (h *Handler) rawHandle(c *gin.Context) {
 			return
 		}
 		target := "/projects/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/" + url.PathEscape(branchKey) + "/"
+		query := c.Request.URL.RawQuery
 		if res.Rel != "" {
 			target += strings.TrimPrefix(uriEncodePath(res.Rel), "/")
 		} else {
 			// 内容根没有 index.html 时显式进入目录浏览视图（即使存在 index.md 文档首页）
-			target += "?view=dir"
+			if vals, err := url.ParseQuery(query); err == nil && vals.Get("view") != "" {
+				// Keep original query as-is; view is already specified.
+			} else if query != "" {
+				query = "view=dir&" + query
+			} else {
+				query = "view=dir"
+			}
+		}
+		if query != "" {
+			target += "?" + query
 		}
 		c.Redirect(http.StatusFound, target)
 		return

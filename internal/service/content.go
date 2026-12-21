@@ -20,39 +20,64 @@ import (
 	"gitage/internal/store"
 )
 
+// refLock is a per-key lock with a reference count used to evict idle entries.
+type refLock struct {
+	mu   sync.RWMutex
+	refs int
+}
+
 // PublishLocks provides per-fullName read-write locks shared between content reads and deploys.
 type PublishLocks struct {
 	mu    sync.Mutex
-	locks map[string]*sync.RWMutex
+	locks map[string]*refLock
 }
 
 func NewPublishLocks() *PublishLocks {
-	return &PublishLocks{locks: map[string]*sync.RWMutex{}}
+	return &PublishLocks{locks: map[string]*refLock{}}
 }
 
-func (p *PublishLocks) get(name string) *sync.RWMutex {
+func (p *PublishLocks) get(name string) *refLock {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.locks == nil {
+		p.locks = map[string]*refLock{}
+	}
 	l, ok := p.locks[name]
 	if !ok {
-		l = &sync.RWMutex{}
+		l = &refLock{}
 		p.locks[name] = l
 	}
+	l.refs++
 	return l
+}
+
+func (p *PublishLocks) release(name string, l *refLock) {
+	p.mu.Lock()
+	l.refs--
+	if l.refs == 0 && p.locks[name] == l {
+		delete(p.locks, name)
+	}
+	p.mu.Unlock()
 }
 
 // Lock acquires the write lock for fullName and returns the unlock function.
 func (p *PublishLocks) Lock(name string) func() {
 	l := p.get(name)
-	l.Lock()
-	return l.Unlock
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		p.release(name, l)
+	}
 }
 
 // RLock acquires the read lock for fullName and returns the unlock function.
 func (p *PublishLocks) RLock(name string) func() {
 	l := p.get(name)
-	l.RLock()
-	return l.RUnlock
+	l.mu.RLock()
+	return func() {
+		l.mu.RUnlock()
+		p.release(name, l)
+	}
 }
 
 // ContentService derives all content views from projects/ and serves them.
@@ -66,7 +91,7 @@ type ContentService struct {
 	indexSem chan struct{}
 
 	worktreeMu sync.Mutex
-	worktrees  map[string]*sync.Mutex
+	worktrees  map[string]*refLock
 }
 
 // LockWorktree serializes git operations on one branch's checkout worktree
@@ -75,16 +100,25 @@ func (c *ContentService) LockWorktree(owner, repo, branchKey string) func() {
 	full := BranchFullName(owner, repo, branchKey)
 	c.worktreeMu.Lock()
 	if c.worktrees == nil {
-		c.worktrees = map[string]*sync.Mutex{}
+		c.worktrees = map[string]*refLock{}
 	}
 	m, ok := c.worktrees[full]
 	if !ok {
-		m = &sync.Mutex{}
+		m = &refLock{}
 		c.worktrees[full] = m
 	}
+	m.refs++
 	c.worktreeMu.Unlock()
-	m.Lock()
-	return m.Unlock
+	m.mu.Lock()
+	return func() {
+		m.mu.Unlock()
+		c.worktreeMu.Lock()
+		m.refs--
+		if m.refs == 0 && c.worktrees[full] == m {
+			delete(c.worktrees, full)
+		}
+		c.worktreeMu.Unlock()
+	}
 }
 
 func NewContentService(st *store.Store, cfg *platform.Config, log *platform.Logger, locks *PublishLocks, cache *store.Cache, git *platform.GitRunner) *ContentService {
@@ -1259,7 +1293,7 @@ func (c *ContentService) ReadFile(owner, repo, branchKey, relPath string) (*File
 		resp.Meta = c.resolveMeta(bi, []string{rel})[rel]
 		return resp, nil
 	}
-	resp.RawURL = "/raw/" + bi.Owner + "/" + bi.Repo + "/" + bi.BranchKey + "/" + encodeURIPath(rel)
+	resp.RawURL = "/raw/" + url.PathEscape(bi.Owner) + "/" + url.PathEscape(bi.Repo) + "/" + url.PathEscape(bi.BranchKey) + "/" + encodeURIPath(rel)
 	resp.Meta = c.resolveMeta(bi, []string{rel})[rel]
 	return resp, nil
 }
