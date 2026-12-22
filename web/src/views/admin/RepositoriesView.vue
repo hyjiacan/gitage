@@ -1,10 +1,6 @@
 <template>
   <div>
-    <div class="admin-view-head">
-      <div>
-        <h1 class="page-title">{{ scope === 'admin' ? '全部仓库绑定' : '我的仓库' }}</h1>
-        <p class="page-subtitle">仓库与分支绑定、Webhook 注册（每仓库自动生成 Secret）、只读查看 gitage.config.json 与手动部署。</p>
-      </div>
+    <div class="admin-view-head actions-only">
       <el-button v-if="canMutate" type="primary" @click="openCreate">新增仓库绑定</el-button>
     </div>
 
@@ -32,6 +28,14 @@
           <template #default="{ row }">
             <span class="mono-text branch-cell" :title="row.branch">{{ row.branch }}</span>
             <div v-if="row.branchKey !== row.branch" class="faint mono-text branch-cell" :title="row.branchKey">路径：{{ row.branchKey }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="占用空间" width="120" align="right">
+          <template #default="{ row }">
+            <span
+              class="mono-text"
+              :title="`已发布内容 ${formatSize(row.contentSizeBytes || 0)} · 检出缓存 ${formatSize(row.checkoutSizeBytes || 0)}`"
+            >{{ row.sizeBytes ? formatSize(row.sizeBytes) : '0 B' }}</span>
           </template>
         </el-table-column>
         <el-table-column label="凭据" min-width="160">
@@ -360,6 +364,7 @@ import {
 } from '@/api'
 import { errorMessage } from '@/api/client'
 import { publicProjectPath } from '@/utils/path'
+import { formatSize } from '@/utils/time'
 import EmptyState from '@/components/EmptyState.vue'
 import VisibilityDialog from '@/components/VisibilityDialog.vue'
 import { useAuthStore } from '@/stores/auth'

@@ -1,10 +1,6 @@
 <template>
   <div>
-    <div class="admin-view-head">
-      <div>
-        <h1 class="page-title">系统状态</h1>
-        <p class="page-subtitle">查看服务健康、进程资源与本地运行数据（项目内容、缓存、日志、数据库等）占用，并可刷新健康状态或重建缓存与元信息索引。</p>
-      </div>
+    <div class="admin-view-head actions-only">
       <div class="actions-row">
         <span v-if="healthUpdatedAt" class="faint">最近刷新 {{ healthUpdatedAt }}</span>
         <el-button :loading="healthLoading" @click="refreshAll">刷新健康状态</el-button>

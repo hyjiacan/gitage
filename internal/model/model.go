@@ -325,6 +325,10 @@ type RepositoryBinding struct {
 	Platform          string    `json:"platform,omitempty"`
 	OwnerUsername     string    `json:"ownerUsername,omitempty"`
 	CredentialEnabled bool      `json:"credentialEnabled"`
+	// Disk usage of this branch on the server: published content plus checkout cache.
+	SizeBytes         int64 `json:"sizeBytes"`
+	ContentSizeBytes  int64 `json:"contentSizeBytes"`
+	CheckoutSizeBytes int64 `json:"checkoutSizeBytes"`
 }
 
 type DeployTask struct {

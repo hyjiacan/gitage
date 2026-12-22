@@ -679,8 +679,8 @@ watch(
   z-index: 20;
 }
 .branch-bar-inner {
-  max-width: 1200px;
-  margin: 0 auto;
+  width: 100%;
+  margin: 0;
   padding: 8px 24px;
   display: flex;
   flex-wrap: wrap;
@@ -756,16 +756,21 @@ watch(
 
 /* Doc layout */
 .doc-layout {
-  max-width: 1320px;
-  margin: 0 auto;
+  max-width: none;
+  width: 100%;
+  margin: 0;
   padding: 20px 24px;
   display: grid;
-  grid-template-columns: 260px minmax(0, 1fr) 200px;
-  gap: 28px;
+  grid-template-columns: 320px minmax(0, 1fr) 280px;
+  gap: 24px;
   align-items: start;
 }
 .doc-layout.no-toc {
-  grid-template-columns: 260px minmax(0, 1fr);
+  grid-template-columns: 320px minmax(0, 1fr);
+}
+.doc-main :deep(.markdown-body) {
+  max-width: none;
+  width: 100%;
 }
 .catalog-pane {
   position: sticky;
@@ -836,21 +841,21 @@ watch(
   border-bottom: 1px solid var(--border);
 }
 .doc-main.expanded :deep(.markdown-body) {
-  max-width: 1100px;
+  max-width: none;
   width: 100%;
-  margin: 0 auto;
+  margin: 0;
 }
 .doc-main.expanded :deep(.file-text) {
-  max-width: 1100px;
-  margin: 0 auto;
+  max-width: none;
+  margin: 0;
 }
 .doc-main.expanded :deep(.code-view),
 .doc-main.expanded :deep(.media-wrap),
 .doc-main.expanded :deep(.kk-wrap),
 .doc-main.expanded :deep(.pdf-viewer) {
-  max-width: 1240px;
-  margin-left: auto;
-  margin-right: auto;
+  max-width: none;
+  margin-left: 0;
+  margin-right: 0;
 }
 .doc-main.expanded :deep(.preview-image) {
   max-width: 100%;
@@ -1087,7 +1092,7 @@ watch(
 @media (max-width: 1199px) {
   .doc-layout,
   .doc-layout.no-toc {
-    grid-template-columns: 240px minmax(0, 1fr);
+    grid-template-columns: 280px minmax(0, 1fr);
   }
   .toc-pane {
     display: none;

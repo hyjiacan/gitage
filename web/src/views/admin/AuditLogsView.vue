@@ -1,10 +1,6 @@
 <template>
   <div>
-    <div class="admin-view-head">
-      <div>
-        <h1 class="page-title">审计日志</h1>
-        <p class="page-subtitle">记录登录/登出、用户管理、凭据、仓库、Hook、部署、配置变更与缓存重建等操作。</p>
-      </div>
+    <div class="admin-view-head actions-only">
       <el-button :loading="exporting" @click="exportJson">导出当前筛选 (JSON)</el-button>
     </div>
 

@@ -1,10 +1,6 @@
 <template>
   <div>
-    <div class="admin-view-head">
-      <div>
-        <h1 class="page-title">{{ scope === 'admin' ? '全部部署任务' : '我的部署任务' }}</h1>
-        <p class="page-subtitle">Webhook 与手动触发的部署任务状态。失败任务可重试，失败时线上保留上一成功版本。</p>
-      </div>
+    <div class="admin-view-head actions-only">
       <div class="actions-row">
         <el-switch v-model="autoRefresh" active-text="自动刷新" />
         <el-button :loading="loading" @click="load">刷新</el-button>

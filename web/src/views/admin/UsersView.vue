@@ -1,10 +1,6 @@
 <template>
   <div>
-    <div class="admin-view-head">
-      <div>
-        <h1 class="page-title">用户管理</h1>
-        <p class="page-subtitle">创建、编辑、禁用、分配角色（管理员 / 普通用户 / 只读审计员）、开关可信用户授权、审批自助注册账号、重置密码与查看外部身份绑定。至少保留一个可用管理员。</p>
-      </div>
+    <div class="admin-view-head actions-only">
       <el-button v-if="auth.canWriteAdmin" type="primary" @click="openCreate">新增用户</el-button>
     </div>
 

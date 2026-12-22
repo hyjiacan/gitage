@@ -40,7 +40,7 @@
         <iframe
           :src="kkUrl"
           class="kk-frame"
-          sandbox="allow-scripts allow-forms allow-popups allow-downloads"
+          :sandbox="kkSandbox"
           referrerpolicy="no-referrer"
           :title="`${file.name} 在线预览`"
         ></iframe>
@@ -95,6 +95,21 @@ const rawUrl = computed(() => props.file.rawUrl || buildRawUrl(props.owner, prop
 const kkUrl = computed(() => {
   if (!props.meta.kkFileViewUrl) return ''
   return buildKkFileViewUrl(props.meta.kkFileViewUrl, absoluteRawUrl(rawUrl.value))
+})
+// kkFileView needs its real origin for its own XHR/localStorage; a sandbox
+// without allow-same-origin gives the iframe an opaque origin and breaks
+// previews. Grant it only for a cross-origin kk address; same-origin kk is
+// served by this site and trusted like the app shell itself.
+const kkSandbox = computed<string | undefined>(() => {
+  const kk = props.meta.kkFileViewUrl
+  try {
+    if (kk && new URL(kk, window.location.origin).origin === window.location.origin) {
+      return undefined
+    }
+  } catch {
+    // Invalid URL: keep the stricter sandbox.
+  }
+  return 'allow-scripts allow-same-origin allow-forms allow-popups allow-downloads'
 })
 const highlighted = computed(() => highlightCode(props.file.content || '', props.file.ext || ''))
 const codeLangClass = computed(() => `language-${(props.file.ext || '').replace('.', '')}`)

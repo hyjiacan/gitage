@@ -1,8 +1,5 @@
 <template>
   <div class="page-container">
-    <h1 class="page-title" :title="user">用户：{{ user }}</h1>
-    <p class="page-subtitle">该用户下所有已部署的仓库分支。</p>
-
     <div v-if="unauthorized" class="not-found-block">
       <EmptyState title="请先登录后访问内容" description="站点当前要求登录后才能查看项目内容。">
         <a href="/manage/login">前往登录</a>

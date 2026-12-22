@@ -477,6 +477,30 @@ func TestIndexedAndLazyMeta(t *testing.T) {
 			t.Errorf("lazy meta for %s wrong: %+v", it.Path, it.Meta)
 		}
 	}
+	// Recent updates fallback uses a single bounded git log when the index is empty.
+	if err := env.st.ClearFileMetaForBranch("o", "r", "master"); err != nil {
+		t.Fatal(err)
+	}
+	recent, err = env.content.RecentUpdates("o", "r", "master", 10)
+	if err != nil || len(recent) != 2 || recent[0].Path != "index.md" || recent[1].Path != "中文文档.md" {
+		t.Fatalf("lazy recent updates fallback wrong: %+v %v", recent, err)
+	}
+	if recent[0].Meta.User != "Test Author" || recent[0].Meta.Date == "" || recent[0].Meta.Message == "" {
+		t.Errorf("lazy recent meta wrong: %+v", recent[0].Meta)
+	}
+	// While the worktree is busy (deploy/index running), the fallback returns
+	// immediately with an empty list instead of blocking the request.
+	unlockWorktree := env.content.LockWorktree("o", "r", "master")
+	start := time.Now()
+	blocked, err := env.content.RecentUpdates("o", "r", "master", 10)
+	elapsed := time.Since(start)
+	unlockWorktree()
+	if err != nil || len(blocked) != 0 {
+		t.Fatalf("busy worktree fallback should be empty: %+v %v", blocked, err)
+	}
+	if elapsed > time.Second {
+		t.Errorf("busy worktree fallback blocked for %v", elapsed)
+	}
 	// Off mode returns empty.
 	env.cfg.FileInfo.Mode = model.FileInfoOff
 	env.content.Cache.Bump("meta:" + BranchFullName("o", "r", "master"))

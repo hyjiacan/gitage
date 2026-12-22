@@ -27,7 +27,7 @@ import (
 	"gitage/web"
 )
 
-const Version = "1.0.0-go"
+const Version = "1.0.0"
 
 // askpassMode handles git's askpass invocation when GITAGE_ASKPASS=1 is set.
 func askpassMode() {

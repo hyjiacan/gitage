@@ -43,8 +43,7 @@ const siteName = computed(() => meta.info.name || 'Gitage')
   border-bottom: 1px solid var(--border);
 }
 .header-inner {
-  max-width: 1200px;
-  margin: 0 auto;
+  width: 100%;
   height: 52px;
   padding: 0 24px;
   display: flex;

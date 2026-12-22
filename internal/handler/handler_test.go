@@ -409,6 +409,31 @@ func TestRoutingSPAAndSecurityHeaders(t *testing.T) {
 	}
 }
 
+func TestSPACSPAllowsConfiguredKKFileViewOrigin(t *testing.T) {
+	app := newTestApp(t)
+	// No kkFileView configured: frame-src stays self + blob only.
+	r := app.do(reqOpts{path: "/"})
+	csp := r.Header.Get("Content-Security-Policy")
+	if !strings.Contains(csp, "frame-src 'self' blob:;") {
+		t.Fatalf("default frame-src unexpected: %s", csp)
+	}
+	// Configured kkFileView origin is added automatically to both public and admin pages.
+	app.cfg.Preview.KKFileViewURL = "http://kk.example.com:8012"
+	for _, p := range []string{"/", "/manage/"} {
+		r = app.do(reqOpts{path: p})
+		csp = r.Header.Get("Content-Security-Policy")
+		if !strings.Contains(csp, "frame-src 'self' blob: http://kk.example.com:8012;") {
+			t.Errorf("page %s CSP should allow configured kkFileView origin: %s", p, csp)
+		}
+	}
+	// Clearing the config removes the origin again (runtime update).
+	app.cfg.Preview.KKFileViewURL = ""
+	r = app.do(reqOpts{path: "/"})
+	if csp = r.Header.Get("Content-Security-Policy"); strings.Contains(csp, "kk.example.com") {
+		t.Errorf("CSP should drop cleared kkFileView origin: %s", csp)
+	}
+}
+
 func TestAuthCSRFAndRoles(t *testing.T) {
 	app := newTestApp(t)
 	// Delete admin to test no-admin state.

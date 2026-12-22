@@ -255,7 +255,7 @@ async function logout() {
   flex: 1;
   min-width: 0;
   padding: 20px;
-  max-width: 1400px;
+  max-width: none;
   width: 100%;
 }
 .admin-content:focus {

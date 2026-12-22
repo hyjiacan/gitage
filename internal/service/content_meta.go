@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -485,58 +484,73 @@ func (c *ContentService) RecentUpdates(owner, repo, branchKey string, limit int)
 		}
 	}
 	if len(items) == 0 {
-		// Fallback: bounded lazy scan of content root files.
-		var candidates []string
-		_ = filepath.WalkDir(bi.ContentAbs, func(p string, d os.DirEntry, werr error) error {
-			if werr != nil {
-				return nil
-			}
-			if len(candidates) >= 500 {
-				return filepath.SkipAll
-			}
-			if p != bi.ContentAbs && d.Type()&os.ModeSymlink != 0 {
-				if d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if d.IsDir() {
-				name := d.Name()
-				if p != bi.ContentAbs && (strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".assets") || reservedArtifactNames[name]) {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if reservedArtifactNames[d.Name()] || strings.HasPrefix(d.Name(), ".") || strings.HasSuffix(d.Name(), ".assets") {
-				return nil
-			}
-			rel, rerr := filepath.Rel(bi.ContentAbs, p)
-			if rerr != nil {
-				return nil
-			}
-			relSlash := filepath.ToSlash(rel)
-			if !c.isVisibleContentFile(bi, relSlash) {
-				return nil
-			}
-			candidates = append(candidates, relSlash)
-			return nil
-		})
-		metas := c.lazyMetaBatch(bi, candidates)
-		for pathRel, m := range metas {
-			if m.Date == "" {
-				continue
-			}
-			items = append(items, RecentItem{Path: pathRel, Name: filepath.Base(pathRel), Meta: m})
-		}
-		sort.SliceStable(items, func(i, j int) bool { return items[i].Meta.Date > items[j].Meta.Date })
-		if len(items) > limit {
-			items = items[:limit]
-		}
+		// Fallback when the index is empty (e.g. first start before the
+		// background backfill completes): a single bounded git log instead of
+		// per-file lazy git calls, and never wait behind a busy worktree.
+		items = c.recentFromGitLog(bi, limit)
 	}
 	if items == nil {
 		items = []RecentItem{}
 	}
 	return items, nil
+}
+
+// recentFromGitLog returns recent visible content files using one bounded
+// git log invocation. It is a best-effort fallback: when the worktree is busy
+// (deploy/index running) it returns nil immediately rather than blocking.
+func (c *ContentService) recentFromGitLog(bi *branchInfo, limit int) []RecentItem {
+	worktree := c.worktreeDir(bi.Owner, bi.Repo, bi.BranchKey)
+	if !platform.DirExists(filepath.Join(worktree, ".git")) {
+		return nil
+	}
+	unlock, ok := c.tryLockWorktree(bi.Owner, bi.Repo, bi.BranchKey)
+	if !ok {
+		return nil
+	}
+	defer unlock()
+	const fallbackMaxCommits = 200
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	args := []string{"log", "--name-status", "--no-renames", "--format=%x1e%H%x1f%an%x1f%aI%x1f%s", "-n", strconv.Itoa(fallbackMaxCommits)}
+	if bi.ContentRoot != "" {
+		args = append(args, "--", bi.ContentRoot)
+	}
+	out, err := c.Git.Run(ctx, worktree, nil, args...)
+	if err != nil {
+		return nil
+	}
+	events := parseGitLogNameStatus(out)
+	prefix := ""
+	if bi.ContentRoot != "" {
+		prefix = bi.ContentRoot + "/"
+	}
+	seen := map[string]bool{}
+	items := make([]RecentItem, 0, limit)
+	for _, ev := range events {
+		if ev.status == "D" {
+			continue
+		}
+		p := strings.TrimPrefix(strings.TrimPrefix(ev.path, "./"), "/")
+		if prefix != "" {
+			if !strings.HasPrefix(p, prefix) {
+				continue
+			}
+			p = strings.TrimPrefix(p, prefix)
+		}
+		if seen[p] || !c.isVisibleContentFile(bi, p) {
+			continue
+		}
+		seen[p] = true
+		items = append(items, RecentItem{
+			Path: p,
+			Name: filepath.Base(p),
+			Meta: model.FileMeta{User: ev.author, Date: ev.date, Message: ev.msg},
+		})
+		if len(items) >= limit {
+			break
+		}
+	}
+	return items
 }
 
 // fillMeta fills TreeNode metadata using the configured file_info mode without blocking on git.

@@ -632,6 +632,14 @@ func (s *PlatformService) ListBindings(actor *model.User, all bool, owner, repo 
 	if list == nil {
 		list = []model.RepositoryBinding{}
 	}
+	if s.Cfg != nil {
+		for i := range list {
+			b := &list[i]
+			b.ContentSizeBytes = platform.DirSize(filepath.Join(s.Cfg.Paths.ProjectRoot, b.Owner, b.Repo, b.BranchKey))
+			b.CheckoutSizeBytes = platform.DirSize(filepath.Join(s.Cfg.Paths.CheckoutRoot, b.Owner, b.Repo, b.BranchKey))
+			b.SizeBytes = b.ContentSizeBytes + b.CheckoutSizeBytes
+		}
+	}
 	return list, nil
 }
 

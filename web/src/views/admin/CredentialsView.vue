@@ -1,12 +1,6 @@
 <template>
   <div>
-    <div class="admin-view-head">
-      <div>
-        <h1 class="page-title">{{ scope === 'admin' ? '全部凭据' : '我的凭据' }}</h1>
-        <p class="page-subtitle">
-          Git 平台访问凭据（个人访问 Token 或显式账密）。密钥加密存储，接口仅返回脱敏值。
-        </p>
-      </div>
+    <div class="admin-view-head actions-only">
       <el-button v-if="canMutate" type="primary" @click="openCreate">新增凭据</el-button>
     </div>
 

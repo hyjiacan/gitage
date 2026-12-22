@@ -1,8 +1,5 @@
 <template>
   <div class="page-container">
-    <h1 class="page-title">项目列表</h1>
-    <p class="page-subtitle">所有已部署的仓库分支。可按用户过滤、按更新时间或名称排序。</p>
-
     <div class="toolbar">
       <el-input v-model="userInput" placeholder="按用户（owner）过滤，留空显示全部" clearable style="max-width: 280px" @keyup.enter="applyFilter" @clear="applyFilter" />
       <el-button @click="applyFilter">筛选</el-button>

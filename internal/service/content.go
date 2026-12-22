@@ -112,13 +112,43 @@ func (c *ContentService) LockWorktree(owner, repo, branchKey string) func() {
 	m.mu.Lock()
 	return func() {
 		m.mu.Unlock()
-		c.worktreeMu.Lock()
-		m.refs--
-		if m.refs == 0 && c.worktrees[full] == m {
-			delete(c.worktrees, full)
-		}
-		c.worktreeMu.Unlock()
+		c.releaseWorktreeRef(full, m)
 	}
+}
+
+// tryLockWorktree acquires the worktree lock only when it is free, so
+// best-effort readers (e.g. recent-updates fallback while the background
+// indexer holds the worktree) never block request handlers.
+func (c *ContentService) tryLockWorktree(owner, repo, branchKey string) (func(), bool) {
+	full := BranchFullName(owner, repo, branchKey)
+	c.worktreeMu.Lock()
+	if c.worktrees == nil {
+		c.worktrees = map[string]*refLock{}
+	}
+	m, ok := c.worktrees[full]
+	if !ok {
+		m = &refLock{}
+		c.worktrees[full] = m
+	}
+	m.refs++
+	c.worktreeMu.Unlock()
+	if !m.mu.TryLock() {
+		c.releaseWorktreeRef(full, m)
+		return nil, false
+	}
+	return func() {
+		m.mu.Unlock()
+		c.releaseWorktreeRef(full, m)
+	}, true
+}
+
+func (c *ContentService) releaseWorktreeRef(full string, m *refLock) {
+	c.worktreeMu.Lock()
+	m.refs--
+	if m.refs == 0 && c.worktrees[full] == m {
+		delete(c.worktrees, full)
+	}
+	c.worktreeMu.Unlock()
 }
 
 func NewContentService(st *store.Store, cfg *platform.Config, log *platform.Logger, locks *PublishLocks, cache *store.Cache, git *platform.GitRunner) *ContentService {

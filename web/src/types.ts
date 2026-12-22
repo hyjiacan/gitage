@@ -200,6 +200,9 @@ export interface Binding {
   visibility: Visibility
   autoDeploy: boolean
   credentialEnabled?: boolean
+  sizeBytes?: number
+  contentSizeBytes?: number
+  checkoutSizeBytes?: number
   createdAt: string
   updatedAt: string
   webhookSecret?: string

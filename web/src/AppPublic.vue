@@ -101,8 +101,8 @@ main:focus {
   color: var(--update-24h);
 }
 .announcement-inner {
-  max-width: 1200px;
-  margin: 0 auto;
+  width: 100%;
+  margin: 0;
   padding: 8px 24px;
   display: flex;
   align-items: flex-start;
@@ -170,8 +170,8 @@ main:focus {
 .public-footer {
   border-top: 1px solid var(--border);
   background: var(--surface);
-  margin-top: 32px;
-  padding: 16px 0;
+  margin-top: 16px;
+  padding: 8px 0;
   font-size: 12.5px;
   color: var(--text-muted);
 }

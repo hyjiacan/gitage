@@ -175,7 +175,8 @@ test('2. 目录浏览、文件元信息与预览分流', async ({ page }) => {
   expect(src!.startsWith(`${KK}/onlinePreview?url=`)).toBeTruthy()
   const sandbox = await iframe.getAttribute('sandbox')
   expect(sandbox).toContain('allow-scripts')
-  expect(sandbox).not.toContain('allow-same-origin')
+  // 跨域 kkFileView 需要自身源（XHR/localStorage）；按配置的 KK 地址自动加入。
+  expect(sandbox).toContain('allow-same-origin')
   // 校验 url 参数为标准 Base64 的绝对 raw 地址
   const encoded = src!.slice(`${KK}/onlinePreview?url=`.length)
   const b64 = decodeURIComponent(encoded)

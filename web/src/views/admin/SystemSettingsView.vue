@@ -1,10 +1,6 @@
 <template>
   <div>
-    <div class="admin-view-head">
-      <div>
-        <h1 class="page-title">系统设置</h1>
-        <p class="page-subtitle">运行期可修改站点信息、预览地址与外部身份认证配置；运行参数、路径与安全状态请查看 <router-link to="/manage/system/status">系统状态</router-link>。</p>
-      </div>
+    <div class="admin-view-head actions-only">
       <el-button :loading="loading" @click="loadAll">刷新</el-button>
     </div>
 

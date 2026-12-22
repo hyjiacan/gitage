@@ -1,12 +1,5 @@
 <template>
   <div>
-    <div class="admin-view-head">
-      <div>
-        <h1 class="page-title">个人资料</h1>
-        <p class="page-subtitle">管理账号资料、密码、外部身份绑定与登录会话。</p>
-      </div>
-    </div>
-
     <div class="admin-section">
       <h2>基本信息</h2>
       <el-form label-width="110px" style="max-width: 480px" @submit.prevent>
