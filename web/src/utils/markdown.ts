@@ -1,6 +1,5 @@
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js/lib/common'
-import 'highlight.js/styles/github.css'
 import { dirname, encodePath, normalizePosix } from './path'
 
 export interface TocItem {
@@ -25,6 +24,34 @@ function escapeHtml(s: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
+}
+
+/** Builds a stable ASCII heading slug; non-ASCII headings fall back to "section". */
+export function slugifyHeading(text: string): string {
+  const normalized = text
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  return normalized || 'section'
+}
+
+function inlinePlainText(inlineToken: any): string {
+  if (!inlineToken) return ''
+  if (Array.isArray(inlineToken.children) && inlineToken.children.length > 0) {
+    let out = ''
+    for (const child of inlineToken.children) {
+      if (!child) continue
+      if (child.type === 'text' || child.type === 'code_inline') out += child.content || ''
+      else if (child.type === 'softbreak' || child.type === 'hardbreak') out += ' '
+    }
+    if (out.trim()) return out.trim()
+  }
+  return String(inlineToken.content || '')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/[`*_~]/g, '')
+    .trim()
 }
 
 function highlightCodeToHtml(code: string, lang: string): string {
@@ -175,31 +202,93 @@ function createMd(): any {
     }
     return self.renderToken(tokens, idx, options)
   }
-  md.renderer.rules.heading_open = (tokens: any, idx: number, options: any, env: any, self: any) => {
-    const mdenv = env as unknown as MarkdownEnv
-    const token = tokens[idx]
-    const inline = tokens[idx + 1]
-    const text = inline && inline.type === 'inline' ? inline.content : ''
-    const base = encodeURI(text.trim()) || 'section'
-    mdenv.slugCounts = mdenv.slugCounts || {}
-    const count = mdenv.slugCounts[base] || 0
-    mdenv.slugCounts[base] = count + 1
-    const slug = count === 0 ? base : `${base}-${count}`
-    token.attrSet('id', slug)
-    const level = parseInt(token.tag.slice(1), 10)
-    mdenv.toc = mdenv.toc || []
-    mdenv.toc.push({ id: slug, text, level })
-    return self.renderToken(tokens, idx, options)
-  }
   return md
 }
 
 const md = createMd()
 
+function decodeFragment(raw: string): string {
+  const s = raw.startsWith('#') ? raw.slice(1) : raw
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return s
+  }
+}
+
+function assignHeadingIdsAndRemapLinks(tokens: any[], env: MarkdownEnv) {
+  const slugCounts: Record<string, number> = {}
+  const usedIds = new Set<string>()
+  const aliasMap = new Map<string, string>()
+  env.toc = []
+
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]
+    if (!token || token.type !== 'heading_open') continue
+    const inline = tokens[i + 1]
+    const plain = inlinePlainText(inline)
+    const base = slugifyHeading(plain)
+    const count = slugCounts[base] || 0
+    slugCounts[base] = count + 1
+    const id = count === 0 ? base : `${base}-${count}`
+    usedIds.add(id)
+    token.attrSet('id', id)
+    const level = parseInt(String(token.tag || 'h2').slice(1), 10) || 2
+    env.toc.push({ id, text: plain, level })
+    const rawText = String(inline?.content || '').trim()
+    for (const alias of [plain, rawText, base]) {
+      if (alias && !aliasMap.has(alias)) aliasMap.set(alias, id)
+    }
+  }
+
+  const remap = (href: string): string => {
+    if (!href || !href.startsWith('#')) return href
+    const decoded = decodeFragment(href).trim()
+    if (!decoded) return href
+    let target = aliasMap.get(decoded)
+    if (!target) {
+      const slug = slugifyHeading(decoded)
+      if (usedIds.has(slug)) target = slug
+      else {
+        const lower = decoded.toLowerCase()
+        for (const [alias, id] of aliasMap) {
+          if (alias.toLowerCase() === lower) {
+            target = id
+            break
+          }
+        }
+      }
+    }
+    return target ? `#${target}` : href
+  }
+
+  for (const token of tokens) {
+    if (!token) continue
+    if (token.type === 'link_open') {
+      const hrefIndex = token.attrIndex('href')
+      if (hrefIndex >= 0 && token.attrs) {
+        token.attrs[hrefIndex][1] = remap(token.attrs[hrefIndex][1])
+      }
+    }
+    if (token.type === 'inline' && Array.isArray(token.children)) {
+      for (const child of token.children) {
+        if (child && child.type === 'link_open') {
+          const hrefIndex = child.attrIndex('href')
+          if (hrefIndex >= 0 && child.attrs) {
+            child.attrs[hrefIndex][1] = remap(child.attrs[hrefIndex][1])
+          }
+        }
+      }
+    }
+  }
+}
+
 export function renderMarkdown(content: string, env: MarkdownEnv): { html: string; toc: TocItem[] } {
   const fullEnv: MarkdownEnv = { ...env, toc: [], slugCounts: {} }
-  const html = md.render(content, fullEnv)
+  const tokens = md.parse(content, fullEnv)
+  assignHeadingIdsAndRemapLinks(tokens, fullEnv)
+  const html = md.renderer.render(tokens, md.options, fullEnv)
   return { html, toc: fullEnv.toc || [] }
 }
 
-export { escapeHtml }
+export { escapeHtml, highlightCodeToHtml }

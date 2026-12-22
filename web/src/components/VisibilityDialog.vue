@@ -1,7 +1,7 @@
 <template>
   <el-dialog :model-value="modelValue" :title="`仓库可见性 · ${bindingTitle}`" width="min(560px, 94vw)" append-to-body destroy-on-close @update:model-value="emit('update:modelValue', $event)">
     <div v-if="loading" class="loading-block">正在加载可见性配置…</div>
-    <div v-else-if="loadError" class="error-alert">
+    <div v-else-if="loadError" class="error-alert" role="alert">
       <span>{{ loadError }}</span>
       <el-button size="small" @click="load">重试</el-button>
     </div>
@@ -144,7 +144,6 @@ watch(
 
 <style scoped>
 .field-hint {
-  width: 100%;
   margin-top: 4px;
   line-height: 1.5;
 }

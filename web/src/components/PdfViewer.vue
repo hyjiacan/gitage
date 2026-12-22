@@ -1,22 +1,26 @@
 <template>
   <div class="pdf-viewer">
-    <div v-if="error" class="empty-state">
+    <div v-if="error" class="empty-state pdf-error" role="alert">
       <h3>PDF 预览失败</h3>
       <p>{{ error }}</p>
-      <a :href="url" target="_blank" rel="noopener">在新窗口打开 PDF</a>
-      <a v-if="allowDownload" :href="url + '?download=1'">下载文件</a>
+      <div class="pdf-error-actions">
+        <a :href="url" target="_blank" rel="noopener">在新窗口打开 PDF</a>
+        <a v-if="allowDownload" :href="url + '?download=1'">下载文件</a>
+        <button type="button" class="retry-link" @click="loadPdf">重试</button>
+      </div>
     </div>
     <template v-else>
       <div class="pdf-toolbar">
-        <el-button size="small" :disabled="page <= 1" @click="goPage(page - 1)">上一页</el-button>
-        <span class="faint">第 {{ page }} / {{ numPages }} 页</span>
-        <el-button size="small" :disabled="page >= numPages" @click="goPage(page + 1)">下一页</el-button>
+        <el-button size="small" :disabled="loading || numPages === 0 || page <= 1" @click="goPage(page - 1)">上一页</el-button>
+        <span v-if="numPages > 0 && !loading" class="faint">第 {{ page }} / {{ numPages }} 页</span>
+        <span v-else-if="loading" class="faint">加载中…</span>
+        <el-button size="small" :disabled="loading || numPages === 0 || page >= numPages" @click="goPage(page + 1)">下一页</el-button>
         <span class="spacer"></span>
         <a :href="url" target="_blank" rel="noopener">在新窗口打开</a>
         <a v-if="allowDownload" :href="url + '?download=1'">下载</a>
       </div>
       <div class="pdf-canvas-wrap">
-        <div v-if="loading" class="loading-block">正在加载 PDF…</div>
+        <div v-if="loading && !renderedOnce" class="loading-block">正在加载 PDF…</div>
         <canvas ref="canvasEl" aria-label="PDF 页面"></canvas>
       </div>
     </template>
@@ -33,6 +37,7 @@ const page = ref(1)
 const numPages = ref(0)
 const error = ref('')
 const loading = ref(true)
+const renderedOnce = ref(false)
 
 let pdfDoc: any = null
 let renderTask: any = null
@@ -41,6 +46,7 @@ let pdfjsLib: any = null
 async function loadPdf() {
   loading.value = true
   error.value = ''
+  renderedOnce.value = false
   try {
     if (!pdfjsLib) {
       // 使用 legacy 构建以兼容较旧浏览器（不依赖 Promise.try 等新 API）
@@ -87,6 +93,7 @@ async function renderPage() {
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
     renderTask = pdfPage.render({ canvasContext: ctx, viewport: scaled, canvas })
     await renderTask.promise
+    renderedOnce.value = true
     loading.value = false
   } catch (e: any) {
     if (e?.name !== 'RenderingCancelledException') {
@@ -103,13 +110,16 @@ function goPage(p: number) {
 }
 
 onMounted(loadPdf)
-watch(() => props.url, () => {
-  if (pdfDoc) {
-    pdfDoc.destroy()
-    pdfDoc = null
-  }
-  nextTick(loadPdf)
-})
+watch(
+  () => props.url,
+  () => {
+    if (pdfDoc) {
+      pdfDoc.destroy()
+      pdfDoc = null
+    }
+    nextTick(loadPdf)
+  },
+)
 onBeforeUnmount(() => {
   if (renderTask) {
     try {
@@ -144,14 +154,12 @@ onBeforeUnmount(() => {
 }
 .pdf-toolbar a {
   white-space: nowrap;
-}
-.pdf-toolbar a {
-  font-size: 12.5px;
+  font-size: 12px;
 }
 .pdf-canvas-wrap {
   padding: 12px;
   overflow: auto;
-  background: #e8e8e4;
+  background: var(--surface-muted);
   text-align: center;
   min-height: 320px;
 }
@@ -161,5 +169,23 @@ onBeforeUnmount(() => {
   display: block;
   background: #fff;
   box-shadow: 0 1px 4px rgba(24, 24, 27, 0.15);
+}
+.pdf-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  justify-content: center;
+  align-items: center;
+}
+.retry-link {
+  appearance: none;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-sm);
+  color: var(--primary);
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 8px;
+  cursor: pointer;
 }
 </style>

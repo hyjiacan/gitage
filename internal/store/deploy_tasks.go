@@ -158,6 +158,7 @@ type TaskFilter struct {
 	Status      string
 	Owner       string
 	Repo        string
+	BranchKey   string
 	Page        int
 	PageSize    int
 }
@@ -181,6 +182,10 @@ func (s *Store) ListDeployTasks(f TaskFilter) ([]model.DeployTask, int, error) {
 	if f.Repo != "" {
 		where += ` AND b.repo = ?`
 		args = append(args, f.Repo)
+	}
+	if f.BranchKey != "" {
+		where += ` AND b.branch_key = ?`
+		args = append(args, f.BranchKey)
 	}
 	var total int
 	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM deploy_task t JOIN repository_binding b ON b.id = t.repository_binding_id`+where, args...).Scan(&total); err != nil {

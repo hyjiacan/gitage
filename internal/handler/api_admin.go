@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -63,7 +64,7 @@ func (h *Handler) registerAdminRoutes(g *gin.RouterGroup) {
 
 func (h *Handler) apiAdminUsersList(c *gin.Context) {
 	page, pageSize := pageParams(c)
-	items, total, err := h.Admin.ListUsersFiltered(strings.TrimSpace(c.Query("q")), strings.TrimSpace(c.Query("status")), page, pageSize)
+	items, total, err := h.Admin.ListUsersFiltered(strings.TrimSpace(c.Query("q")), strings.TrimSpace(c.Query("status")), strings.TrimSpace(c.Query("trusted")), page, pageSize)
 	if err != nil {
 		respondError(c, err)
 		return
@@ -270,19 +271,47 @@ func (h *Handler) apiAdminConfigPatch(c *gin.Context) {
 	c.JSON(http.StatusOK, h.Admin.ConfigView())
 }
 
-func (h *Handler) auditFilter(c *gin.Context) store.AuditFilter {
+func (h *Handler) auditFilter(c *gin.Context) (store.AuditFilter, error) {
 	page, pageSize := pageParams(c)
-	return store.AuditFilter{
+	f := store.AuditFilter{
 		Action:   strings.TrimSpace(c.Query("action")),
 		Actor:    strings.TrimSpace(c.Query("actor")),
 		Result:   strings.TrimSpace(c.Query("result")),
 		Page:     page,
 		PageSize: pageSize,
 	}
+	if raw := strings.TrimSpace(c.Query("from")); raw != "" {
+		t, err := parseAuditTime(raw)
+		if err != nil {
+			return f, model.NewValidation("开始时间格式无效", map[string]any{"field": "from"})
+		}
+		f.From = t
+	}
+	if raw := strings.TrimSpace(c.Query("to")); raw != "" {
+		t, err := parseAuditTime(raw)
+		if err != nil {
+			return f, model.NewValidation("结束时间格式无效", map[string]any{"field": "to"})
+		}
+		f.To = t
+	}
+	return f, nil
+}
+
+func parseAuditTime(raw string) (time.Time, error) {
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02T15:04:05", "2006-01-02 15:04:05", "2006-01-02"} {
+		if t, err := time.Parse(layout, raw); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, strconv.ErrSyntax
 }
 
 func (h *Handler) apiAdminAuditList(c *gin.Context) {
-	f := h.auditFilter(c)
+	f, ferr := h.auditFilter(c)
+	if ferr != nil {
+		respondError(c, ferr)
+		return
+	}
 	items, total, err := h.Store.ListAuditLogs(f)
 	if err != nil {
 		respondError(c, err)
@@ -292,9 +321,14 @@ func (h *Handler) apiAdminAuditList(c *gin.Context) {
 }
 
 func (h *Handler) apiAdminAuditExport(c *gin.Context) {
-	f := h.auditFilter(c)
-	f.Limit = 10000
-	items, _, err := h.Store.ListAuditLogs(f)
+	f, ferr := h.auditFilter(c)
+	if ferr != nil {
+		respondError(c, ferr)
+		return
+	}
+	const exportLimit = 10000
+	f.Limit = exportLimit
+	items, matched, err := h.Store.ListAuditLogs(f)
 	if err != nil {
 		respondError(c, err)
 		return
@@ -303,7 +337,13 @@ func (h *Handler) apiAdminAuditExport(c *gin.Context) {
 		items = []model.AuditLog{}
 	}
 	writeAudit(h.Store, currentUser(c), "audit.export", "audit_log", "success", clientIP(c), "count="+strconv.Itoa(len(items)))
-	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items)})
+	c.JSON(http.StatusOK, gin.H{
+		"items":        items,
+		"total":        len(items),
+		"matchedTotal": matched,
+		"limit":        exportLimit,
+		"truncated":    matched > len(items),
+	})
 }
 
 func (h *Handler) apiAdminHealth(c *gin.Context) {

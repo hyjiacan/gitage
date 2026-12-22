@@ -99,8 +99,8 @@ watch(
   position: fixed;
   right: 24px;
   bottom: 24px;
-  /* Above expanded overlays (.doc-main.expanded / .explorer-page.is-expanded use z-index: 100). */
-  z-index: 120;
+  /* Above expanded overlays (z-index 100) but below drawers (z-index 130). */
+  z-index: var(--z-floating, 105);
   display: inline-flex;
   align-items: center;
   gap: 6px;

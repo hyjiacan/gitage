@@ -12,18 +12,20 @@
     </div>
 
     <div v-if="unauthorized" class="not-found-block">
-      <EmptyState title="请先登录后访问内容" description="站点当前要求登录后才能查看已发布的项目。">
+      <EmptyState title="请先登录后访问内容" description="站点当前要求登录后才能查看已发布的项目。" :heading-level="2">
         <a href="/manage/login">前往登录</a>
       </EmptyState>
     </div>
-    <div v-else-if="error" class="error-alert">
+    <div v-else-if="error" class="error-alert" role="alert">
       <span>加载失败：{{ error }}</span>
       <el-button size="small" @click="load">重试</el-button>
     </div>
-
-    <div v-if="loading" class="loading-block">正在加载项目列表…</div>
-    <EmptyState v-else-if="!unauthorized && items.length === 0" title="没有匹配的项目" description="尝试清空用户过滤条件，或确认项目已完成部署。" />
-    <div v-else-if="!unauthorized" class="table-wrap">
+    <LoadingState v-else-if="loading && items.length === 0" text="正在加载项目列表…" :rows="5" />
+    <EmptyState v-else-if="items.length === 0" title="没有匹配的项目" :description="appliedUser ? '当前按用户过滤没有结果，可清除过滤条件或确认项目已完成部署。' : '还没有已部署的项目，确认项目已完成部署后再试。'">
+      <el-button v-if="appliedUser" @click="clearFilter">清除筛选</el-button>
+      <router-link v-else to="/">返回首页</router-link>
+    </EmptyState>
+    <div v-else class="table-wrap">
       <table class="simple-table">
         <thead>
           <tr>
@@ -47,14 +49,14 @@
       </table>
     </div>
 
-    <div class="pager">
+    <div v-if="!unauthorized && !error && total > pageSize" class="pager">
       <el-pagination
         v-model:current-page="page"
         :page-size="pageSize"
         :total="total"
         layout="prev, pager, next, total"
         background
-        @current-change="load"
+        @current-change="onPageChange"
       />
     </div>
   </div>
@@ -68,6 +70,7 @@ import { listProjects } from '@/api'
 import { publicProjectPath } from '@/utils/path'
 import RelativeTime from '@/components/RelativeTime.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import LoadingState from '@/components/LoadingState.vue'
 
 const userInput = ref('')
 const appliedUser = ref('')
@@ -91,13 +94,25 @@ function applyFilter() {
   load()
 }
 
+function clearFilter() {
+  userInput.value = ''
+  appliedUser.value = ''
+  page.value = 1
+  load()
+}
+
 function reloadFromFirstPage() {
   page.value = 1
   load()
 }
 
+function onPageChange(p: number) {
+  page.value = p
+  load()
+}
+
 async function load() {
-  loading.value = true
+  if (items.value.length === 0) loading.value = true
   error.value = ''
   unauthorized.value = false
   try {
@@ -105,6 +120,8 @@ async function load() {
     items.value = res.items
     total.value = res.total
   } catch (e) {
+    items.value = []
+    total.value = 0
     if (e instanceof ApiClientError && (e.status === 401 || e.status === 403)) {
       unauthorized.value = true
     } else {
@@ -119,34 +136,6 @@ onMounted(load)
 </script>
 
 <style scoped>
-.simple-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13.5px;
-}
-.simple-table th {
-  text-align: left;
-  font-weight: 600;
-  font-size: 12.5px;
-  color: #3f3f46;
-  background: var(--surface-muted);
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-  white-space: nowrap;
-}
-.simple-table td {
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-  vertical-align: middle;
-  overflow-wrap: anywhere;
-  max-width: 420px;
-}
-.simple-table tbody tr:last-child td {
-  border-bottom: none;
-}
-.simple-table tbody tr:hover {
-  background: #f7f7f5;
-}
 .readme-hint {
   margin-left: 8px;
   overflow-wrap: anywhere;
@@ -157,26 +146,5 @@ onMounted(load)
   text-overflow: ellipsis;
   display: inline-block;
   vertical-align: middle;
-}
-.branch-tag {
-  background: var(--surface-muted);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 1px 6px;
-  font-size: 12px;
-  white-space: nowrap;
-}
-.desc-cell {
-  color: var(--text-muted);
-  max-width: 360px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 14px;
-  overflow-x: auto;
 }
 </style>

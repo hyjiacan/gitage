@@ -4,13 +4,17 @@
       <el-button :loading="loading" @click="loadAll">刷新</el-button>
     </div>
 
-    <div v-if="error" class="error-alert">
+    <div v-if="error" class="error-alert" role="alert">
       <span>{{ error }}</span>
       <el-button size="small" @click="loadAll">重试</el-button>
     </div>
 
     <div v-if="configWarnings.length > 0" class="warning-alert" role="status">
       <span v-for="(w, idx) in configWarnings" :key="idx">{{ w }}</span>
+    </div>
+
+    <div v-if="hasUnsaved" class="warning-alert unsaved-banner" role="status">
+      <span>当前页面有未保存的修改，请保存对应区块或离开前确认放弃。</span>
     </div>
 
     <div v-if="loading && !config" class="loading-block">正在加载系统设置…</div>
@@ -22,7 +26,7 @@
     <template v-if="config">
       <div class="admin-section">
         <h2>运行期配置 · 站点与访问</h2>
-        <el-form :disabled="readonly" label-width="180px" style="max-width: 760px" @submit.prevent>
+        <el-form :disabled="readonly" :label-position="formLabelPosition" :label-width="isNarrow ? 'auto' : '180px'" style="max-width: 760px" @submit.prevent>
           <el-form-item label="站点名称">
             <el-input v-model="form.siteName" maxlength="100" />
           </el-form-item>
@@ -32,9 +36,9 @@
           <el-form-item label="kkFileView 地址">
             <el-input v-model="form.kkFileViewUrl" placeholder="http://kkfileview.example.com（留空则 Office 仅下载）" />
           </el-form-item>
-          <el-form-item label="对外地址 (public_url)">
+          <el-form-item label="对外地址">
             <el-input v-model="form.publicUrl" placeholder="https://gitage.example.com（留空则按请求地址推导）" />
-            <div class="faint field-hint">保存后立即影响 OAuth/OIDC 回调地址、Webhook 注册地址与 CSRF 来源校验。</div>
+            <div class="faint field-hint">对外地址（public_url）保存后立即影响 OAuth/OIDC 回调地址、Webhook 注册地址与 CSRF 来源校验。</div>
           </el-form-item>
           <el-form-item label="站点时区">
             <el-input v-model="form.timezone" placeholder="Asia/Shanghai（留空使用服务器本地时区）" />
@@ -67,8 +71,9 @@
             </el-select>
           </el-form-item>
           <el-form-item>
-            <el-button type="primary" :loading="saving" :disabled="readonly" @click="saveConfig">保存站点与访问配置</el-button>
-            <span class="faint" style="margin-left: 8px">保存后立即生效，并写入数据库 settings 表</span>
+            <el-button type="primary" :loading="savingSection === 'site'" :disabled="readonly || !siteDirty" @click="saveSection('site')">保存站点与访问配置</el-button>
+            <span v-if="siteDirty" class="dirty-hint" role="status">有未保存的修改</span>
+            <span v-else class="faint save-hint">保存后立即生效，并写入数据库 settings 表</span>
           </el-form-item>
         </el-form>
       </div>
@@ -76,7 +81,7 @@
       <div class="admin-section">
         <h2>运行期配置 · 内容默认模板</h2>
         <p class="hint">当仓库分支缺少 gitage.config.json 时使用以下默认内容配置（与现有内置默认一致）。</p>
-        <el-form :disabled="readonly" label-width="180px" style="max-width: 760px" @submit.prevent>
+        <el-form :disabled="readonly" :label-position="formLabelPosition" :label-width="isNarrow ? 'auto' : '180px'" style="max-width: 760px" @submit.prevent>
           <el-form-item label="默认 type">
             <el-radio-group v-model="form.defaultType">
               <el-radio value="">静态站点（默认）</el-radio>
@@ -100,14 +105,15 @@
             <el-input v-model="form.defaultIgnore" placeholder="*.tmp, node_modules（逗号分隔，留空不忽略）" />
           </el-form-item>
           <el-form-item>
-            <el-button type="primary" :loading="saving" :disabled="readonly" @click="saveConfig">保存内容模板配置</el-button>
+            <el-button type="primary" :loading="savingSection === 'content'" :disabled="readonly || !contentDirty" @click="saveSection('content')">保存内容模板配置</el-button>
+            <span v-if="contentDirty" class="dirty-hint" role="status">有未保存的修改</span>
           </el-form-item>
         </el-form>
       </div>
 
       <div class="admin-section">
         <h2>运行期配置 · 部署与运维</h2>
-        <el-form :disabled="readonly" label-width="200px" style="max-width: 780px" @submit.prevent>
+        <el-form :disabled="readonly" :label-position="formLabelPosition" :label-width="isNarrow ? 'auto' : '200px'" style="max-width: 780px" @submit.prevent>
           <el-form-item label="部署并发上限">
             <el-input-number v-model="form.deployMaxConcurrent" :min="1" :max="16" />
             <div class="faint field-hint">对应 deploy.max_concurrent（1-16），保存后立即作用于部署队列调度。</div>
@@ -126,7 +132,7 @@
           </el-form-item>
           <el-form-item label="Webhook 自动维护">
             <el-switch v-model="form.hookAutoSync" />
-            <div class="faint field-hint">对应 hook.auto_sync：服务启动及凭据/绑定变更时幂等对齐平台 Hook；失败仅记录日志/审计，不阻断主流程。</div>
+            <div class="faint field-hint">对应 hook.auto_sync：服务启动及凭据/绑定变更时幂等对齐平台 Webhook；失败仅记录日志/审计，不阻断主流程。</div>
           </el-form-item>
           <el-form-item label="部署失败通知地址">
             <el-input v-model="form.notifyUrl" placeholder="https://hooks.example.com/deploy（留空不通知）" />
@@ -141,7 +147,8 @@
             <div class="faint field-hint">对应 audit.retention_days（0 表示永久保留），后台定时清理。</div>
           </el-form-item>
           <el-form-item>
-            <el-button type="primary" :loading="saving" :disabled="readonly" @click="saveConfig">保存部署与运维配置</el-button>
+            <el-button type="primary" :loading="savingSection === 'deploy'" :disabled="readonly || !deployDirty" @click="saveSection('deploy')">保存部署与运维配置</el-button>
+            <span v-if="deployDirty" class="dirty-hint" role="status">有未保存的修改</span>
           </el-form-item>
         </el-form>
       </div>
@@ -149,10 +156,13 @@
       <div class="admin-section">
         <div class="section-head-row">
           <h2>外部身份认证</h2>
-          <el-button type="primary" :loading="savingAuth" :disabled="readonly" @click="saveAuthConfig">保存认证配置</el-button>
+          <div class="actions-row">
+            <span v-if="authDirty" class="dirty-hint" role="status">有未保存的修改</span>
+            <el-button type="primary" :loading="savingAuth" :disabled="readonly || !authDirty" @click="saveAuthConfig">保存认证配置</el-button>
+          </div>
         </div>
         <p class="hint">密钥类字段为只写：留空表示保持现有值不变；保存后立即生效并重载外部登录提供方。</p>
-        <el-form :disabled="readonly" label-width="190px" style="max-width: 760px" @submit.prevent>
+        <el-form :disabled="readonly" :label-position="formLabelPosition" :label-width="isNarrow ? 'auto' : '190px'" style="max-width: 760px" @submit.prevent>
           <el-form-item label="本地自助注册">
             <el-switch v-model="authForm.localRegistration" active-text="允许注册" inactive-text="关闭注册" />
             <div class="faint field-hint">对应 auth.local.registration_enabled；关闭后登录页不再显示注册入口。默认关闭。</div>
@@ -175,6 +185,7 @@
           <el-form-item label="密码最小长度">
             <el-input-number v-model="authForm.passwordMinLength" :min="8" :max="64" />
             <div class="faint field-hint">对应 auth.local.password_min_length（8-64，默认 8）；统一应用于创建用户、重置密码、自助注册与修改密码，存量账号不受影响。</div>
+            <div class="faint field-hint">当前生效要求：{{ currentPasswordPolicyHint }}</div>
           </el-form-item>
           <el-form-item label="密码复杂度要求">
             <el-checkbox v-model="authForm.passwordRequireUpper">大写字母</el-checkbox>
@@ -194,7 +205,7 @@
 
         <el-tabs v-model="authTab">
           <el-tab-pane label="OIDC" name="oidc">
-            <el-form :disabled="readonly" label-width="170px" style="max-width: 720px" @submit.prevent>
+            <el-form :disabled="readonly" :label-position="formLabelPosition" :label-width="isNarrow ? 'auto' : '170px'" style="max-width: 720px" @submit.prevent>
               <el-form-item label="启用 OIDC">
                 <el-switch v-model="authForm.oidcEnabled" />
                 <div v-if="oidcStatusText" class="field-hint" :class="{ 'field-error': oidcStatusIsError }">{{ oidcStatusText }}</div>
@@ -227,7 +238,7 @@
           </el-tab-pane>
 
           <el-tab-pane label="OAuth2" name="oauth2">
-            <el-form :disabled="readonly" label-width="170px" style="max-width: 720px" @submit.prevent>
+            <el-form :disabled="readonly" :label-position="formLabelPosition" :label-width="isNarrow ? 'auto' : '170px'" style="max-width: 720px" @submit.prevent>
               <el-form-item label="启用 OAuth2">
                 <el-switch v-model="authForm.oauth2Enabled" />
                 <div v-if="oauth2StatusText" class="field-hint" :class="{ 'field-error': oauth2StatusIsError }">{{ oauth2StatusText }}</div>
@@ -272,7 +283,7 @@
           </el-tab-pane>
 
           <el-tab-pane label="LDAP" name="ldap">
-            <el-form :disabled="readonly" label-width="170px" style="max-width: 720px" @submit.prevent>
+            <el-form :disabled="readonly" :label-position="formLabelPosition" :label-width="isNarrow ? 'auto' : '170px'" style="max-width: 720px" @submit.prevent>
               <el-form-item label="启用 LDAP">
                 <el-switch v-model="authForm.ldapEnabled" />
                 <div v-if="ldapStatusText" class="field-hint" :class="{ 'field-error': ldapStatusIsError }">{{ ldapStatusText }}</div>
@@ -322,7 +333,7 @@
           <div>OIDC：<code>{{ callbackBase }}/api/v1/auth/callback/oidc</code></div>
           <div>OAuth2：<code>{{ callbackBase }}/api/v1/auth/callback/oauth2</code></div>
           <div class="faint">
-            基于对外地址（server.publicUrl）{{ config.server?.publicUrl ? '' : '；当前未配置 PUBLIC_URL，暂以浏览器当前地址展示' }}。
+            基于对外地址{{ config.server?.publicUrl ? '' : '；当前未配置对外地址，暂以浏览器当前地址展示' }}。
           </div>
         </div>
       </div>
@@ -331,18 +342,23 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, h, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminGetConfig, adminPatchConfig } from '@/api'
 import { errorMessage } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
+import { useNarrowScreen } from '@/utils/responsive'
+import { passwordPolicyHint } from '@/utils/password'
 
 const auth = useAuthStore()
 const readonly = computed(() => !auth.canWriteAdmin)
+const isNarrow = useNarrowScreen()
+const formLabelPosition = computed<'top' | 'right'>(() => (isNarrow.value ? 'top' : 'right'))
 
 const config = ref<Record<string, any> | null>(null)
 const loading = ref(true)
-const saving = ref(false)
+const savingSection = ref<'' | 'site' | 'content' | 'deploy'>('')
 const savingAuth = ref(false)
 const error = ref('')
 const authTab = ref<'oidc' | 'oauth2' | 'ldap'>('oidc')
@@ -594,39 +610,181 @@ async function loadAll() {
   }
 }
 
-async function saveConfig() {
-  saving.value = true
-  try {
-    const cfgNow = config.value || {}
-    const patch: Record<string, unknown> = {}
-    diffString(patch, 'site.name', form.siteName, cfgNow.site?.name)
-    diffString(patch, 'site.description', form.siteDescription, cfgNow.site?.description)
-    diffString(patch, 'preview.kkfileview_url', form.kkFileViewUrl, cfgNow.preview?.kkfileviewUrl)
-    diffString(patch, 'server.public_url', form.publicUrl, cfgNow.server?.publicUrl)
-    diffString(patch, 'site.timezone', form.timezone, cfgNow.site?.timezone)
-    diffString(patch, 'site.announcement', form.announcement, cfgNow.site?.announcement)
-    diffBool(patch, 'site.maintenance_mode', form.maintenanceMode, cfgNow.site?.maintenanceMode)
-    diffString(patch, 'site.maintenance_message', form.maintenanceMessage, cfgNow.site?.maintenanceMessage)
-    diffBool(patch, 'content.allow_download', form.allowDownload, cfgNow.content?.allowDownload)
-    diffBool(patch, 'content.allow_anonymous', form.allowAnonymous, cfgNow.content?.allowAnonymous !== false)
-    diffString(patch, 'content.default_visibility', form.defaultVisibility, cfgNow.content?.defaultVisibility || 'public')
-    diffString(patch, 'content.default_type', form.defaultType, cfgNow.content?.defaultType || '')
-    diffString(patch, 'content.default_path', form.defaultPath, cfgNow.content?.defaultPath || 'docs')
-    diffString(patch, 'content.default_index', form.defaultIndex, cfgNow.content?.defaultIndex || '')
-    diffBool(patch, 'content.default_tag', form.defaultTag, cfgNow.content?.defaultTag)
-    diffList(patch, 'content.default_ignore', form.defaultIgnore, cfgNow.content?.defaultIgnore)
-    diffNumber(patch, 'deploy.max_concurrent', form.deployMaxConcurrent, cfgNow.deploy?.maxConcurrent)
-    diffBool(patch, 'deploy.auto_enabled_default', form.deployAutoEnabledDefault, cfgNow.deploy?.autoEnabledDefault !== false)
-    diffNumber(patch, 'deploy.retention_days', form.deployRetentionDays, cfgNow.deploy?.retentionDays)
-    diffNumber(patch, 'deploy.max_tasks', form.deployMaxTasks, cfgNow.deploy?.maxTasks)
-    diffBool(patch, 'hook.auto_sync', form.hookAutoSync, cfgNow.hook?.autoSync !== false)
-    diffString(patch, 'notify.deploy_failure_webhook_url', form.notifyUrl, cfgNow.notify?.deployFailureWebhookUrl || '')
-    diffBool(patch, 'platform.user_features_enabled', form.userFeaturesEnabled, cfgNow.platform?.userFeaturesEnabled !== false)
-    diffNumber(patch, 'audit.retention_days', form.auditRetentionDays, cfgNow.audit?.retentionDays)
-    if (Object.keys(patch).length === 0) {
-      ElMessage.info('没有需要保存的修改')
-      return
+function buildSitePatch(): Record<string, unknown> {
+  const cfgNow = config.value || {}
+  const patch: Record<string, unknown> = {}
+  diffString(patch, 'site.name', form.siteName, cfgNow.site?.name)
+  diffString(patch, 'site.description', form.siteDescription, cfgNow.site?.description)
+  diffString(patch, 'preview.kkfileview_url', form.kkFileViewUrl, cfgNow.preview?.kkfileviewUrl)
+  diffString(patch, 'server.public_url', form.publicUrl, cfgNow.server?.publicUrl)
+  diffString(patch, 'site.timezone', form.timezone, cfgNow.site?.timezone)
+  diffString(patch, 'site.announcement', form.announcement, cfgNow.site?.announcement)
+  diffBool(patch, 'site.maintenance_mode', form.maintenanceMode, cfgNow.site?.maintenanceMode)
+  diffString(patch, 'site.maintenance_message', form.maintenanceMessage, cfgNow.site?.maintenanceMessage)
+  diffBool(patch, 'content.allow_download', form.allowDownload, cfgNow.content?.allowDownload)
+  diffBool(patch, 'content.allow_anonymous', form.allowAnonymous, cfgNow.content?.allowAnonymous !== false)
+  diffString(patch, 'content.default_visibility', form.defaultVisibility, cfgNow.content?.defaultVisibility || 'public')
+  return patch
+}
+
+function buildContentPatch(): Record<string, unknown> {
+  const cfgNow = config.value || {}
+  const patch: Record<string, unknown> = {}
+  diffString(patch, 'content.default_type', form.defaultType, cfgNow.content?.defaultType || '')
+  diffString(patch, 'content.default_path', form.defaultPath, cfgNow.content?.defaultPath || 'docs')
+  diffString(patch, 'content.default_index', form.defaultIndex, cfgNow.content?.defaultIndex || '')
+  diffBool(patch, 'content.default_tag', form.defaultTag, cfgNow.content?.defaultTag)
+  diffList(patch, 'content.default_ignore', form.defaultIgnore, cfgNow.content?.defaultIgnore)
+  return patch
+}
+
+function buildDeployPatch(): Record<string, unknown> {
+  const cfgNow = config.value || {}
+  const patch: Record<string, unknown> = {}
+  diffNumber(patch, 'deploy.max_concurrent', form.deployMaxConcurrent, cfgNow.deploy?.maxConcurrent)
+  diffBool(patch, 'deploy.auto_enabled_default', form.deployAutoEnabledDefault, cfgNow.deploy?.autoEnabledDefault !== false)
+  diffNumber(patch, 'deploy.retention_days', form.deployRetentionDays, cfgNow.deploy?.retentionDays)
+  diffNumber(patch, 'deploy.max_tasks', form.deployMaxTasks, cfgNow.deploy?.maxTasks)
+  diffBool(patch, 'hook.auto_sync', form.hookAutoSync, cfgNow.hook?.autoSync !== false)
+  diffString(patch, 'notify.deploy_failure_webhook_url', form.notifyUrl, cfgNow.notify?.deployFailureWebhookUrl || '')
+  diffBool(patch, 'platform.user_features_enabled', form.userFeaturesEnabled, cfgNow.platform?.userFeaturesEnabled !== false)
+  diffNumber(patch, 'audit.retention_days', form.auditRetentionDays, cfgNow.audit?.retentionDays)
+  return patch
+}
+
+function buildAuthPatch(): Record<string, unknown> {
+  const a = config.value?.auth || {}
+  const oidc = a.oidc || {}
+  const oauth2 = a.oauth2 || {}
+  const ldap = a.ldap || {}
+  const patch: Record<string, unknown> = {}
+
+  diffBool(patch, 'auth.local.registration_enabled', authForm.localRegistration, a.local?.registrationEnabled)
+  diffBool(patch, 'auth.local.registration_approval', authForm.registrationApproval, a.local?.registrationApproval !== false)
+  diffNumber(patch, 'security.login_rate_limit', authForm.loginRateLimit, config.value?.security?.loginRateLimit)
+  diffNumber(patch, 'security.session_ttl_hours', authForm.sessionTtlHours, config.value?.security?.sessionTtlHours)
+  diffNumber(patch, 'auth.local.password_min_length', authForm.passwordMinLength, a.local?.passwordMinLength)
+  diffBool(patch, 'auth.local.password_require_upper', authForm.passwordRequireUpper, a.local?.passwordRequireUpper)
+  diffBool(patch, 'auth.local.password_require_lower', authForm.passwordRequireLower, a.local?.passwordRequireLower)
+  diffBool(patch, 'auth.local.password_require_digit', authForm.passwordRequireDigit, a.local?.passwordRequireDigit)
+  diffBool(patch, 'auth.local.password_require_symbol', authForm.passwordRequireSymbol, a.local?.passwordRequireSymbol)
+  diffNumber(patch, 'auth.local.user_max_credentials', authForm.userMaxCredentials, a.local?.userMaxCredentials)
+  diffNumber(patch, 'auth.local.user_max_bindings', authForm.userMaxBindings, a.local?.userMaxBindings)
+
+  diffBool(patch, 'auth.oidc.enabled', authForm.oidcEnabled, oidc.enabled)
+  diffString(patch, 'auth.oidc.issuer_url', authForm.oidcIssuerUrl, oidc.issuerUrl)
+  diffString(patch, 'auth.oidc.client_id', authForm.oidcClientId, oidc.clientId)
+  diffSecret(patch, 'auth.oidc.client_secret', authForm.oidcClientSecret)
+  diffList(patch, 'auth.oidc.scopes', authForm.oidcScopes, oidc.scopes)
+  diffList(patch, 'auth.oidc.allowed_email_domains', authForm.oidcAllowedDomains, oidc.allowedEmailDomains)
+
+  diffBool(patch, 'auth.oauth2.enabled', authForm.oauth2Enabled, oauth2.enabled)
+  diffString(patch, 'auth.oauth2.auth_url', authForm.oauth2AuthUrl, oauth2.authUrl)
+  diffString(patch, 'auth.oauth2.token_url', authForm.oauth2TokenUrl, oauth2.tokenUrl)
+  diffString(patch, 'auth.oauth2.userinfo_url', authForm.oauth2UserinfoUrl, oauth2.userinfoUrl)
+  diffString(patch, 'auth.oauth2.client_id', authForm.oauth2ClientId, oauth2.clientId)
+  diffSecret(patch, 'auth.oauth2.client_secret', authForm.oauth2ClientSecret)
+  diffString(patch, 'auth.oauth2.username_field', authForm.oauth2UsernameField, oauth2.usernameField)
+  diffString(patch, 'auth.oauth2.email_field', authForm.oauth2EmailField, oauth2.emailField)
+  diffString(patch, 'auth.oauth2.display_name_field', authForm.oauth2DisplayNameField, oauth2.displayNameField)
+  diffList(patch, 'auth.oauth2.allowed_email_domains', authForm.oauth2AllowedDomains, oauth2.allowedEmailDomains)
+
+  diffBool(patch, 'auth.ldap.enabled', authForm.ldapEnabled, ldap.enabled)
+  diffString(patch, 'auth.ldap.url', authForm.ldapUrl, ldap.url)
+  diffBool(patch, 'auth.ldap.start_tls', authForm.ldapStartTls, ldap.startTls)
+  diffString(patch, 'auth.ldap.bind_dn', authForm.ldapBindDn, ldap.bindDn)
+  diffSecret(patch, 'auth.ldap.bind_password', authForm.ldapBindPassword)
+  diffString(patch, 'auth.ldap.base_dn', authForm.ldapBaseDn, ldap.baseDn)
+  diffString(patch, 'auth.ldap.user_filter', authForm.ldapUserFilter, ldap.userFilter)
+  diffString(patch, 'auth.ldap.display_name_attr', authForm.ldapDisplayNameAttr, ldap.displayNameAttr)
+  diffString(patch, 'auth.ldap.email_attr', authForm.ldapEmailAttr, ldap.emailAttr)
+  diffList(patch, 'auth.ldap.allowed_email_domains', authForm.ldapAllowedDomains, ldap.allowedEmailDomains)
+  return patch
+}
+
+const siteDirty = computed(() => Object.keys(buildSitePatch()).length > 0)
+const contentDirty = computed(() => Object.keys(buildContentPatch()).length > 0)
+const deployDirty = computed(() => Object.keys(buildDeployPatch()).length > 0)
+const authDirty = computed(() => Object.keys(buildAuthPatch()).length > 0)
+const hasUnsaved = computed(() => siteDirty.value || contentDirty.value || deployDirty.value || authDirty.value)
+
+const currentPasswordPolicyHint = computed(() =>
+  passwordPolicyHint({
+    minLength: authForm.passwordMinLength,
+    requireUpper: authForm.passwordRequireUpper,
+    requireLower: authForm.passwordRequireLower,
+    requireDigit: authForm.passwordRequireDigit,
+    requireSymbol: authForm.passwordRequireSymbol,
+  }),
+)
+
+function impactfulMessages(patch: Record<string, unknown>): string[] {
+  const messages: string[] = []
+  if (patch['site.maintenance_mode'] === true) {
+    messages.push('开启维护模式后，公开站点与公开内容接口将向访客显示维护提示，仅管理员可继续访问。')
+  }
+  if (patch['site.maintenance_mode'] === false) {
+    messages.push('关闭维护模式后，公开站点将立即恢复对外访问。')
+  }
+  if (patch['content.allow_anonymous'] === false) {
+    messages.push('关闭匿名访问后，未登录访客将无法查看公开站点与公开内容。')
+  }
+  if (patch['content.allow_download'] === true) {
+    messages.push('开启文件下载后，访客可下载已发布项目的原始文件。')
+  }
+  if (patch['platform.user_features_enabled'] === false) {
+    messages.push('关闭平台功能开关后，普通用户（含可信用户）将无法创建凭据、绑定仓库或手动部署。')
+  }
+  if (patch['hook.auto_sync'] === false) {
+    messages.push('关闭 Webhook 自动维护后，凭据/绑定变更时不再自动对齐平台 Webhook。')
+  }
+  if (patch['auth.local.registration_enabled'] === true) {
+    messages.push('开启自助注册后，任何可访问站点的人都可以注册账号；自助注册账号默认不可创建平台凭据、仓库绑定或手动部署。')
+  }
+  if (patch['auth.local.registration_approval'] === false) {
+    messages.push('关闭注册审批后，自助注册账号无需管理员批准即可直接登录。')
+  }
+  for (const [key, label] of [
+    ['auth.oidc.enabled', 'OIDC'],
+    ['auth.oauth2.enabled', 'OAuth2'],
+    ['auth.ldap.enabled', 'LDAP'],
+  ] as const) {
+    if (patch[key] === true) {
+      messages.push(`启用 ${label} 外部登录后，对应登录入口将对访客开放（请确认配置已完整且可用）。`)
     }
+  }
+  return messages
+}
+
+async function confirmImpactfulChanges(patch: Record<string, unknown>): Promise<boolean> {
+  const messages = impactfulMessages(patch)
+  if (messages.length === 0) return true
+  try {
+    await ElMessageBox.confirm(
+      h(
+        'div',
+        { style: 'display:flex;flex-direction:column;gap:6px;line-height:1.6' },
+        messages.map((m) => h('span', m)),
+      ),
+      '确认保存影响较大的配置',
+      { type: 'warning', confirmButtonText: '确认保存', cancelButtonText: '取消' },
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function saveSection(section: 'site' | 'content' | 'deploy') {
+  if (readonly.value) return
+  const patch = section === 'site' ? buildSitePatch() : section === 'content' ? buildContentPatch() : buildDeployPatch()
+  if (Object.keys(patch).length === 0) {
+    ElMessage.info('当前区块没有需要保存的修改')
+    return
+  }
+  if (!(await confirmImpactfulChanges(patch))) return
+  savingSection.value = section
+  try {
     const cfg = await adminPatchConfig(patch)
     config.value = cfg
     applyRuntimeForm(cfg)
@@ -634,75 +792,20 @@ async function saveConfig() {
   } catch (e) {
     ElMessage.error(errorMessage(e))
   } finally {
-    saving.value = false
+    savingSection.value = ''
   }
 }
 
 async function saveAuthConfig() {
+  if (readonly.value) return
+  const patch = buildAuthPatch()
+  if (Object.keys(patch).length === 0) {
+    ElMessage.info('没有需要保存的认证配置修改')
+    return
+  }
+  if (!(await confirmImpactfulChanges(patch))) return
   savingAuth.value = true
   try {
-    const a = config.value?.auth || {}
-    const oidc = a.oidc || {}
-    const oauth2 = a.oauth2 || {}
-    const ldap = a.ldap || {}
-    const patch: Record<string, unknown> = {}
-
-    diffBool(patch, 'auth.local.registration_enabled', authForm.localRegistration, a.local?.registrationEnabled)
-    diffBool(patch, 'auth.local.registration_approval', authForm.registrationApproval, a.local?.registrationApproval !== false)
-    diffNumber(patch, 'security.login_rate_limit', authForm.loginRateLimit, config.value?.security?.loginRateLimit)
-    diffNumber(patch, 'security.session_ttl_hours', authForm.sessionTtlHours, config.value?.security?.sessionTtlHours)
-    diffNumber(patch, 'auth.local.password_min_length', authForm.passwordMinLength, a.local?.passwordMinLength)
-    diffBool(patch, 'auth.local.password_require_upper', authForm.passwordRequireUpper, a.local?.passwordRequireUpper)
-    diffBool(patch, 'auth.local.password_require_lower', authForm.passwordRequireLower, a.local?.passwordRequireLower)
-    diffBool(patch, 'auth.local.password_require_digit', authForm.passwordRequireDigit, a.local?.passwordRequireDigit)
-    diffBool(patch, 'auth.local.password_require_symbol', authForm.passwordRequireSymbol, a.local?.passwordRequireSymbol)
-    diffNumber(patch, 'auth.local.user_max_credentials', authForm.userMaxCredentials, a.local?.userMaxCredentials)
-    diffNumber(patch, 'auth.local.user_max_bindings', authForm.userMaxBindings, a.local?.userMaxBindings)
-
-    diffBool(patch, 'auth.oidc.enabled', authForm.oidcEnabled, oidc.enabled)
-    diffString(patch, 'auth.oidc.issuer_url', authForm.oidcIssuerUrl, oidc.issuerUrl)
-    diffString(patch, 'auth.oidc.client_id', authForm.oidcClientId, oidc.clientId)
-    diffSecret(patch, 'auth.oidc.client_secret', authForm.oidcClientSecret)
-    diffList(patch, 'auth.oidc.scopes', authForm.oidcScopes, oidc.scopes)
-    diffList(patch, 'auth.oidc.allowed_email_domains', authForm.oidcAllowedDomains, oidc.allowedEmailDomains)
-
-    diffBool(patch, 'auth.oauth2.enabled', authForm.oauth2Enabled, oauth2.enabled)
-    diffString(patch, 'auth.oauth2.auth_url', authForm.oauth2AuthUrl, oauth2.authUrl)
-    diffString(patch, 'auth.oauth2.token_url', authForm.oauth2TokenUrl, oauth2.tokenUrl)
-    diffString(patch, 'auth.oauth2.userinfo_url', authForm.oauth2UserinfoUrl, oauth2.userinfoUrl)
-    diffString(patch, 'auth.oauth2.client_id', authForm.oauth2ClientId, oauth2.clientId)
-    diffSecret(patch, 'auth.oauth2.client_secret', authForm.oauth2ClientSecret)
-    diffString(patch, 'auth.oauth2.username_field', authForm.oauth2UsernameField, oauth2.usernameField)
-    diffString(patch, 'auth.oauth2.email_field', authForm.oauth2EmailField, oauth2.emailField)
-    diffString(patch, 'auth.oauth2.display_name_field', authForm.oauth2DisplayNameField, oauth2.displayNameField)
-    diffList(patch, 'auth.oauth2.allowed_email_domains', authForm.oauth2AllowedDomains, oauth2.allowedEmailDomains)
-
-    diffBool(patch, 'auth.ldap.enabled', authForm.ldapEnabled, ldap.enabled)
-    diffString(patch, 'auth.ldap.url', authForm.ldapUrl, ldap.url)
-    diffBool(patch, 'auth.ldap.start_tls', authForm.ldapStartTls, ldap.startTls)
-    diffString(patch, 'auth.ldap.bind_dn', authForm.ldapBindDn, ldap.bindDn)
-    diffSecret(patch, 'auth.ldap.bind_password', authForm.ldapBindPassword)
-    diffString(patch, 'auth.ldap.base_dn', authForm.ldapBaseDn, ldap.baseDn)
-    diffString(patch, 'auth.ldap.user_filter', authForm.ldapUserFilter, ldap.userFilter)
-    diffString(patch, 'auth.ldap.display_name_attr', authForm.ldapDisplayNameAttr, ldap.displayNameAttr)
-    diffString(patch, 'auth.ldap.email_attr', authForm.ldapEmailAttr, ldap.emailAttr)
-    diffList(patch, 'auth.ldap.allowed_email_domains', authForm.ldapAllowedDomains, ldap.allowedEmailDomains)
-
-    if (Object.keys(patch).length === 0) {
-      ElMessage.info('没有需要保存的认证配置修改')
-      return
-    }
-    if (patch['auth.local.registration_enabled'] === true) {
-      try {
-        await ElMessageBox.confirm(
-          '开启自助注册后，任何可访问站点的人都可以注册账号。自助注册账号默认不可创建平台凭据、仓库绑定或手动部署；仍建议仅在受信内网使用。确认继续开启？',
-          '确认开启本地自助注册',
-          { type: 'warning', confirmButtonText: '确认开启', cancelButtonText: '取消' },
-        )
-      } catch {
-        return
-      }
-    }
     const cfg = await adminPatchConfig(patch)
     config.value = cfg
     applyAuthForm(cfg)
@@ -718,7 +821,34 @@ async function saveAuthConfig() {
   }
 }
 
-onMounted(loadAll)
+function onBeforeUnload(e: BeforeUnloadEvent) {
+  if (!hasUnsaved.value) return
+  e.preventDefault()
+  e.returnValue = ''
+}
+
+onBeforeRouteLeave(async () => {
+  if (!hasUnsaved.value) return true
+  try {
+    await ElMessageBox.confirm('当前页面有未保存的修改，确定离开并放弃这些修改吗？', '未保存的修改', {
+      type: 'warning',
+      confirmButtonText: '离开并放弃修改',
+      cancelButtonText: '留在本页',
+    })
+    return true
+  } catch {
+    return false
+  }
+})
+
+onMounted(() => {
+  window.addEventListener('beforeunload', onBeforeUnload)
+  loadAll()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', onBeforeUnload)
+})
 </script>
 
 <style scoped>
@@ -738,11 +868,20 @@ onMounted(loadAll)
   margin-top: 4px;
   line-height: 1.5;
 }
+.dirty-hint {
+  margin-left: 8px;
+  font-size: 12px;
+  color: var(--warning);
+  font-weight: 500;
+}
+.save-hint {
+  margin-left: 8px;
+}
 .field-warning {
   width: 100%;
   margin-top: 4px;
   line-height: 1.5;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--update-24h);
 }
 .field-error {
@@ -754,7 +893,7 @@ onMounted(loadAll)
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface-muted);
-  font-size: 12.5px;
+  font-size: 12px;
   display: flex;
   flex-direction: column;
   gap: 3px;

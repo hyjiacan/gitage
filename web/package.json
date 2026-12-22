@@ -10,7 +10,6 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@element-plus/icons-vue": "^2.3.2",
     "axios": "^1.22.0",
     "element-plus": "^2.9.0",
     "highlight.js": "^11.0.0",

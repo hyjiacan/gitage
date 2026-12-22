@@ -498,11 +498,11 @@ type UserUpdateInput struct {
 
 // ListUsers returns paginated users.
 func (a *AdminService) ListUsers(q string, page, pageSize int) ([]model.User, int, error) {
-	return a.ListUsersFiltered(q, "", page, pageSize)
+	return a.ListUsersFiltered(q, "", "", page, pageSize)
 }
 
-// ListUsersFiltered returns paginated users with optional status filter.
-func (a *AdminService) ListUsersFiltered(q, status string, page, pageSize int) ([]model.User, int, error) {
+// ListUsersFiltered returns paginated users with optional status and trusted filters.
+func (a *AdminService) ListUsersFiltered(q, status, trusted string, page, pageSize int) ([]model.User, int, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -512,7 +512,7 @@ func (a *AdminService) ListUsersFiltered(q, status string, page, pageSize int) (
 	if pageSize > 100 {
 		pageSize = 100
 	}
-	return a.Store.ListUsersFiltered(q, status, (page-1)*pageSize, pageSize)
+	return a.Store.ListUsersFiltered(q, status, trusted, (page-1)*pageSize, pageSize)
 }
 
 // GetUser returns one user.

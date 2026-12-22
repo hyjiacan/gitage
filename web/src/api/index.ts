@@ -144,7 +144,7 @@ export const retryDeployTask = (scope: Scope, id: string) =>
   apiPost<{ task: DeployTask }>(`${scopeBase(scope)}/deploy-tasks/${encodeURIComponent(id)}/retry`)
 
 // Admin
-export const adminListUsers = (params: { q?: string; status?: string; page?: number; pageSize?: number }) =>
+export const adminListUsers = (params: { q?: string; status?: string; trusted?: string; page?: number; pageSize?: number }) =>
   apiGet<ListResponse<User>>('/admin/users', params)
 export const adminCreateUser = (data: { username: string; password: string; displayName?: string; email?: string; role?: string; trusted?: boolean }) =>
   apiPost<User>('/admin/users', data)
@@ -168,10 +168,17 @@ export const adminResetPassword = (id: string, newPassword: string) =>
 export const adminToggleUser = (id: string) => apiPost<User>(`/admin/users/${encodeURIComponent(id)}/toggle`)
 export const adminGetConfig = () => apiGet<Record<string, any>>('/admin/config')
 export const adminPatchConfig = (patch: Record<string, unknown>) => apiPatch<Record<string, any>>('/admin/config', patch)
-export const adminListAudit = (params: { action?: string; actor?: string; result?: string; page?: number; pageSize?: number }) =>
+export const adminListAudit = (params: { action?: string; actor?: string; result?: string; from?: string; to?: string; page?: number; pageSize?: number }) =>
   apiGet<ListResponse<AuditLog>>('/admin/audit-logs', params)
-export const adminExportAudit = (params: { action?: string; actor?: string; result?: string }) =>
-  apiGet<{ items: AuditLog[]; total: number }>('/admin/audit-logs/export', params)
+export interface AuditExportResponse {
+  items: AuditLog[]
+  total: number
+  matchedTotal: number
+  limit: number
+  truncated: boolean
+}
+export const adminExportAudit = (params: { action?: string; actor?: string; result?: string; from?: string; to?: string }) =>
+  apiGet<AuditExportResponse>('/admin/audit-logs/export', params)
 export const adminHealth = () => apiGet<HealthResponse>('/admin/health')
 export const adminRebuildCache = () => apiPost<Record<string, any>>('/admin/cache/rebuild')
 

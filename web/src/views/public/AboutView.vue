@@ -1,6 +1,6 @@
 <template>
   <div class="page-container about">
-    <h1 class="page-title">关于 Gitage</h1>
+    <h1 class="page-title">关于 {{ meta?.name || 'Gitage' }}</h1>
     <p class="page-subtitle">{{ meta?.description || 'Git 驱动的内网静态站点与文档服务' }}</p>
 
     <div class="about-grid">
@@ -12,7 +12,7 @@
           <dt>版本</dt>
           <dd class="mono-text">{{ meta?.version || '未知' }}</dd>
           <dt>文件元信息模式</dt>
-          <dd><span class="mono-text">{{ meta?.fileInfoMode || '—' }}</span></dd>
+          <dd><span>{{ fileInfoModeLabel }}</span></dd>
           <dt>Office 在线预览</dt>
           <dd>{{ meta?.kkFileViewUrl ? '已配置 kkFileView' : '未配置（Office 文件提供下载）' }}</dd>
         </dl>
@@ -22,11 +22,18 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import type { MetaInfo } from '@/types'
 import { getMeta } from '@/api'
 
 const meta = ref<MetaInfo | null>(null)
+const fileInfoModeLabel = computed(() => {
+  const mode = meta.value?.fileInfoMode
+  if (mode === 'off') return '关闭（不显示文件提交元信息）'
+  if (mode === 'lazy') return '按需读取（首次访问时查询）'
+  if (mode === 'indexed') return '预索引（后台提前建立索引）'
+  return '未知'
+})
 
 onMounted(async () => {
   try {
@@ -48,7 +55,7 @@ onMounted(async () => {
   grid-template-columns: 160px 1fr;
   gap: 6px 12px;
   margin: 0;
-  font-size: 13.5px;
+  font-size: 13px;
 }
 .kv dt {
   color: var(--text-muted);

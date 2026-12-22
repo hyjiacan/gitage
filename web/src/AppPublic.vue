@@ -21,7 +21,7 @@
     </main>
     <footer class="public-footer">
       <div class="page-container footer-inner">
-        <span>Gitage · Git 驱动的内网静态站点与文档服务</span>
+        <span>{{ siteName }} · Git 驱动的内网静态站点与文档服务</span>
       </div>
     </footer>
     <BackToTop />
@@ -30,14 +30,26 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import AppHeader from '@/components/AppHeader.vue'
 import BackToTop from '@/components/BackToTop.vue'
 import { useMetaStore } from '@/stores/meta'
 import { hasSessionHint, useAuthStore } from '@/stores/auth'
 
+const route = useRoute()
 const meta = useMetaStore()
 const auth = useAuthStore()
 const dismissedHash = ref('')
+const siteName = computed(() => meta.siteName)
+
+watch(
+  () => [route.meta.title, siteName.value],
+  () => {
+    const title = typeof route.meta.title === 'string' ? route.meta.title : ''
+    document.title = title ? `${title} · ${siteName.value}` : siteName.value
+  },
+  { immediate: true },
+)
 
 function hashText(text: string): string {
   let h = 0
@@ -97,7 +109,7 @@ main:focus {
 }
 .announcement-banner {
   background: var(--update-24h-soft);
-  border-bottom: 1px solid #f2d6ae;
+  border-bottom: 1px solid var(--warning-border);
   color: var(--update-24h);
 }
 .announcement-inner {
@@ -107,7 +119,7 @@ main:focus {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  font-size: 13.5px;
+  font-size: 13px;
   min-width: 0;
 }
 .announcement-tag {
@@ -172,7 +184,7 @@ main:focus {
   background: var(--surface);
   margin-top: 16px;
   padding: 8px 0;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 .footer-inner {

@@ -29,6 +29,8 @@ type AuditFilter struct {
 	Action   string
 	Actor    string // matches actor_username or actor_user_id
 	Result   string
+	From     time.Time // inclusive lower bound on created_at (zero = unset)
+	To       time.Time // inclusive upper bound on created_at (zero = unset)
 	Page     int
 	PageSize int
 	Limit    int // when set (export), overrides pagination and returns up to Limit rows
@@ -49,6 +51,14 @@ func (s *Store) ListAuditLogs(f AuditFilter) ([]model.AuditLog, int, error) {
 	if f.Result != "" {
 		where += ` AND result = ?`
 		args = append(args, f.Result)
+	}
+	if !f.From.IsZero() {
+		where += ` AND unixepoch(created_at, 'subsec') >= unixepoch(?, 'subsec')`
+		args = append(args, timeStr(f.From))
+	}
+	if !f.To.IsZero() {
+		where += ` AND unixepoch(created_at, 'subsec') <= unixepoch(?, 'subsec')`
+		args = append(args, timeStr(f.To))
 	}
 	var total int
 	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM audit_log`+where, args...).Scan(&total); err != nil {

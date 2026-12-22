@@ -7,21 +7,45 @@
     <div v-if="blockedReason" class="warning-alert" role="status">
       <span>{{ blockedReason }}</span>
     </div>
-
-    <div v-if="error" class="error-alert">
-      <span>{{ error }}</span>
-      <el-button size="small" @click="load">重试</el-button>
+    <div v-if="auditorScopeNote" class="warning-alert" role="status">
+      <span>{{ auditorScopeNote }}</span>
     </div>
 
-    <div v-if="loading" class="loading-block">正在加载凭据…</div>
-    <EmptyState v-else-if="items.length === 0" title="还没有凭据" :description="canMutate ? '添加一个 Git 平台凭据后，就可以绑定仓库并自动注册 Webhook。' : blockedReason || '当前账号没有可用的凭据。'">
-      <el-button v-if="canMutate" type="primary" @click="openCreate">新增凭据</el-button>
+    <div class="inline-form">
+      <el-input v-model="keyword" clearable placeholder="搜索名称 / 地址 / 用户名" style="max-width: 220px" />
+      <el-select v-model="platformFilter" clearable placeholder="平台" style="width: 130px">
+        <el-option label="Gitea" value="gitea" />
+        <el-option label="Gogs" value="gogs" />
+        <el-option label="GitLab" value="gitlab" />
+        <el-option label="GitHub" value="github" />
+      </el-select>
+      <el-select v-model="statusFilter" clearable placeholder="状态" style="width: 120px">
+        <el-option label="启用" value="enabled" />
+        <el-option label="已禁用" value="disabled" />
+      </el-select>
+      <el-button v-if="hasFilters" link type="primary" @click="clearFilters">清除筛选</el-button>
+      <span class="faint">共 {{ filteredItems.length }} 条</span>
+    </div>
+
+    <div v-if="error" class="error-alert" role="alert">
+      <span>加载失败：{{ error }}<template v-if="items.length > 0">（当前显示的是上次加载的数据）</template></span>
+      <el-button size="small" @click="load()">重试</el-button>
+    </div>
+
+    <LoadingState v-if="loading && items.length === 0" text="正在加载凭据…" :rows="5" />
+    <EmptyState
+      v-else-if="!error && filteredItems.length === 0"
+      :title="items.length === 0 ? '还没有凭据' : '没有匹配的凭据'"
+      :description="items.length === 0 ? (canMutate ? '添加一个 Git 平台凭据后，就可以绑定仓库并自动注册 Webhook。' : blockedReason || '当前账号没有可用的凭据。') : '当前筛选条件下没有凭据，可清除筛选条件。'"
+    >
+      <el-button v-if="hasFilters && items.length > 0" @click="clearFilters">清除筛选</el-button>
+      <el-button v-else-if="canMutate" type="primary" @click="openCreate">新增凭据</el-button>
     </EmptyState>
-    <div v-else class="table-wrap">
-      <el-table :data="items" style="width: 100%">
-        <el-table-column prop="name" label="名称" min-width="140" show-overflow-tooltip />
+    <div v-else-if="filteredItems.length > 0" class="table-wrap">
+      <el-table :data="pagedItems" style="width: 100%">
+        <el-table-column prop="name" label="名称" min-width="130" show-overflow-tooltip />
         <el-table-column prop="platform" label="平台" width="90" />
-        <el-table-column prop="baseUrl" label="平台地址" min-width="200" show-overflow-tooltip />
+        <el-table-column prop="baseUrl" label="平台地址" min-width="190" show-overflow-tooltip />
         <el-table-column label="认证方式" width="110">
           <template #default="{ row }">{{ row.authType === 'basic' ? 'Basic 账密' : 'Token' }}</template>
         </el-table-column>
@@ -30,27 +54,38 @@
         </el-table-column>
         <el-table-column label="状态" width="90">
           <template #default="{ row }">
-            <span v-if="row.enabled !== false" class="badge badge-7d">启用</span>
+            <span v-if="row.enabled !== false" class="badge badge-success">启用</span>
             <span v-else class="badge badge-muted">已禁用</span>
           </template>
         </el-table-column>
-        <el-table-column prop="secretMasked" label="密钥" width="140">
+        <el-table-column prop="secretMasked" label="密钥" width="130">
           <template #default="{ row }"><span class="mono-text">{{ row.secretMasked }}</span></template>
         </el-table-column>
         <el-table-column v-if="scope === 'admin'" label="归属" width="120" show-overflow-tooltip>
           <template #default="{ row }">{{ row.ownerUsername || '系统' }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="300" fixed="right">
+        <el-table-column label="操作" width="110" fixed="right">
           <template #default="{ row }">
-            <div class="actions-row">
-              <el-button size="small" :loading="testingId === row.id" :disabled="!canMutate" @click="test(row)">测试</el-button>
-              <el-button v-if="canMutate" size="small" :disabled="row.enabled === false" @click="openEdit(row)">编辑</el-button>
-              <el-button v-if="scope === 'admin' && auth.canWriteAdmin" size="small" @click="toggleEnabled(row)">{{ row.enabled === false ? '启用' : '禁用' }}</el-button>
-              <el-button v-if="canMutate" size="small" type="danger" link @click="remove(row)">删除</el-button>
-            </div>
+            <el-dropdown trigger="click" @command="(cmd: string) => onRowCommand(cmd, row)">
+              <el-button size="small" :loading="testingId === row.id" :aria-label="`凭据 ${row.name} 的更多操作`">更多 ▾</el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="test" :disabled="!canMutate || testingId === row.id">测试连接</el-dropdown-item>
+                  <el-dropdown-item v-if="canMutate" command="edit" :disabled="row.enabled === false">编辑</el-dropdown-item>
+                  <el-dropdown-item v-if="scope === 'admin' && auth.canWriteAdmin" command="toggle">
+                    {{ row.enabled === false ? '启用凭据' : '禁用凭据' }}
+                  </el-dropdown-item>
+                  <el-dropdown-item v-if="canMutate" command="delete" divided>删除凭据</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
           </template>
         </el-table-column>
       </el-table>
+    </div>
+
+    <div v-if="!error && filteredItems.length > pageSize" class="pager">
+      <el-pagination v-model:current-page="page" :page-size="pageSize" :total="filteredItems.length" layout="prev, pager, next, total" background />
     </div>
 
     <el-dialog v-model="dialogOpen" :title="editingId ? '编辑凭据' : '新增凭据'" width="min(520px, 94vw)">
@@ -100,6 +135,7 @@ import type { Scope } from '@/api'
 import { adminToggleCredential, createCredential, deleteCredential, listCredentials, testCredential, updateCredential } from '@/api'
 import { errorMessage } from '@/api/client'
 import EmptyState from '@/components/EmptyState.vue'
+import LoadingState from '@/components/LoadingState.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useMetaStore } from '@/stores/meta'
 
@@ -114,6 +150,10 @@ const blockedReason = computed(() => {
   if (auth.user && auth.user.role === 'user' && !auth.user.trusted) return '当前账号未获得平台功能权限（可信用户），请联系管理员授权。'
   return ''
 })
+const auditorScopeNote = computed(() => {
+  if (!(props.scope === 'admin' && auth.isAuditor)) return ''
+  return '只读审计员当前仅能查看本人名下的凭据，无法查看其他用户的凭据；全量只读查看范围待管理员确认。'
+})
 
 const canMutate = computed(() => !blockedReason.value)
 
@@ -121,6 +161,51 @@ const items = ref<Credential[]>([])
 const loading = ref(true)
 const error = ref('')
 const testingId = ref('')
+
+const keyword = ref('')
+const platformFilter = ref('')
+const statusFilter = ref('')
+const page = ref(1)
+const pageSize = 10
+const hasFilters = computed(() => !!keyword.value.trim() || !!platformFilter.value || !!statusFilter.value)
+
+const filteredItems = computed(() => {
+  const q = keyword.value.trim().toLowerCase()
+  return items.value.filter((row) => {
+    if (platformFilter.value && row.platform !== platformFilter.value) return false
+    if (statusFilter.value === 'enabled' && row.enabled === false) return false
+    if (statusFilter.value === 'disabled' && row.enabled !== false) return false
+    if (q) {
+      const hay = [row.name, row.baseUrl, row.username].join(' ').toLowerCase()
+      if (!hay.includes(q)) return false
+    }
+    return true
+  })
+})
+
+const pagedItems = computed(() => {
+  const start = (page.value - 1) * pageSize
+  return filteredItems.value.slice(start, start + pageSize)
+})
+
+watch([keyword, platformFilter, statusFilter], () => {
+  page.value = 1
+})
+
+watch(
+  () => filteredItems.value.length,
+  (len) => {
+    const maxPage = Math.max(1, Math.ceil(len / pageSize))
+    if (page.value > maxPage) page.value = maxPage
+  },
+)
+
+function clearFilters() {
+  keyword.value = ''
+  platformFilter.value = ''
+  statusFilter.value = ''
+  page.value = 1
+}
 
 const dialogOpen = ref(false)
 const editingId = ref('')
@@ -135,7 +220,7 @@ const form = reactive({
 })
 
 async function load() {
-  loading.value = true
+  if (items.value.length === 0) loading.value = true
   error.value = ''
   try {
     const res = await listCredentials(props.scope)
@@ -171,6 +256,13 @@ function openEdit(row: Credential) {
   form.name = row.name
   form.secret = ''
   dialogOpen.value = true
+}
+
+function onRowCommand(cmd: string, row: Credential) {
+  if (cmd === 'test') test(row)
+  else if (cmd === 'edit') openEdit(row)
+  else if (cmd === 'toggle') toggleEnabled(row)
+  else if (cmd === 'delete') remove(row)
 }
 
 async function save() {
@@ -267,12 +359,11 @@ onMounted(() => {
   meta.load().catch(() => undefined)
   load()
 })
-watch(() => props.scope, load)
+watch(
+  () => props.scope,
+  () => {
+    clearFilters()
+    load()
+  },
+)
 </script>
-
-<style scoped>
-.badge-muted {
-  background: var(--surface-muted);
-  color: var(--text-muted);
-}
-</style>

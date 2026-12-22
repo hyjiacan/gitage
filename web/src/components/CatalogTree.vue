@@ -189,7 +189,7 @@ function dotClass(date: string): string {
   list-style: none;
   margin: 0;
   padding-left: 0;
-  font-size: 13.5px;
+  font-size: 13px;
 }
 .catalog-row {
   margin: 1px 0;
@@ -274,5 +274,12 @@ function dotClass(date: string): string {
 }
 .meta-dot.dot-7d {
   background: var(--update-7d);
+}
+@media (max-width: 767px) {
+  .catalog-dir,
+  .catalog-file {
+    min-height: 44px;
+    padding: 8px 6px;
+  }
 }
 </style>

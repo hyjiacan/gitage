@@ -1333,7 +1333,7 @@ func (c *ContentService) ReadFile(owner, repo, branchKey, relPath string) (*File
 	}
 	if platform.IsTextPreview(pt) {
 		if st.Size() > maxTextFileSize {
-			return nil, model.NewError(413, model.CodePayloadTooLarge, "文件过大，请通过 /raw 下载或直接查看")
+			return nil, model.NewError(413, model.CodePayloadTooLarge, "文件过大，无法在线预览，请下载后查看")
 		}
 		data, err := os.ReadFile(abs)
 		if err != nil {
@@ -1359,7 +1359,22 @@ func (c *ContentService) DeployStatus(owner, repo, branchKey string) model.Deplo
 	}
 	task, err := c.Store.GetActiveTask(owner, repo, branchKey)
 	if err != nil || task == nil {
-		return model.DeployStatus{State: "idle"}
+		st := model.DeployStatus{State: "idle"}
+		// Include the most recent finished task so the UI can report success/failure
+		// when an active deployment transitions to idle.
+		if recent, _, lerr := c.Store.ListDeployTasks(store.TaskFilter{
+			Owner:     owner,
+			Repo:      repo,
+			BranchKey: branchKey,
+			Page:      1,
+			PageSize:  1,
+		}); lerr == nil && len(recent) > 0 {
+			last := recent[0]
+			if last.Status == model.TaskSuccess || last.Status == model.TaskFailed {
+				st.LastTask = &last
+			}
+		}
+		return st
 	}
 	state := "queued"
 	if task.Status == model.TaskRunning {

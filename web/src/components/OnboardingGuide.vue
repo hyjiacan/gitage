@@ -10,8 +10,10 @@
     @closed="onClosed"
   >
     <div class="onboarding-body" role="region" :aria-label="title">
-      <div class="onboarding-progress" aria-hidden="true">
-        <span v-for="(s, idx) in steps" :key="s.title" class="dot" :class="{ active: idx === stepIndex, done: idx < stepIndex }"></span>
+      <div class="onboarding-progress" role="status" aria-live="polite">
+        <span class="progress-dots" aria-hidden="true">
+          <span v-for="(s, idx) in steps" :key="s.title" class="dot" :class="{ active: idx === stepIndex, done: idx < stepIndex }"></span>
+        </span>
         <span class="progress-text">第 {{ stepIndex + 1 }} / {{ steps.length }} 步</span>
       </div>
       <div class="onboarding-step" aria-live="polite">
@@ -25,6 +27,7 @@
     <template #footer>
       <div class="onboarding-footer">
         <el-button text @click="skip">跳过引导</el-button>
+        <el-button text @click="dismissForever">不再自动显示</el-button>
         <span class="spacer"></span>
         <el-button v-if="stepIndex > 0" @click="prev">上一步</el-button>
         <el-button v-if="stepIndex < steps.length - 1" type="primary" @click="next">下一步</el-button>
@@ -57,6 +60,7 @@ const props = withDefaults(
 const visible = ref(false)
 const stepIndex = ref(0)
 const finished = ref(false)
+const autoOpenedKeys = new Set<string>()
 
 const publicSteps: Step[] = [
   {
@@ -126,7 +130,7 @@ const adminStaffSteps: Step[] = [
   },
   {
     title: '系统设置',
-    description: '运行期配置站点公告、维护模式、默认可见性、下载/匿名访问开关、密码策略、配额、时区、部署与 Hook 自动维护等，保存后立即生效。',
+    description: '运行期配置站点公告、维护模式、默认可见性、下载/匿名访问开关、密码策略、配额、时区、部署与 Webhook 自动维护等，保存后立即生效。',
   },
   {
     title: '系统状态与审计日志',
@@ -188,6 +192,16 @@ function finish() {
   visible.value = false
 }
 
+function dismissForever() {
+  try {
+    localStorage.setItem('gitage.onboarding.disableAuto', '1')
+  } catch {
+    // storage unavailable
+  }
+  finished.value = true
+  visible.value = false
+}
+
 function onClosed() {
   // Closing via X/ESC counts as completing the guide so it does not auto-open again.
   if (!finished.value) persistDone()
@@ -205,9 +219,14 @@ function autoDisabled(): boolean {
 
 onMounted(() => {
   if (autoDisabled() || readDone()) return
+  // Multiple trigger instances (desktop header + mobile menu) share one storage key;
+  // only the first instance auto-opens the guide.
+  const key = storageKey.value
+  if (autoOpenedKeys.has(key)) return
+  autoOpenedKeys.add(key)
   stepIndex.value = 0
   window.setTimeout(() => {
-    if (!readDone()) visible.value = true
+    if (!readDone() && !autoDisabled()) visible.value = true
   }, 350)
 })
 </script>
@@ -235,6 +254,11 @@ onMounted(() => {
   gap: 6px;
   margin-bottom: 14px;
   flex-wrap: wrap;
+}
+.progress-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .onboarding-progress .dot {
   width: 8px;
@@ -292,6 +316,12 @@ onMounted(() => {
 @media (max-width: 767px) {
   .onboarding-step {
     min-height: 120px;
+  }
+  .onboarding-trigger {
+    min-height: 44px;
+  }
+  .onboarding-footer :deep(.el-button) {
+    min-height: 44px;
   }
 }
 </style>

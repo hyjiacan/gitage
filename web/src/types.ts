@@ -24,6 +24,14 @@ export interface AuthIdentity {
   createdAt: string
 }
 
+export interface PasswordPolicy {
+  minLength: number
+  requireUpper: boolean
+  requireLower: boolean
+  requireDigit: boolean
+  requireSymbol: boolean
+}
+
 export interface MetaInfo {
   name: string
   description: string
@@ -38,6 +46,7 @@ export interface MetaInfo {
   maintenanceMode?: boolean
   maintenanceMessage?: string
   announcement?: string
+  passwordPolicy?: PasswordPolicy
 }
 
 export interface FileMeta {
@@ -163,6 +172,7 @@ export interface DeployTask {
 export interface DeployStatus {
   state: 'idle' | 'queued' | 'running'
   task?: DeployTask
+  lastTask?: DeployTask
 }
 
 export interface Credential {
@@ -277,12 +287,16 @@ export interface AuthProvidersResponse {
   initialized: boolean
   setupRequired: boolean
   registrationEnabled: boolean
+  setupTokenRequired?: boolean
+  passwordPolicy?: PasswordPolicy
 }
 
 export interface SetupStatus {
   initialized: boolean
   setupRequired: boolean
   registrationEnabled: boolean
+  setupTokenRequired?: boolean
+  passwordPolicy?: PasswordPolicy
   siteName: string
 }
 

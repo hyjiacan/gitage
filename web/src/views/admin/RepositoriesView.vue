@@ -7,44 +7,71 @@
     <div v-if="blockedReason" class="warning-alert" role="status">
       <span>{{ blockedReason }}</span>
     </div>
-
-    <div v-if="error" class="error-alert">
-      <span>{{ error }}</span>
-      <el-button size="small" @click="load">重试</el-button>
+    <div v-if="auditorScopeNote" class="warning-alert" role="status">
+      <span>{{ auditorScopeNote }}</span>
     </div>
 
-    <div v-if="loading" class="loading-block">正在加载仓库绑定…</div>
-    <EmptyState v-else-if="items.length === 0" title="还没有仓库绑定" :description="canMutate ? '先创建平台凭据，再绑定仓库并注册 Webhook。' : blockedReason || '当前账号没有可见的仓库绑定。'">
-      <el-button v-if="canMutate" type="primary" @click="openCreate">新增仓库绑定</el-button>
+    <div class="inline-form">
+      <el-input v-model="filterOwner" clearable placeholder="按 owner 筛选" style="width: 160px" @keyup.enter="applyFilters" @clear="applyFilters" />
+      <el-input v-model="filterRepo" clearable placeholder="按 repo 筛选" style="width: 160px" @keyup.enter="applyFilters" @clear="applyFilters" />
+      <el-select v-model="filterVisibility" clearable placeholder="可见性" style="width: 140px" @change="onFilterChange">
+        <el-option label="公开" value="public" />
+        <el-option label="登录可见" value="logged_in" />
+        <el-option label="指定用户" value="restricted" />
+        <el-option label="仅管理员" value="admin_only" />
+      </el-select>
+      <el-select v-model="filterStatus" clearable placeholder="状态" style="width: 130px" @change="onFilterChange">
+        <el-option label="启用" value="enabled" />
+        <el-option label="禁用" value="disabled" />
+        <el-option label="凭据禁用" value="credential_disabled" />
+      </el-select>
+      <el-button @click="applyFilters">筛选</el-button>
+      <el-button v-if="hasFilters" link type="primary" @click="clearFilters">清除筛选</el-button>
+      <span class="faint">共 {{ filteredItems.length }} 条</span>
+    </div>
+
+    <div v-if="error" class="error-alert" role="alert">
+      <span>加载失败：{{ error }}<template v-if="items.length > 0">（当前显示的是上次加载的数据）</template></span>
+      <el-button size="small" @click="load()">重试</el-button>
+    </div>
+
+    <LoadingState v-if="loading && items.length === 0" text="正在加载仓库绑定…" :rows="5" />
+    <EmptyState
+      v-else-if="!error && filteredItems.length === 0"
+      :title="items.length === 0 ? '还没有仓库绑定' : '没有匹配的仓库绑定'"
+      :description="items.length === 0 ? (canMutate ? '先创建平台凭据，再绑定仓库并注册 Webhook。' : blockedReason || '当前账号没有可见的仓库绑定。') : '当前筛选条件下没有仓库绑定，可清除筛选条件。'"
+    >
+      <el-button v-if="hasFilters && items.length > 0" @click="clearFilters">清除筛选</el-button>
+      <el-button v-else-if="canMutate" type="primary" @click="openCreate">新增仓库绑定</el-button>
     </EmptyState>
-    <div v-else class="table-wrap">
-      <el-table :data="items" style="width: 100%">
-        <el-table-column label="仓库" min-width="180" show-overflow-tooltip>
+    <div v-else-if="filteredItems.length > 0" class="table-wrap">
+      <el-table :data="pagedItems" style="width: 100%">
+        <el-table-column label="仓库" min-width="170" show-overflow-tooltip>
           <template #default="{ row }">
             <span class="mono-text">{{ row.owner }}/{{ row.repo }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="分支" min-width="130">
+        <el-table-column label="分支" min-width="120">
           <template #default="{ row }">
             <span class="mono-text branch-cell" :title="row.branch">{{ row.branch }}</span>
             <div v-if="row.branchKey !== row.branch" class="faint mono-text branch-cell" :title="row.branchKey">路径：{{ row.branchKey }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="占用空间" width="120" align="right">
+        <el-table-column label="占用空间" width="110" align="right">
           <template #default="{ row }">
             <span
               class="mono-text"
               :title="`已发布内容 ${formatSize(row.contentSizeBytes || 0)} · 检出缓存 ${formatSize(row.checkoutSizeBytes || 0)}`"
-            >{{ row.sizeBytes ? formatSize(row.sizeBytes) : '0 B' }}</span>
+            >{{ formatSize(row.sizeBytes || 0) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="凭据" min-width="160">
+        <el-table-column label="凭据" min-width="150">
           <template #default="{ row }">
             <div class="cell-ellipsis" :title="row.credentialName || row.credentialId">{{ row.credentialName || row.credentialId }}</div>
             <div class="faint">{{ row.platform }}<span v-if="row.credentialEnabled === false"> · 凭据已禁用</span></div>
           </template>
         </el-table-column>
-        <el-table-column label="Hook" min-width="180">
+        <el-table-column label="Webhook" min-width="160">
           <template #default="{ row }">
             <template v-if="row.webhookId">
               <span class="status-pill status-success"><span class="dot"></span>已注册</span>
@@ -53,14 +80,14 @@
             <span v-else class="status-pill"><span class="dot"></span>未注册</span>
           </template>
         </el-table-column>
-        <el-table-column label="可见性" width="120">
+        <el-table-column label="可见性" width="110">
           <template #default="{ row }">
             <span class="badge" :class="visibilityBadge(row.visibility)" :title="visibilityHint(row.visibility)">{{ visibilityLabel(row.visibility) }}</span>
           </template>
         </el-table-column>
         <el-table-column label="自动部署" width="90">
           <template #default="{ row }">
-            <span v-if="row.autoDeploy" class="badge badge-7d">开启</span>
+            <span v-if="row.autoDeploy" class="badge badge-success">开启</span>
             <span v-else class="badge badge-muted">关闭</span>
           </template>
         </el-table-column>
@@ -69,36 +96,66 @@
         </el-table-column>
         <el-table-column label="状态" width="90">
           <template #default="{ row }">
-            <span v-if="row.enabled && row.credentialEnabled !== false" class="badge badge-7d">启用</span>
+            <span v-if="row.enabled && row.credentialEnabled !== false" class="badge badge-success">启用</span>
             <span v-else class="badge badge-muted">{{ row.enabled ? '凭据禁用' : '禁用' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="380" fixed="right">
+        <el-table-column label="操作" width="160" fixed="right">
           <template #default="{ row }">
-            <div class="actions-row">
-              <el-button size="small" :disabled="!canMutate || row.credentialEnabled === false" :loading="busyId === row.id" @click="onRegisterHook(row)">{{ row.webhookId ? '更新 Hook' : '注册 Hook' }}</el-button>
-              <el-button v-if="row.webhookId && canMutate" size="small" :disabled="busyId === row.id" @click="onDeleteHook(row)">删除 Hook</el-button>
-              <el-button size="small" @click="onViewConfig(row)">查看配置</el-button>
-              <el-button size="small" :title="`在新窗口打开项目页面：${row.owner}/${row.repo}@${row.branch}`" @click="openProjectPage(row)">打开站点</el-button>
-              <el-button v-if="canManageVisibility(row)" size="small" @click="openVisibility(row)">可见性</el-button>
-              <el-button size="small" type="primary" plain :disabled="!canMutate || !row.enabled || row.credentialEnabled === false" @click="onDeploy(row)">手动部署</el-button>
-              <el-button v-if="canMutate" size="small" @click="openEdit(row)">编辑</el-button>
-              <el-button v-if="scope === 'admin' && auth.canWriteAdmin" size="small" @click="openTransfer(row)">转移</el-button>
-              <el-button v-if="canMutate" size="small" type="danger" link @click="openUnlink(row)">解绑</el-button>
+            <div class="row-actions">
+              <el-button
+                v-if="canMutate"
+                size="small"
+                type="primary"
+                plain
+                :loading="deployingId === row.id"
+                :disabled="!!deployingId || !row.enabled || row.credentialEnabled === false"
+                @click="onDeploy(row)"
+              >
+                手动部署
+              </el-button>
+              <el-dropdown trigger="click" @command="(cmd: string) => onRowCommand(cmd, row)">
+                <el-button size="small" :aria-label="`仓库 ${row.owner}/${row.repo} 的更多操作`">更多 ▾</el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="hook" :disabled="!canMutate || row.credentialEnabled === false || busyId === row.id">
+                      {{ row.webhookId ? '更新 Webhook' : '注册 Webhook' }}
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="row.webhookId && canMutate" command="delete-hook" :disabled="busyId === row.id">删除 Webhook</el-dropdown-item>
+                    <el-dropdown-item command="config">查看配置</el-dropdown-item>
+                    <el-dropdown-item command="open">打开站点</el-dropdown-item>
+                    <el-dropdown-item v-if="canManageVisibility(row)" command="visibility">可见性</el-dropdown-item>
+                    <el-dropdown-item v-if="canMutate" command="edit" divided>编辑</el-dropdown-item>
+                    <el-dropdown-item v-if="scope === 'admin' && auth.canWriteAdmin" command="transfer">转移归属</el-dropdown-item>
+                    <el-dropdown-item v-if="canMutate" command="unlink" divided>解绑仓库</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
             </div>
           </template>
         </el-table-column>
       </el-table>
     </div>
 
+    <div v-if="!error && filteredItems.length > pageSize" class="pager">
+      <el-pagination v-model:current-page="page" :page-size="pageSize" :total="filteredItems.length" layout="prev, pager, next, total" background @current-change="onPageChange" />
+    </div>
+
     <!-- Create dialog -->
     <el-dialog v-model="createOpen" title="新增仓库绑定" width="min(580px, 94vw)">
       <el-form label-position="top" @submit.prevent>
-        <el-form-item label="平台凭据" required>
+        <el-form-item label="平台凭据" required :error="createErrors.credentialId">
           <el-select v-model="createForm.credentialId" placeholder="选择凭据" style="width: 100%" @change="onCredentialChange">
-            <el-option v-for="c in credentials" :key="c.id" :label="`${c.name}（${c.platform} · ${c.baseUrl}）`" :value="c.id" />
+            <el-option
+              v-for="c in credentials"
+              :key="c.id"
+              :label="`${c.name}（${c.platform} · ${c.baseUrl}）${c.enabled === false ? '（已禁用）' : ''}`"
+              :value="c.id"
+              :disabled="c.enabled === false"
+            />
           </el-select>
           <div v-if="credentials.length === 0" class="faint">还没有凭据，请先到「{{ scope === 'admin' ? '全部凭据' : '我的凭据' }}」页面创建。</div>
+          <div v-else-if="credentials.every((c) => c.enabled === false)" class="faint">当前所有凭据均已禁用，请先启用或新建可用凭据。</div>
         </el-form-item>
 
         <el-form-item label="仓库来源">
@@ -138,7 +195,7 @@
               <template #default="{ item }">
                 <div class="repo-option">
                   <span class="mono-text repo-option-name" :title="item.label">{{ item.label }}</span>
-                  <span v-if="item.private" class="badge badge-24h repo-option-badge">私有</span>
+                  <span v-if="item.private" class="badge badge-warning repo-option-badge">私有</span>
                   <span v-if="item.description" class="faint repo-option-desc" :title="item.description">{{ item.description }}</span>
                 </div>
               </template>
@@ -165,13 +222,13 @@
             </div>
           </el-form-item>
 
-          <el-form-item label="仓库 owner" required>
+          <el-form-item label="仓库 owner" required :error="createErrors.owner">
             <el-input v-model="createForm.owner" placeholder="例如 teamcity" />
           </el-form-item>
-          <el-form-item label="仓库名 repo" required>
+          <el-form-item label="仓库名 repo" required :error="createErrors.repo">
             <el-input v-model="createForm.repo" placeholder="例如 docs" />
           </el-form-item>
-          <el-form-item label="分支" required>
+          <el-form-item label="分支" required :error="createErrors.branch">
             <el-select-v2
               v-model="createForm.branch"
               :options="branchSelectOptions"
@@ -191,7 +248,7 @@
               </template>
               <template #default="{ item }">
                 <span class="mono-text">{{ item.label }}</span>
-                <span v-if="item.default" class="badge badge-7d branch-option-default">默认</span>
+                <span v-if="item.default" class="badge badge-info branch-option-default">默认</span>
               </template>
             </el-select-v2>
             <div v-if="branchesLoading" class="faint source-hint" role="status">正在加载分支列表…</div>
@@ -210,13 +267,13 @@
         </template>
 
         <template v-else>
-          <el-form-item label="仓库 owner" required>
+          <el-form-item label="仓库 owner" required :error="createErrors.owner">
             <el-input v-model="createForm.owner" placeholder="例如 teamcity" />
           </el-form-item>
-          <el-form-item label="仓库名 repo" required>
+          <el-form-item label="仓库名 repo" required :error="createErrors.repo">
             <el-input v-model="createForm.repo" placeholder="例如 docs" />
           </el-form-item>
-          <el-form-item label="分支" required>
+          <el-form-item label="分支" required :error="createErrors.branch">
             <el-input v-model="createForm.branch" placeholder="master（支持 feature/x 多级分支）" />
           </el-form-item>
         </template>
@@ -246,13 +303,42 @@
     <!-- Edit dialog -->
     <el-dialog v-model="editOpen" title="编辑仓库绑定" width="min(480px, 94vw)">
       <el-form label-position="top" @submit.prevent>
-        <el-form-item label="平台凭据">
-          <el-select v-model="editForm.credentialId" style="width: 100%">
-            <el-option v-for="c in credentials" :key="c.id" :label="`${c.name}（${c.platform}）`" :value="c.id" />
+        <el-form-item label="平台凭据" required :error="editErrors.credentialId">
+          <el-select v-model="editForm.credentialId" style="width: 100%" @change="loadEditBranches">
+            <el-option
+              v-for="c in credentials"
+              :key="c.id"
+              :label="`${c.name}（${c.platform}）${c.enabled === false ? '（已禁用）' : ''}`"
+              :value="c.id"
+              :disabled="c.enabled === false && c.id !== editForm.credentialId"
+            />
           </el-select>
         </el-form-item>
-        <el-form-item label="分支">
-          <el-input v-model="editForm.branch" />
+        <el-form-item label="分支" required :error="editErrors.branch">
+          <el-select-v2
+            v-model="editForm.branch"
+            :options="editBranchOptions"
+            filterable
+            allow-create
+            default-first-option
+            :loading="editBranchesLoading"
+            :item-height="34"
+            :height="220"
+            no-data-text="未获取到分支列表，可直接输入分支名"
+            no-match-text="无匹配分支，按回车直接使用输入的分支名"
+            placeholder="选择或输入分支"
+            style="width: 100%"
+          >
+            <template #loading>
+              <span>正在加载分支列表…</span>
+            </template>
+          </el-select-v2>
+          <div v-if="editBranchesLoading" class="faint source-hint" role="status">正在加载分支列表…</div>
+          <div v-else-if="editBranchesError" class="error-alert repo-error" role="alert">
+            <span>分支加载失败：{{ editBranchesError }}（可直接输入分支名）</span>
+            <el-button size="small" @click="loadEditBranches">重试</el-button>
+          </div>
+          <div v-else class="faint source-hint">支持直接输入多级分支，例如 feature/x。</div>
         </el-form-item>
         <el-form-item>
           <el-checkbox v-model="editForm.enabled">启用该仓库绑定（禁用后 Webhook 不会入队）</el-checkbox>
@@ -290,6 +376,9 @@
     <el-dialog v-model="configOpen" title="gitage.config.json（只读）" width="min(640px, 94vw)">
       <div v-if="configLoading" class="loading-block">加载中…</div>
       <template v-else>
+        <div v-if="configParseError" class="warning-alert" role="alert">
+          <span>配置文件解析失败，已回退到默认规则：{{ configParseError }}</span>
+        </div>
         <p class="hint">来源：{{ configSourceLabel }}。该文件在仓库根目录维护，控制台不提供在线编辑。</p>
         <pre class="config-pre">{{ configRaw || '（未找到配置文件，将使用默认配置）' }}</pre>
       </template>
@@ -301,8 +390,8 @@
     <!-- Hook registered dialog -->
     <el-dialog v-model="secretOpen" title="Webhook 已注册" width="min(560px, 94vw)">
       <div class="secret-once">
-        <strong>平台 Hook 已自动写入 Secret，服务端也已加密保存，无需手动记录。</strong>
-        以下内容仅供手动配置平台 Hook 或排障时参考：
+        <strong>平台 Webhook 已自动写入 Secret，服务端也已加密保存，无需手动记录。</strong>
+        以下内容仅供手动配置平台 Webhook 或排障时参考：
         <div style="margin-top: 8px"><code>{{ secretValue }}</code></div>
       </div>
       <p class="faint">回调地址：{{ secretHookUrl }}</p>
@@ -343,7 +432,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, h, onMounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { Binding, Credential, CredentialBranch, CredentialRepo, UserOption, Visibility } from '@/types'
 import type { Scope } from '@/api'
@@ -366,6 +456,7 @@ import { errorMessage } from '@/api/client'
 import { publicProjectPath } from '@/utils/path'
 import { formatSize } from '@/utils/time'
 import EmptyState from '@/components/EmptyState.vue'
+import LoadingState from '@/components/LoadingState.vue'
 import VisibilityDialog from '@/components/VisibilityDialog.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useMetaStore } from '@/stores/meta'
@@ -373,6 +464,7 @@ import { useMetaStore } from '@/stores/meta'
 const props = defineProps<{ scope: Scope }>()
 const auth = useAuthStore()
 const meta = useMetaStore()
+const router = useRouter()
 
 const blockedReason = computed(() => {
   if (auth.isAuditor) return '只读审计员仅可查看，不能创建、修改、解绑或部署仓库绑定。'
@@ -382,6 +474,10 @@ const blockedReason = computed(() => {
   return ''
 })
 const canMutate = computed(() => !blockedReason.value)
+const auditorScopeNote = computed(() => {
+  if (!(props.scope === 'admin' && auth.isAuditor)) return ''
+  return '只读审计员当前仅能查看本人名下的仓库绑定，无法查看或修改其他用户的绑定；全量只读查看范围待管理员确认。'
+})
 
 function visibilityLabel(v: string): string {
   return { public: '公开', logged_in: '登录可见', restricted: '指定用户', admin_only: '仅管理员' }[v] || v || '公开'
@@ -395,8 +491,10 @@ function visibilityHint(v: string): string {
   }[v] || ''
 }
 function visibilityBadge(v: string): string {
-  if (v === 'public') return 'badge-7d'
-  if (v === 'admin_only') return 'badge-24h'
+  if (v === 'public') return 'badge-info'
+  if (v === 'logged_in') return 'badge-primary'
+  if (v === 'restricted') return 'badge-warning'
+  if (v === 'admin_only') return 'badge-danger'
   return 'badge-muted'
 }
 function canManageVisibility(row: Binding): boolean {
@@ -411,6 +509,69 @@ const loading = ref(true)
 const error = ref('')
 const saving = ref(false)
 const busyId = ref('')
+const deployingId = ref('')
+
+const filterOwner = ref('')
+const filterRepo = ref('')
+const filterVisibility = ref('')
+const filterStatus = ref('')
+const appliedOwner = ref('')
+const appliedRepo = ref('')
+const page = ref(1)
+const pageSize = 10
+
+const hasFilters = computed(
+  () => !!(filterOwner.value.trim() || filterRepo.value.trim() || filterVisibility.value || filterStatus.value || appliedOwner.value || appliedRepo.value),
+)
+
+const filteredItems = computed(() => {
+  return items.value.filter((row) => {
+    if (filterVisibility.value && row.visibility !== filterVisibility.value) return false
+    if (filterStatus.value === 'enabled') return row.enabled && row.credentialEnabled !== false
+    if (filterStatus.value === 'disabled') return !row.enabled
+    if (filterStatus.value === 'credential_disabled') return row.enabled && row.credentialEnabled === false
+    return true
+  })
+})
+
+const pagedItems = computed(() => {
+  const start = (page.value - 1) * pageSize
+  return filteredItems.value.slice(start, start + pageSize)
+})
+
+watch(
+  () => filteredItems.value.length,
+  (len) => {
+    const maxPage = Math.max(1, Math.ceil(len / pageSize))
+    if (page.value > maxPage) page.value = maxPage
+  },
+)
+
+function applyFilters() {
+  appliedOwner.value = filterOwner.value.trim()
+  appliedRepo.value = filterRepo.value.trim()
+  page.value = 1
+  load()
+}
+
+function onFilterChange() {
+  page.value = 1
+}
+
+function clearFilters() {
+  filterOwner.value = ''
+  filterRepo.value = ''
+  filterVisibility.value = ''
+  filterStatus.value = ''
+  appliedOwner.value = ''
+  appliedRepo.value = ''
+  page.value = 1
+  load()
+}
+
+function onPageChange(p: number) {
+  page.value = p
+}
 
 const createOpen = ref(false)
 const createForm = reactive({
@@ -477,7 +638,40 @@ function filterRepos(query: string) {
 
 const editOpen = ref(false)
 const editId = ref('')
+const editTarget = ref<Binding | null>(null)
 const editForm = reactive({ credentialId: '', branch: '', enabled: true, autoDeploy: true, visibility: 'public' as Visibility })
+const editBranches = ref<CredentialBranch[]>([])
+const editBranchesLoading = ref(false)
+const editBranchesError = ref('')
+let editBranchesReqSeq = 0
+
+const editBranchOptions = computed(() => {
+  const options = editBranches.value.map((b) => ({ value: b.name, label: b.name }))
+  if (editForm.branch && !options.some((o) => o.value === editForm.branch)) {
+    options.unshift({ value: editForm.branch, label: editForm.branch })
+  }
+  return options
+})
+
+const createErrors = computed<Record<string, string>>(() => {
+  const errs: Record<string, string> = {}
+  if (!createForm.credentialId) errs.credentialId = '请选择平台凭据'
+  if (!createForm.owner.trim()) errs.owner = '请填写仓库 owner'
+  if (!createForm.repo.trim()) errs.repo = '请填写仓库名 repo'
+  const branch = createForm.branch.trim()
+  if (!branch) errs.branch = '请选择或输入分支'
+  else if (/\s/.test(branch)) errs.branch = '分支名不能包含空白字符'
+  return errs
+})
+
+const editErrors = computed<Record<string, string>>(() => {
+  const errs: Record<string, string> = {}
+  if (!editForm.credentialId) errs.credentialId = '请选择平台凭据'
+  const branch = editForm.branch.trim()
+  if (!branch) errs.branch = '请选择或输入分支'
+  else if (/\s/.test(branch)) errs.branch = '分支名不能包含空白字符'
+  return errs
+})
 
 const visibilityOpen = ref(false)
 const visibilityTarget = ref<Binding | null>(null)
@@ -496,6 +690,7 @@ const configOpen = ref(false)
 const configLoading = ref(false)
 const configRaw = ref('')
 const configSource = ref('')
+const configParseError = ref('')
 
 const secretOpen = ref(false)
 const secretValue = ref('')
@@ -515,10 +710,16 @@ const configSourceLabel = computed(() => {
 })
 
 async function load() {
-  loading.value = true
+  if (items.value.length === 0) loading.value = true
   error.value = ''
   try {
-    const [b, c] = await Promise.all([listBindings(props.scope), listCredentials(props.scope)])
+    const [b, c] = await Promise.all([
+      listBindings(props.scope, {
+        owner: appliedOwner.value || undefined,
+        repo: appliedRepo.value || undefined,
+      }),
+      listCredentials(props.scope),
+    ])
     items.value = b.items
     credentials.value = c.items
   } catch (e) {
@@ -552,7 +753,7 @@ function resetRepoDiscovery() {
 
 function openCreate() {
   resetRepoDiscovery()
-  createForm.credentialId = credentials.value[0]?.id || ''
+  createForm.credentialId = credentials.value.find((c) => c.enabled !== false)?.id || ''
   createForm.source = 'platform'
   createForm.owner = ''
   createForm.repo = ''
@@ -710,12 +911,10 @@ function showSecret(binding: Binding) {
 }
 
 async function submitCreate() {
-  if (!createForm.credentialId || !createForm.owner.trim() || !createForm.repo.trim() || !createForm.branch.trim()) {
-    ElMessage.warning(
-      createForm.source === 'platform'
-        ? '请选择凭据、仓库与分支（或手动填写完整的 owner、repo 与分支）'
-        : '请填写完整的凭据、owner、repo 与分支',
-    )
+  const errs = createErrors.value
+  const firstError = Object.values(errs)[0]
+  if (firstError) {
+    ElMessage.warning(firstError)
     return
   }
   saving.value = true
@@ -732,7 +931,7 @@ async function submitCreate() {
     createOpen.value = false
     if (res.webhookSecret) {
       showSecret(res)
-      ElMessage.success('仓库绑定已创建，Hook 已注册')
+      ElMessage.success('仓库绑定已创建，Webhook 已注册')
     } else {
       ElMessage.success('仓库绑定已创建')
     }
@@ -749,17 +948,50 @@ function openProjectPage(row: Binding) {
   window.open(publicProjectPath(row.owner, row.repo, row.branchKey), '_blank', 'noopener,noreferrer')
 }
 
+async function loadEditBranches() {
+  const target = editTarget.value
+  const credId = editForm.credentialId
+  editBranchesReqSeq++
+  const mySeq = editBranchesReqSeq
+  editBranches.value = []
+  editBranchesError.value = ''
+  if (!target || !credId) {
+    editBranchesLoading.value = false
+    return
+  }
+  editBranchesLoading.value = true
+  try {
+    const res = await listCredentialBranches(props.scope, credId, target.owner, target.repo)
+    if (mySeq !== editBranchesReqSeq) return
+    editBranches.value = res.items || []
+  } catch (e) {
+    if (mySeq !== editBranchesReqSeq) return
+    editBranchesError.value = errorMessage(e)
+    editBranches.value = []
+  } finally {
+    if (mySeq === editBranchesReqSeq) editBranchesLoading.value = false
+  }
+}
+
 function openEdit(row: Binding) {
   editId.value = row.id
+  editTarget.value = row
   editForm.credentialId = row.credentialId
   editForm.branch = row.branch
   editForm.enabled = row.enabled
   editForm.autoDeploy = row.autoDeploy !== false
   editForm.visibility = row.visibility || 'public'
   editOpen.value = true
+  loadEditBranches()
 }
 
 async function submitEdit() {
+  const errs = editErrors.value
+  const firstError = Object.values(errs)[0]
+  if (firstError) {
+    ElMessage.warning(firstError)
+    return
+  }
   saving.value = true
   try {
     await updateBinding(props.scope, editId.value, {
@@ -784,7 +1016,7 @@ async function onRegisterHook(row: Binding) {
   try {
     const res = await registerHook(props.scope, row.id)
     showSecret(res)
-    ElMessage.success(row.webhookId ? 'Hook 已更新' : 'Hook 已注册')
+    ElMessage.success(row.webhookId ? 'Webhook 已更新' : 'Webhook 已注册')
     await load()
   } catch (e) {
     ElMessage.error(errorMessage(e))
@@ -795,14 +1027,14 @@ async function onRegisterHook(row: Binding) {
 
 async function onDeleteHook(row: Binding) {
   try {
-    await ElMessageBox.confirm(`确认删除 ${row.owner}/${row.repo} 在平台上的 Webhook？`, '删除 Hook', { type: 'warning', confirmButtonText: '删除' })
+    await ElMessageBox.confirm(`确认删除 ${row.owner}/${row.repo} 在平台上的 Webhook？`, '删除 Webhook', { type: 'warning', confirmButtonText: '删除' })
   } catch {
     return
   }
   busyId.value = row.id
   try {
     await deleteHook(props.scope, row.id)
-    ElMessage.success('平台 Hook 已删除')
+    ElMessage.success('平台 Webhook 已删除')
     await load()
   } catch (e) {
     ElMessage.error(errorMessage(e))
@@ -812,11 +1044,35 @@ async function onDeleteHook(row: Binding) {
 }
 
 async function onDeploy(row: Binding) {
+  if (deployingId.value) return
+  deployingId.value = row.id
   try {
     const res = await deployBinding(props.scope, row.id)
-    ElMessage.success(`已创建手动部署任务 ${res.task.id.slice(-8)}，可在部署任务页面查看进度`)
+    const taskPath = props.scope === 'admin' ? '/manage/system/deploys' : '/manage/deploys'
+    const shortId = res.task.id.slice(-8)
+    ElMessage({
+      type: 'success',
+      duration: 6000,
+      message: h('span', [
+        `已创建手动部署任务 ${shortId}，`,
+        h(
+          'a',
+          {
+            class: 'msg-action-link',
+            href: taskPath,
+            onClick: (e: MouseEvent) => {
+              e.preventDefault()
+              router.push(taskPath)
+            },
+          },
+          '查看任务进度',
+        ),
+      ]),
+    })
   } catch (e) {
     ElMessage.error(errorMessage(e))
+  } finally {
+    deployingId.value = ''
   }
 }
 
@@ -825,9 +1081,11 @@ async function onViewConfig(row: Binding) {
   configLoading.value = true
   configRaw.value = ''
   configSource.value = ''
+  configParseError.value = ''
   try {
     const res = await getBindingConfig(props.scope, row.id)
     configSource.value = res.source
+    configParseError.value = res.parseError || ''
     if (res.raw) {
       try {
         configRaw.value = JSON.stringify(JSON.parse(res.raw), null, 2)
@@ -843,6 +1101,17 @@ async function onViewConfig(row: Binding) {
   } finally {
     configLoading.value = false
   }
+}
+
+function onRowCommand(cmd: string, row: Binding) {
+  if (cmd === 'hook') onRegisterHook(row)
+  else if (cmd === 'delete-hook') onDeleteHook(row)
+  else if (cmd === 'config') onViewConfig(row)
+  else if (cmd === 'open') openProjectPage(row)
+  else if (cmd === 'visibility') openVisibility(row)
+  else if (cmd === 'edit') openEdit(row)
+  else if (cmd === 'transfer') openTransfer(row)
+  else if (cmd === 'unlink') openUnlink(row)
 }
 
 function openUnlink(row: Binding) {
@@ -911,7 +1180,13 @@ onMounted(() => {
   meta.load().catch(() => undefined)
   load()
 })
-watch(() => props.scope, load)
+watch(
+  () => props.scope,
+  () => {
+    page.value = 1
+    clearFilters()
+  },
+)
 
 watch(
   () => [createForm.owner, createForm.repo],
@@ -930,7 +1205,7 @@ watch(
   border-radius: var(--radius-md);
   padding: 12px;
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.55;
   overflow: auto;
   max-height: 420px;
@@ -949,7 +1224,7 @@ watch(
   margin-top: 6px;
   margin-bottom: 0;
   width: 100%;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 .repo-warning-line {
   display: block;
@@ -994,6 +1269,12 @@ watch(
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.row-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
 }
 </style>
 

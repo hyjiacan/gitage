@@ -2,22 +2,35 @@
   <div class="explorer">
     <div class="toolbar">
       <div class="seg" role="group" aria-label="排序方式">
-        <button type="button" :class="{ active: sortKey === 'name' }" @click="sortKey = 'name'">按名称</button>
-        <button type="button" :class="{ active: sortKey === 'updated' }" @click="sortKey = 'updated'">按更新时间</button>
+        <button type="button" :class="{ active: sortKey === 'name' }" :aria-pressed="sortKey === 'name'" @click="sortKey = 'name'">按名称</button>
+        <button
+          type="button"
+          :class="{ active: sortKey === 'updated' }"
+          :aria-pressed="sortKey === 'updated'"
+          :disabled="!metaReady"
+          :title="metaReady ? '' : metaUnavailableText"
+          @click="sortKey = 'updated'"
+        >
+          按更新时间
+        </button>
       </div>
       <button type="button" class="sort-dir" :aria-label="sortDir === 'asc' ? '切换为降序' : '切换为升序'" @click="sortDir = sortDir === 'asc' ? 'desc' : 'asc'">
         {{ sortDir === 'asc' ? '↑ 升序' : '↓ 降序' }}
       </button>
-      <select v-model="timeFilter" class="filter-select" aria-label="按更新时间筛选">
+      <select v-model="timeFilter" class="filter-select" aria-label="按更新时间筛选" :disabled="!metaReady" :title="metaReady ? '' : metaUnavailableText">
         <option value="all">全部时间</option>
         <option value="24h">24 小时内有更新</option>
         <option value="7d">7 天内有更新</option>
       </select>
+      <span v-if="metaNotice" class="meta-notice faint" :class="{ error: metaState === 'error' }" role="status">
+        {{ metaNotice }}
+        <button v-if="metaState === 'error'" type="button" class="retry-link" @click="$emit('meta-retry')">重试</button>
+      </span>
       <span class="spacer"></span>
       <span class="faint">共 {{ displayItems.length }} 项</span>
       <div class="seg" role="group" aria-label="视图模式">
-        <button type="button" :class="{ active: viewMode === 'list' }" @click="viewMode = 'list'">列表</button>
-        <button type="button" :class="{ active: viewMode === 'grid' }" @click="viewMode = 'grid'">网格</button>
+        <button type="button" :class="{ active: viewMode === 'list' }" :aria-pressed="viewMode === 'list'" @click="viewMode = 'list'">列表</button>
+        <button type="button" :class="{ active: viewMode === 'grid' }" :aria-pressed="viewMode === 'grid'" @click="viewMode = 'grid'">网格</button>
       </div>
     </div>
 
@@ -51,10 +64,12 @@
                   <UpdateBadge :date="item.meta.date" />
                 </div>
               </template>
+              <span v-else-if="item.type === 'file' && metaState === 'loading'" class="faint">加载中…</span>
               <span v-else class="faint">—</span>
             </td>
             <td class="msg-cell" :title="item.meta?.message || ''">
               <span v-if="item.meta && item.meta.message" class="msg-text">{{ item.meta.message }}</span>
+              <span v-else-if="item.type === 'file' && metaState === 'loading'" class="faint">加载中…</span>
               <span v-else-if="item.type === 'file'" class="faint">—</span>
             </td>
             <td class="actions-cell">
@@ -69,7 +84,7 @@
     <div v-else class="grid-view">
       <div v-for="item in displayItems" :key="item.path" class="grid-card" :class="{ recent: isRecent(item) }">
         <button type="button" class="grid-main" @click="$emit('open', item)">
-          <span class="grid-badge" :class="item.type">{{ item.type === 'dir' ? 'DIR' : fileBadge(item) }}</span>
+          <span class="grid-badge" :class="item.type" aria-hidden="true">{{ item.type === 'dir' ? 'DIR' : fileBadge(item) }}</span>
           <span class="grid-name" :title="item.name">{{ item.name }}</span>
         </button>
         <div class="grid-meta">
@@ -77,7 +92,12 @@
             <RelativeTime :date="item.meta.date" />
             <UpdateBadge :date="item.meta.date" />
           </template>
+          <span v-else-if="item.type === 'file' && metaState === 'loading'" class="faint">加载中…</span>
           <span v-else class="faint">{{ item.type === 'dir' ? '目录' : formatSize(item.size) }}</span>
+        </div>
+        <div class="grid-actions">
+          <button type="button" class="link-btn" @click="$emit('open', item)">{{ item.type === 'dir' ? '进入' : '打开' }}</button>
+          <button v-if="item.type === 'file' && allowDownload" type="button" class="link-btn" @click="$emit('download', item)">下载</button>
         </div>
       </div>
     </div>
@@ -92,13 +112,20 @@ import RelativeTime from './RelativeTime.vue'
 import UpdateBadge from './UpdateBadge.vue'
 import EmptyState from './EmptyState.vue'
 
-const props = withDefaults(defineProps<{ items: TreeNode[]; loading: boolean; allowDownload?: boolean }>(), {
-  allowDownload: false,
-})
+export type MetaAvailability = 'off' | 'loading' | 'ready' | 'error'
+
+const props = withDefaults(
+  defineProps<{ items: TreeNode[]; loading: boolean; allowDownload?: boolean; metaState?: MetaAvailability }>(),
+  {
+    allowDownload: false,
+    metaState: 'ready',
+  },
+)
 const emit = defineEmits<{
   (e: 'open', node: TreeNode): void
   (e: 'download', node: TreeNode): void
   (e: 'meta-needed', paths: string[]): void
+  (e: 'meta-retry'): void
 }>()
 
 const sortKey = ref<'name' | 'updated'>('name')
@@ -106,16 +133,34 @@ const sortDir = ref<'asc' | 'desc'>('asc')
 const timeFilter = ref<'all' | '24h' | '7d'>('all')
 const viewMode = ref<'list' | 'grid'>('list')
 
+const metaReady = computed(() => props.metaState === 'ready')
+const metaUnavailableText = computed(() => metaNotice.value || '文件元信息不可用')
+const metaNotice = computed(() => {
+  if (props.metaState === 'loading') return '文件元信息加载中，时间筛选与按更新时间排序暂不可用'
+  if (props.metaState === 'error') return '文件元信息加载失败，时间筛选与按更新时间排序暂不可用'
+  if (props.metaState === 'off') return '站点未启用文件元信息，时间筛选与按更新时间排序不可用'
+  return ''
+})
+
+watch(
+  () => props.metaState,
+  (state) => {
+    if (state === 'ready') return
+    if (sortKey.value === 'updated') sortKey.value = 'name'
+    if (timeFilter.value !== 'all') timeFilter.value = 'all'
+  },
+)
+
 const displayItems = computed(() => {
   let list = props.items.filter((item) => {
-    if (timeFilter.value === 'all' || item.type === 'dir') return true
+    if (timeFilter.value === 'all' || item.type === 'dir' || !metaReady.value) return true
     const hours = timeFilter.value === '24h' ? 24 : 24 * 7
     return isWithinHours(item.meta?.date, hours)
   })
   list = [...list].sort((a, b) => {
     if (a.type !== b.type) return a.type === 'dir' ? -1 : 1
     let cmp = 0
-    if (sortKey.value === 'name') {
+    if (sortKey.value === 'name' || !metaReady.value) {
       cmp = a.name.toLowerCase().localeCompare(b.name.toLowerCase())
     } else {
       const da = parseDate(a.meta?.date)?.getTime() || 0
@@ -131,6 +176,7 @@ const displayItems = computed(() => {
 watch(
   displayItems,
   (list) => {
+    if (props.metaState !== 'ready' && props.metaState !== 'loading') return
     const missing = list.filter((i) => i.type === 'file' && !i.meta?.date).map((i) => i.path)
     if (missing.length > 0) emit('meta-needed', missing)
   },
@@ -138,7 +184,7 @@ watch(
 )
 
 function isRecent(item: TreeNode): boolean {
-  return item.type === 'file' && isWithinHours(item.meta?.date, 24)
+  return metaReady.value && item.type === 'file' && isWithinHours(item.meta?.date, 24)
 }
 
 function fileBadge(item: TreeNode): string {
@@ -162,7 +208,7 @@ function fileBadge(item: TreeNode): string {
   border: none;
   padding: 5px 10px;
   font: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--text-muted);
   cursor: pointer;
 }
@@ -174,8 +220,13 @@ function fileBadge(item: TreeNode): string {
   color: var(--primary);
   font-weight: 500;
 }
-.seg button:hover:not(.active) {
+.seg button:hover:not(.active):not(:disabled) {
   background: var(--surface-muted);
+}
+.seg button:disabled,
+.filter-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 .sort-dir,
 .filter-select {
@@ -185,20 +236,38 @@ function fileBadge(item: TreeNode): string {
   background: var(--surface);
   color: var(--text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   padding: 0 8px;
+  cursor: pointer;
+}
+.meta-notice {
+  font-size: 12px;
+}
+.meta-notice.error {
+  color: var(--danger);
+}
+.retry-link {
+  appearance: none;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-sm);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  padding: 1px 6px;
+  margin-left: 4px;
   cursor: pointer;
 }
 .explorer-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13.5px;
+  font-size: 13px;
 }
 .explorer-table th {
   text-align: left;
   font-weight: 600;
-  font-size: 12.5px;
-  color: #3f3f46;
+  font-size: 12px;
+  color: var(--text-muted);
   background: var(--surface-muted);
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
@@ -217,7 +286,7 @@ function fileBadge(item: TreeNode): string {
   background: var(--update-24h-soft);
 }
 .explorer-table tbody tr:hover {
-  background: #f7f7f5;
+  background: var(--surface-hover);
 }
 .explorer-table tbody tr.recent:hover {
   background: var(--update-24h-soft);
@@ -261,7 +330,7 @@ function fileBadge(item: TreeNode): string {
 }
 .name-btn.dir .file-icon {
   background: var(--primary-soft);
-  border-color: #c4d6d4;
+  border-color: var(--primary-border);
   color: var(--primary);
 }
 .name-text {
@@ -285,7 +354,7 @@ function fileBadge(item: TreeNode): string {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-muted);
-  font-size: 12.5px;
+  font-size: 12px;
 }
 .actions-cell {
   white-space: nowrap;
@@ -294,14 +363,16 @@ function fileBadge(item: TreeNode): string {
   appearance: none;
   background: transparent;
   border: none;
-  padding: 2px 6px;
+  padding: 4px 6px;
   color: var(--primary);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   cursor: pointer;
+  border-radius: var(--radius-sm);
 }
 .link-btn:hover {
   text-decoration: underline;
+  background: var(--surface-muted);
 }
 .grid-view {
   display: grid;
@@ -319,7 +390,7 @@ function fileBadge(item: TreeNode): string {
 }
 .grid-card.recent {
   background: var(--update-24h-soft);
-  border-color: #f2d4ad;
+  border-color: var(--warning-border);
 }
 .grid-main {
   appearance: none;
@@ -353,19 +424,26 @@ function fileBadge(item: TreeNode): string {
 .grid-badge.dir {
   background: var(--primary-soft);
   color: var(--primary);
-  border-color: #c4d6d4;
+  border-color: var(--primary-border);
 }
 .grid-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13.5px;
+  font-size: 13px;
 }
 .grid-meta {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+}
+.grid-actions {
+  display: flex;
+  gap: 4px;
+  justify-content: flex-end;
+  border-top: 1px solid var(--border);
+  padding-top: 4px;
 }
 @media (max-width: 767px) {
   .explorer-table th,
@@ -374,7 +452,12 @@ function fileBadge(item: TreeNode): string {
   }
   .sort-dir,
   .filter-select,
-  .seg button {
+  .seg button,
+  .link-btn,
+  .retry-link {
+    min-height: 44px;
+  }
+  .name-btn {
     min-height: 44px;
   }
 }

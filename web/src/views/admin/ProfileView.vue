@@ -2,7 +2,7 @@
   <div>
     <div class="admin-section">
       <h2>基本信息</h2>
-      <el-form label-width="110px" style="max-width: 480px" @submit.prevent>
+      <el-form :label-position="formLabelPosition" :label-width="isNarrow ? 'auto' : '110px'" style="max-width: 480px" @submit.prevent>
         <el-form-item label="用户名">
           <el-input :model-value="auth.user?.username" disabled />
         </el-form-item>
@@ -23,19 +23,21 @@
 
     <div class="admin-section">
       <h2>修改密码</h2>
-      <el-form label-width="110px" style="max-width: 480px" @submit.prevent>
+      <el-form :label-position="formLabelPosition" :label-width="isNarrow ? 'auto' : '110px'" style="max-width: 480px" @submit.prevent>
         <el-form-item label="当前密码">
           <el-input v-model="pwdForm.currentPassword" type="password" show-password autocomplete="current-password" />
         </el-form-item>
         <el-form-item label="新密码">
-          <el-input v-model="pwdForm.newPassword" type="password" show-password autocomplete="new-password" placeholder="需满足系统密码策略（默认至少 8 位）" />
+          <el-input v-model="pwdForm.newPassword" type="password" show-password autocomplete="new-password" :placeholder="`密码要求：${policyHint}`" />
+          <div class="faint field-hint">密码要求：{{ policyHint }}</div>
+          <div v-if="newPasswordError" class="field-error" role="alert">{{ newPasswordError }}</div>
         </el-form-item>
         <el-form-item label="确认新密码">
           <el-input v-model="pwdForm.confirmPassword" type="password" show-password autocomplete="new-password" />
         </el-form-item>
         <el-form-item>
           <el-button :loading="savingPwd" @click="savePassword">修改密码</el-button>
-          <span class="faint" style="margin-left: 8px">修改后其他会话将被注销</span>
+          <span class="faint pwd-note">修改后其他会话将被注销</span>
         </el-form-item>
       </el-form>
     </div>
@@ -69,7 +71,7 @@
         <el-table :data="sessions" style="width: 100%">
           <el-table-column label="状态" width="100">
             <template #default="{ row }">
-              <span v-if="row.current" class="badge badge-24h">当前会话</span>
+              <span v-if="row.current" class="badge badge-primary">当前会话</span>
               <span v-else class="faint">—</span>
             </template>
           </el-table-column>
@@ -94,13 +96,23 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
+import { useMetaStore } from '@/stores/meta'
 import { errorMessage } from '@/api/client'
 import { changePassword, deleteIdentity, deleteSession, listSessions, updateProfile, type SessionItem } from '@/api'
 import { absoluteTime } from '@/utils/time'
+import { useNarrowScreen } from '@/utils/responsive'
+import { passwordPolicyHint, validatePassword } from '@/utils/password'
 
 const auth = useAuthStore()
+const meta = useMetaStore()
+const router = useRouter()
+const isNarrow = useNarrowScreen()
+const formLabelPosition = computed<'top' | 'right'>(() => (isNarrow.value ? 'top' : 'right'))
+const policyHint = computed(() => passwordPolicyHint(meta.passwordPolicy))
+const newPasswordError = computed(() => (pwdForm.newPassword ? validatePassword(pwdForm.newPassword, meta.passwordPolicy) : ''))
 const roleLabel = computed(() => {
   const role = auth.user?.role
   if (role === 'admin') return '管理员'
@@ -143,6 +155,11 @@ async function saveProfile() {
 async function savePassword() {
   if (!pwdForm.newPassword) {
     ElMessage.warning('请输入新密码')
+    return
+  }
+  const pwdErr = validatePassword(pwdForm.newPassword, meta.passwordPolicy)
+  if (pwdErr) {
+    ElMessage.warning(pwdErr)
     return
   }
   if (pwdForm.newPassword !== pwdForm.confirmPassword) {
@@ -193,20 +210,32 @@ async function loadSessions() {
 
 async function revokeSession(row: SessionItem) {
   try {
-    await ElMessageBox.confirm('确认注销该会话？', '注销会话', { type: 'warning' })
+    await ElMessageBox.confirm(
+      row.current ? '确认注销当前会话？注销后将立即退出登录并返回登录页。' : '确认注销该会话？该设备需要重新登录。',
+      row.current ? '注销当前会话' : '注销会话',
+      { type: 'warning', confirmButtonText: row.current ? '注销并退出登录' : '注销', cancelButtonText: '取消' },
+    )
   } catch {
     return
   }
   try {
     await deleteSession(row.id)
-    ElMessage.success('会话已注销')
+    ElMessage.success(row.current ? '当前会话已注销，正在退出登录' : '会话已注销')
+    if (row.current) {
+      await auth.logout()
+      router.replace('/manage/login')
+      return
+    }
     await loadSessions()
   } catch (e) {
     ElMessage.error(errorMessage(e))
   }
 }
 
-onMounted(loadSessions)
+onMounted(() => {
+  meta.load().catch(() => undefined)
+  loadSessions()
+})
 </script>
 
 <style scoped>
@@ -218,5 +247,8 @@ onMounted(loadSessions)
 }
 .section-head-row h2 {
   margin: 0;
+}
+.pwd-note {
+  margin-left: 8px;
 }
 </style>

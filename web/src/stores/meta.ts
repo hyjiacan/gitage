@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia'
-import type { MetaInfo } from '@/types'
+import type { MetaInfo, PasswordPolicy } from '@/types'
 import { getMeta } from '@/api'
 import { setConfiguredTimeZone } from '@/utils/time'
+import { defaultPasswordPolicy } from '@/utils/password'
 
 interface MetaState {
   meta: MetaInfo | null
@@ -24,6 +25,7 @@ const defaultMeta: MetaInfo = {
   maintenanceMessage: '',
   announcement: '',
   timezone: '',
+  passwordPolicy: defaultPasswordPolicy,
 }
 
 let inflight: Promise<MetaInfo> | null = null
@@ -44,6 +46,8 @@ export const useMetaStore = defineStore('meta', {
     maintenanceMode: (state): boolean => !!state.meta?.maintenanceMode,
     maintenanceMessage: (state): string => state.meta?.maintenanceMessage || '',
     timezone: (state): string => state.meta?.timezone || '',
+    passwordPolicy: (state): PasswordPolicy => state.meta?.passwordPolicy || defaultPasswordPolicy,
+    siteName: (state): string => state.meta?.name || 'Gitage',
   },
   actions: {
     async load(force = false): Promise<MetaInfo> {

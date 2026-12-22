@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
-import type { ProviderInfo, ProviderStatus, RegisterInput, User } from '@/types'
+import type { PasswordPolicy, ProviderInfo, ProviderStatus, RegisterInput, User } from '@/types'
+import { defaultPasswordPolicy } from '@/utils/password'
 import {
   getAuthProviders,
   getMe,
@@ -41,9 +42,12 @@ interface AuthState {
   providers: ProviderInfo[]
   providerStatuses: ProviderStatus[]
   providersLoaded: boolean
+  providersError: string
   initialized: boolean
   setupRequired: boolean
   registrationEnabled: boolean
+  setupTokenRequired: boolean
+  passwordPolicy: PasswordPolicy
 }
 
 export const useAuthStore = defineStore('auth', {
@@ -53,9 +57,12 @@ export const useAuthStore = defineStore('auth', {
     providers: [],
     providerStatuses: [],
     providersLoaded: false,
-    initialized: true,
+    providersError: '',
+    initialized: false,
     setupRequired: false,
     registrationEnabled: false,
+    setupTokenRequired: false,
+    passwordPolicy: defaultPasswordPolicy,
   }),
   getters: {
     isAdmin: (state) => state.user?.role === 'admin',
@@ -84,6 +91,7 @@ export const useAuthStore = defineStore('auth', {
     },
     async fetchProviders(force = false) {
       if (this.providersLoaded && !force) return
+      this.providersError = ''
       try {
         const res = await getAuthProviders()
         this.providers = res.providers || []
@@ -91,11 +99,14 @@ export const useAuthStore = defineStore('auth', {
         this.initialized = !!res.initialized
         this.setupRequired = !!res.setupRequired
         this.registrationEnabled = !!res.registrationEnabled
-      } catch {
+        this.setupTokenRequired = !!res.setupTokenRequired
+        if (res.passwordPolicy) this.passwordPolicy = { ...defaultPasswordPolicy, ...res.passwordPolicy }
+        this.providersLoaded = true
+      } catch (e) {
         this.providers = []
         this.providerStatuses = []
-      } finally {
-        this.providersLoaded = true
+        this.providersLoaded = false
+        this.providersError = e instanceof Error ? e.message : '加载登录配置失败'
       }
     },
     async login(username: string, password: string) {

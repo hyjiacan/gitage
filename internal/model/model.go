@@ -443,8 +443,18 @@ type CatalogNode struct {
 }
 
 type DeployStatus struct {
-	State string      `json:"state"`
-	Task  *DeployTask `json:"task,omitempty"`
+	State    string      `json:"state"`
+	Task     *DeployTask `json:"task,omitempty"`
+	LastTask *DeployTask `json:"lastTask,omitempty"`
+}
+
+// PasswordPolicyResponse exposes the runtime password requirements to clients.
+type PasswordPolicyResponse struct {
+	MinLength     int  `json:"minLength"`
+	RequireUpper  bool `json:"requireUpper"`
+	RequireLower  bool `json:"requireLower"`
+	RequireDigit  bool `json:"requireDigit"`
+	RequireSymbol bool `json:"requireSymbol"`
 }
 
 type ListResponse struct {
@@ -455,19 +465,20 @@ type ListResponse struct {
 }
 
 type MetaResponse struct {
-	Name               string         `json:"name"`
-	Description        string         `json:"description"`
-	KKFileViewURL      string         `json:"kkFileViewUrl"`
-	EnableFileInfo     bool           `json:"enableFileInfo"`
-	FileInfoMode       string         `json:"fileInfoMode"`
-	Features           map[string]any `json:"features"`
-	Version            string         `json:"version"`
-	Timezone           string         `json:"timezone"`
-	AllowDownload      bool           `json:"allowDownload"`
-	AllowAnonymous     bool           `json:"allowAnonymous"`
-	MaintenanceMode    bool           `json:"maintenanceMode"`
-	MaintenanceMessage string         `json:"maintenanceMessage"`
-	Announcement       string         `json:"announcement"`
+	Name               string                 `json:"name"`
+	Description        string                 `json:"description"`
+	KKFileViewURL      string                 `json:"kkFileViewUrl"`
+	EnableFileInfo     bool                   `json:"enableFileInfo"`
+	FileInfoMode       string                 `json:"fileInfoMode"`
+	Features           map[string]any         `json:"features"`
+	Version            string                 `json:"version"`
+	Timezone           string                 `json:"timezone"`
+	AllowDownload      bool                   `json:"allowDownload"`
+	AllowAnonymous     bool                   `json:"allowAnonymous"`
+	MaintenanceMode    bool                   `json:"maintenanceMode"`
+	MaintenanceMessage string                 `json:"maintenanceMessage"`
+	Announcement       string                 `json:"announcement"`
+	PasswordPolicy     PasswordPolicyResponse `json:"passwordPolicy"`
 }
 
 // ErrorEnvelope is the JSON error body.

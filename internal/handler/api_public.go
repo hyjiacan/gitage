@@ -39,6 +39,7 @@ func (h *Handler) apiMeta(c *gin.Context) {
 	allowDownload := h.Cfg.AllowDownload()
 	allowAnonymous := h.Cfg.AllowAnonymous()
 	userFeatures := h.Cfg.UserFeaturesEnabled()
+	policy := h.Cfg.PasswordPolicy()
 	c.JSON(http.StatusOK, model.MetaResponse{
 		Name:               site.Name,
 		Description:        site.Description,
@@ -61,6 +62,13 @@ func (h *Handler) apiMeta(c *gin.Context) {
 			"maintenanceMode":      site.MaintenanceMode,
 			"registrationApproval": h.Cfg.RegistrationApprovalRequired(),
 			"deployAutoDefault":    h.Cfg.DeployAutoEnabledDefault(),
+		},
+		PasswordPolicy: model.PasswordPolicyResponse{
+			MinLength:     policy.MinLength,
+			RequireUpper:  policy.RequireUpper,
+			RequireLower:  policy.RequireLower,
+			RequireDigit:  policy.RequireDigit,
+			RequireSymbol: policy.RequireSymbol,
 		},
 		Version: h.Version,
 	})

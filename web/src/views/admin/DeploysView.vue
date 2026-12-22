@@ -3,8 +3,12 @@
     <div class="admin-view-head actions-only">
       <div class="actions-row">
         <el-switch v-model="autoRefresh" active-text="自动刷新" />
-        <el-button :loading="loading" @click="load">刷新</el-button>
+        <el-button :loading="loading" @click="load()">刷新</el-button>
       </div>
+    </div>
+
+    <div v-if="scope === 'admin' && auth.isAuditor" class="warning-alert" role="status">
+      <span>只读审计员当前仅能查看本人名下的部署任务，无法查看其他用户的任务；全量只读查看范围待管理员确认。</span>
     </div>
 
     <div class="inline-form">
@@ -21,14 +25,14 @@
       </template>
     </div>
 
-    <div v-if="error" class="error-alert">
-      <span>{{ error }}</span>
-      <el-button size="small" @click="load">重试</el-button>
+    <div v-if="error" class="error-alert" role="alert">
+      <span>加载失败：{{ error }}<template v-if="items.length > 0">（当前显示的是上次加载的数据）</template></span>
+      <el-button size="small" @click="load()">重试</el-button>
     </div>
 
-    <div v-if="loading && items.length === 0" class="loading-block">正在加载部署任务…</div>
-    <EmptyState v-else-if="items.length === 0" title="没有部署任务" description="推送代码触发 Webhook 或手动部署后会在这里出现任务记录。" />
-    <div v-else class="table-wrap">
+    <LoadingState v-if="loading && items.length === 0" text="正在加载部署任务…" :rows="5" />
+    <EmptyState v-else-if="!error && items.length === 0" title="没有部署任务" description="推送代码触发 Webhook 或手动部署后会在这里出现任务记录。" />
+    <div v-else-if="items.length > 0" class="table-wrap">
       <el-table :data="items" style="width: 100%">
         <el-table-column label="仓库 / 分支" min-width="170">
           <template #default="{ row }">
@@ -88,7 +92,7 @@
     </div>
 
     <div class="pager">
-      <el-pagination v-model:current-page="page" :page-size="pageSize" :total="total" layout="prev, pager, next, total" background @current-change="load" />
+      <el-pagination v-model:current-page="page" :page-size="pageSize" :total="total" layout="prev, pager, next, total" background @current-change="onPageChange" />
     </div>
   </div>
 </template>
@@ -102,6 +106,7 @@ import { listDeployTasks, retryDeployTask } from '@/api'
 import { errorMessage } from '@/api/client'
 import { deployProgressPercent, deployStageLabel } from '@/utils/deploy'
 import EmptyState from '@/components/EmptyState.vue'
+import LoadingState from '@/components/LoadingState.vue'
 import RelativeTime from '@/components/RelativeTime.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useMetaStore } from '@/stores/meta'
@@ -134,7 +139,7 @@ function statusLabel(s: string): string {
 }
 
 function eventLabel(e: string): string {
-  return { push: 'push', tag: 'tag', manual: '手动' }[e] || e
+  return { push: '推送', tag: '标签', manual: '手动' }[e] || e
 }
 
 async function load(silent = false) {
@@ -150,11 +155,17 @@ async function load(silent = false) {
     })
     items.value = res.items
     total.value = res.total
+    syncTimer()
   } catch (e) {
-    if (!silent) error.value = errorMessage(e)
+    error.value = errorMessage(e)
   } finally {
     loading.value = false
   }
+}
+
+function onPageChange(p: number) {
+  page.value = p
+  load()
 }
 
 function reloadFirst() {
@@ -175,11 +186,8 @@ async function retry(row: DeployTask) {
   }
 }
 
-function startTimer() {
-  if (timer !== null) return
-  timer = window.setInterval(() => {
-    if (document.visibilityState === 'visible') load(true)
-  }, 3000)
+function hasActiveTasks(): boolean {
+  return items.value.some((t) => t.status === 'queued' || t.status === 'running')
 }
 
 function stopTimer() {
@@ -189,14 +197,33 @@ function stopTimer() {
   }
 }
 
-watch(autoRefresh, (v) => (v ? startTimer() : stopTimer()))
-watch(() => props.scope, () => {
-  page.value = 1
-  statusFilter.value = ''
-  ownerFilter.value = ''
-  repoFilter.value = ''
-  load()
-})
+function syncTimer() {
+  if (!autoRefresh.value || !hasActiveTasks()) {
+    stopTimer()
+    return
+  }
+  if (timer !== null) return
+  timer = window.setInterval(() => {
+    if (document.visibilityState !== 'visible') return
+    if (!autoRefresh.value || !hasActiveTasks()) {
+      stopTimer()
+      return
+    }
+    load(true)
+  }, 3000)
+}
+
+watch(autoRefresh, () => syncTimer(), { immediate: true })
+watch(
+  () => props.scope,
+  () => {
+    page.value = 1
+    statusFilter.value = ''
+    ownerFilter.value = ''
+    repoFilter.value = ''
+    load()
+  },
+)
 
 onMounted(() => {
   meta.load().catch(() => undefined)
@@ -206,11 +233,6 @@ onBeforeUnmount(stopTimer)
 </script>
 
 <style scoped>
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 14px;
-}
 .deploy-progress {
   min-width: 0;
 }
@@ -228,6 +250,6 @@ onBeforeUnmount(stopTimer)
   -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
   color: var(--danger);
-  font-size: 12.5px;
+  font-size: 12px;
 }
 </style>

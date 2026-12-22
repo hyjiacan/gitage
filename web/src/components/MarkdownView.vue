@@ -3,8 +3,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { renderMarkdown, type MarkdownEnv, type TocItem } from '@/utils/markdown'
+import { isDarkTheme } from '@/utils/theme'
 
 const props = defineProps<{
   content: string
@@ -39,15 +40,18 @@ watch(
 )
 
 let mermaidPromise: Promise<any> | null = null
+let mermaidTheme = ''
 function loadMermaid() {
-  if (!mermaidPromise) {
+  const theme = isDarkTheme() ? 'dark' : 'neutral'
+  if (!mermaidPromise || mermaidTheme !== theme) {
+    mermaidTheme = theme
     mermaidPromise = import('mermaid').then((mod) => {
       const mermaid = mod.default
       mermaid.initialize({
         startOnLoad: false,
         securityLevel: 'strict',
-        theme: 'neutral',
-        fontFamily: 'system-ui, "Segoe UI", "Microsoft YaHei", sans-serif',
+        theme,
+        fontFamily: 'system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
       })
       return mermaid
     })
@@ -67,9 +71,19 @@ async function renderMermaid() {
   }
   let i = 0
   for (const block of blocks) {
-    const pre = block.querySelector('pre.mermaid')
-    if (!pre) continue
+    let pre = block.querySelector('pre.mermaid')
+    if (!pre) {
+      // Re-render after a theme switch using the stored original source.
+      const src = block.dataset.mermaidSrc
+      if (!src) continue
+      block.innerHTML = ''
+      pre = document.createElement('pre')
+      pre.className = 'mermaid'
+      pre.textContent = src
+      block.appendChild(pre)
+    }
     const code = pre.textContent || ''
+    block.dataset.mermaidSrc = code
     if (!code.trim()) continue
     try {
       const id = `mermaid-${Date.now()}-${i++}`
@@ -85,8 +99,17 @@ async function renderMermaid() {
   }
 }
 
+function onThemeChange() {
+  nextTick(() => renderMermaid())
+}
+
 onMounted(() => {
   emit('toc', result.value.toc)
   nextTick(() => renderMermaid())
+  window.addEventListener('gitage:theme', onThemeChange)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('gitage:theme', onThemeChange)
 })
 </script>

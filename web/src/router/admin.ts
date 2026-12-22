@@ -69,13 +69,16 @@ router.beforeEach(async (to) => {
   }
 
   // First-run setup: every route is funneled into the initialization page.
-  if (auth.setupRequired) {
+  // Only act once the state is known (providersLoaded) so a transient probe
+  // failure never misroutes an initialized site into setup.
+  if (auth.providersLoaded && auth.setupRequired) {
     if (to.path === '/manage/setup') return true
     return { path: '/manage/setup' }
   }
 
   // Setup page is permanently closed once initialization is complete.
   if (to.path === '/manage/setup') {
+    if (!auth.providersLoaded) return true
     if (!auth.loaded && hasSessionHint()) await auth.fetchMe()
     return { path: auth.user ? '/manage/profile' : '/manage/login' }
   }

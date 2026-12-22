@@ -52,6 +52,17 @@ func (h *Handler) registerAuthRoutes(g *gin.RouterGroup) {
 	g.POST("/setup/init", h.apiSetupInit)
 }
 
+func (h *Handler) passwordPolicyResponse() model.PasswordPolicyResponse {
+	policy := h.Cfg.PasswordPolicy()
+	return model.PasswordPolicyResponse{
+		MinLength:     policy.MinLength,
+		RequireUpper:  policy.RequireUpper,
+		RequireLower:  policy.RequireLower,
+		RequireDigit:  policy.RequireDigit,
+		RequireSymbol: policy.RequireSymbol,
+	}
+}
+
 func (h *Handler) apiAuthProviders(c *gin.Context) {
 	initialized, setupRequired := h.Auth.SetupState()
 	c.JSON(http.StatusOK, gin.H{
@@ -60,6 +71,8 @@ func (h *Handler) apiAuthProviders(c *gin.Context) {
 		"initialized":         initialized,
 		"setupRequired":       setupRequired,
 		"registrationEnabled": h.Auth.RegistrationEnabled(),
+		"setupTokenRequired":  h.Auth.SetupToken() != "",
+		"passwordPolicy":      h.passwordPolicyResponse(),
 	})
 }
 
@@ -69,6 +82,8 @@ func (h *Handler) apiSetupStatus(c *gin.Context) {
 		"initialized":         initialized,
 		"setupRequired":       setupRequired,
 		"registrationEnabled": h.Auth.RegistrationEnabled(),
+		"setupTokenRequired":  h.Auth.SetupToken() != "",
+		"passwordPolicy":      h.passwordPolicyResponse(),
 		"siteName":            h.Cfg.SiteSnapshot().Name,
 	})
 }
@@ -182,7 +197,11 @@ func (h *Handler) apiAuthBeginRedirect(c *gin.Context) {
 	redirectURI := h.Auth.ExternalRedirectURI(provider)
 	authURL, state, err := h.Auth.BeginExternal(provider, redirectURI)
 	if err != nil {
-		respondError(c, err)
+		msg := "外部登录启动失败，请检查登录配置或稍后重试"
+		if apiErr := model.AsAPIError(err); apiErr != nil && apiErr.Message != "" {
+			msg = apiErr.Message
+		}
+		h.oauthErrorRedirect(c, msg)
 		return
 	}
 	http.SetCookie(c.Writer, &http.Cookie{
@@ -197,24 +216,7 @@ func (h *Handler) apiAuthBeginRedirect(c *gin.Context) {
 	c.Redirect(http.StatusFound, authURL)
 }
 
-func (h *Handler) apiAuthCallback(c *gin.Context) {
-	provider := c.Param("provider")
-	state := c.Query("state")
-	code := c.Query("code")
-	cookieState, _ := c.Cookie("gitage_oauth_state")
-	if state == "" || cookieState == "" || state != cookieState {
-		respondError(c, model.ErrForbidden("登录状态校验失败，请重新登录"))
-		return
-	}
-	if code == "" {
-		respondError(c, model.ErrUnauthorized("缺少授权码"))
-		return
-	}
-	_, token, _, err := h.Auth.FinishExternal(provider, state, code, clientIP(c), c.GetHeader("User-Agent"))
-	if err != nil {
-		respondError(c, err)
-		return
-	}
+func (h *Handler) clearOAuthStateCookie(c *gin.Context) {
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     "gitage_oauth_state",
 		Value:    "",
@@ -224,6 +226,40 @@ func (h *Handler) apiAuthCallback(c *gin.Context) {
 		SameSite: http.SameSiteLaxMode,
 		Secure:   h.Cfg.CookieSecureEnabled(),
 	})
+}
+
+func (h *Handler) oauthErrorRedirect(c *gin.Context, message string) {
+	h.clearOAuthStateCookie(c)
+	msg := strings.TrimSpace(message)
+	if msg == "" {
+		msg = "外部登录失败，请重试"
+	}
+	c.Redirect(http.StatusFound, "/manage/login?error="+url.QueryEscape(msg))
+}
+
+func (h *Handler) apiAuthCallback(c *gin.Context) {
+	provider := c.Param("provider")
+	state := c.Query("state")
+	code := c.Query("code")
+	cookieState, _ := c.Cookie("gitage_oauth_state")
+	if state == "" || cookieState == "" || state != cookieState {
+		h.oauthErrorRedirect(c, "登录状态校验失败，请重新登录")
+		return
+	}
+	if code == "" {
+		h.oauthErrorRedirect(c, "缺少授权码，请重新登录")
+		return
+	}
+	_, token, _, err := h.Auth.FinishExternal(provider, state, code, clientIP(c), c.GetHeader("User-Agent"))
+	if err != nil {
+		msg := "外部登录失败，请重试"
+		if apiErr := model.AsAPIError(err); apiErr != nil && apiErr.Message != "" {
+			msg = apiErr.Message
+		}
+		h.oauthErrorRedirect(c, msg)
+		return
+	}
+	h.clearOAuthStateCookie(c)
 	h.setSessionCookie(c, token)
 	target := "/manage"
 	if r := c.Query("redirect"); r != "" && strings.HasPrefix(r, "/manage") {

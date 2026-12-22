@@ -1,19 +1,32 @@
 <template>
   <header class="app-header">
     <div class="header-inner">
-      <router-link class="brand" to="/" :title="siteName" aria-label="Gitage 首页">{{ siteName }}</router-link>
-      <button class="menu-toggle" type="button" :aria-expanded="menuOpen" aria-controls="primary-nav" @click="menuOpen = !menuOpen">
+      <router-link class="brand" to="/" :title="siteName" :aria-label="`${siteName} 首页`">{{ siteName }}</router-link>
+      <button
+        class="menu-toggle"
+        type="button"
+        :aria-expanded="menuOpen"
+        aria-controls="primary-nav"
+        :aria-label="menuOpen ? '关闭导航菜单' : '打开导航菜单'"
+        @click="menuOpen = !menuOpen"
+      >
         <span class="menu-bar"></span>
         <span class="menu-bar"></span>
         <span class="menu-bar"></span>
-        <span class="sr-only">导航菜单</span>
       </button>
       <nav id="primary-nav" class="primary-nav" :class="{ open: menuOpen }" aria-label="主导航">
         <router-link to="/" exact-active-class="active" @click="menuOpen = false">首页</router-link>
         <router-link to="/projects/" active-class="active" @click="menuOpen = false">项目</router-link>
         <router-link to="/about" active-class="active" @click="menuOpen = false">关于</router-link>
+        <div class="nav-extra">
+          <a v-if="auth.user" class="nav-manage-link" href="/manage/profile" @click="menuOpen = false">管理后台</a>
+          <a v-else class="nav-manage-link" href="/manage/login" @click="menuOpen = false">登录 / 注册</a>
+          <OnboardingGuide scope="public" button-class="nav-guide-btn" trigger-text="使用引导" />
+          <ThemeToggle labeled />
+        </div>
       </nav>
       <div class="header-right">
+        <ThemeToggle />
         <OnboardingGuide scope="public" button-class="header-guide-btn" trigger-text="使用引导" />
         <a v-if="auth.user" class="manage-link" href="/manage/profile">管理后台</a>
         <a v-else class="manage-link" href="/manage/login">登录 / 注册</a>
@@ -27,6 +40,7 @@ import { computed, ref } from 'vue'
 import { useMetaStore } from '@/stores/meta'
 import { useAuthStore } from '@/stores/auth'
 import OnboardingGuide from '@/components/OnboardingGuide.vue'
+import ThemeToggle from '@/components/ThemeToggle.vue'
 
 const menuOpen = ref(false)
 const meta = useMetaStore()
@@ -38,7 +52,7 @@ const siteName = computed(() => meta.info.name || 'Gitage')
 .app-header {
   position: sticky;
   top: 0;
-  z-index: 30;
+  z-index: var(--z-header, 30);
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
@@ -93,6 +107,9 @@ const siteName = computed(() => meta.info.name || 'Gitage')
   border-bottom-color: var(--primary);
   font-weight: 500;
 }
+.nav-extra {
+  display: none;
+}
 .header-right {
   margin-left: auto;
   display: flex;
@@ -139,21 +156,13 @@ const siteName = computed(() => meta.info.name || 'Gitage')
   height: 2px;
   background: var(--text);
 }
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-}
 @media (max-width: 767px) {
   .header-inner {
     padding: 0 16px;
-    gap: 12px;
+    gap: 10px;
   }
   .brand {
-    max-width: 45vw;
+    max-width: 40vw;
   }
   .menu-toggle {
     display: flex;
@@ -178,13 +187,28 @@ const siteName = computed(() => meta.info.name || 'Gitage')
     padding: 10px 6px;
     border-bottom: 1px solid var(--border);
     border-radius: 0;
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+  }
+  .nav-extra {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 8px;
+  }
+  .primary-nav .nav-manage-link {
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    padding: 10px 12px;
+    color: var(--text);
   }
   .header-right {
-    margin-left: 0;
+    display: none;
   }
-  .manage-link,
-  .header-right :deep(.onboarding-trigger) {
-    height: 36px;
+  .nav-extra :deep(.onboarding-trigger) {
+    min-height: 44px;
+    justify-content: center;
   }
 }
 </style>

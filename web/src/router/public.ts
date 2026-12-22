@@ -1,4 +1,6 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { useMetaStore } from '@/stores/meta'
+import { prefersReducedMotion } from '@/utils/time'
 import HomeView from '@/views/public/HomeView.vue'
 import ProjectsView from '@/views/public/ProjectsView.vue'
 import UserView from '@/views/public/UserView.vue'
@@ -25,14 +27,20 @@ const router = createRouter({
   routes,
   scrollBehavior(to, _from, savedPosition) {
     if (savedPosition) return savedPosition
-    if (to.hash) return { el: to.hash, behavior: 'smooth' }
+    if (to.hash) return { el: to.hash, behavior: prefersReducedMotion() ? 'auto' : 'smooth' }
     return { top: 0 }
   },
 })
 
 router.afterEach((to) => {
   const title = typeof to.meta.title === 'string' ? to.meta.title : ''
-  document.title = title ? `${title} · Gitage` : 'Gitage'
+  let site = 'Gitage'
+  try {
+    site = useMetaStore().siteName || 'Gitage'
+  } catch {
+    // pinia not active yet; the app shell updates the title once meta loads
+  }
+  document.title = title ? `${title} · ${site}` : site
 })
 
 export default router

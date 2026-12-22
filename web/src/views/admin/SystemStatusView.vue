@@ -7,12 +7,12 @@
       </div>
     </div>
 
-    <div v-if="healthError" class="error-alert">
+    <div v-if="healthError" class="error-alert" role="alert">
       <span>健康状态加载失败：{{ healthError }}</span>
       <el-button size="small" @click="loadHealth">重试</el-button>
     </div>
 
-    <div v-if="configError" class="error-alert">
+    <div v-if="configError" class="error-alert" role="alert">
       <span>系统信息加载失败：{{ configError }}</span>
       <el-button size="small" @click="loadConfig">重试</el-button>
     </div>
@@ -24,19 +24,19 @@
         <div class="section-head-row">
           <h2>健康状态</h2>
           <div class="actions-row">
-            <el-button v-if="auth.canWriteAdmin" size="small" type="primary" :loading="rebuilding" @click="rebuild">重建缓存与元信息索引</el-button>
+            <el-button v-if="auth.canWriteAdmin" size="small" type="primary" :loading="rebuilding" @click="rebuild">重建缓存与索引</el-button>
           </div>
         </div>
         <p class="faint health-note">进程资源随健康状态实时采样；磁盘目录大小、分维度占用与文件系统用量由服务端缓存约 60 秒。「重建缓存与元信息索引」会清空派生缓存并重新扫描已发布项目。</p>
         <table class="kv-table">
           <tr>
             <th>总体状态</th>
-            <td><span class="status-pill" :class="health.status === 'ok' ? 'status-success' : 'status-failed'"><span class="dot"></span>{{ health.status }}</span></td>
+            <td><span class="status-pill" :class="healthStatusClass"><span class="dot"></span>{{ healthStatusLabel }}</span></td>
           </tr>
           <tr><th>版本</th><td class="mono-text">{{ health.version || '—' }}</td></tr>
           <tr><th>数据库</th><td>{{ health.database?.ok ? '正常' : '异常' }} <span class="faint mono-text">{{ health.database?.path }}</span></td></tr>
           <tr><th>部署队列</th><td>运行中 {{ health.deploy?.running }} · 排队 {{ health.deploy?.queued }} · 并发上限 {{ health.deploy?.maxConcurrent }}</td></tr>
-          <tr><th>文件元信息</th><td>模式 {{ health.fileInfo?.mode }} · 已就绪索引分支 {{ health.fileInfo?.indexedBranches }}</td></tr>
+          <tr><th>文件元信息</th><td>模式 {{ fileInfoModeLabel(health.fileInfo?.mode) }} · 已就绪索引分支 {{ health.fileInfo?.indexedBranches }}</td></tr>
           <tr><th>运行时长</th><td>{{ health.uptimeSeconds ?? '—' }} 秒<span v-if="uptimeText" class="faint">（{{ uptimeText }}）</span></td></tr>
         </table>
 
@@ -76,7 +76,7 @@
           <h2>站点与服务</h2>
           <table class="kv-table">
             <tr><th>监听地址</th><td class="mono-text">{{ config.server?.host }}:{{ config.server?.port }}</td></tr>
-            <tr><th>对外地址 (PUBLIC_URL)</th><td class="mono-text">{{ config.server?.publicUrl || '未配置（Webhook 注册与外部登录回调需要配置）' }}</td></tr>
+            <tr><th>对外地址</th><td class="mono-text">{{ config.server?.publicUrl || '未配置（Webhook 注册与外部登录回调需要配置）' }}</td></tr>
           </table>
         </div>
 
@@ -85,11 +85,11 @@
           <table class="kv-table">
             <tr>
               <th>projects</th>
-              <td class="mono-text">{{ config.paths?.projectRoot }} <span class="badge" :class="config.paths?.writable?.projectRoot ? 'badge-7d' : 'badge-24h'">{{ config.paths?.writable?.projectRoot ? '可写' : '不可写' }}</span></td>
+              <td class="mono-text">{{ config.paths?.projectRoot }} <span class="badge" :class="config.paths?.writable?.projectRoot ? 'badge-success' : 'badge-danger'">{{ config.paths?.writable?.projectRoot ? '可写' : '不可写' }}</span></td>
             </tr>
             <tr>
               <th>repos（工作区）</th>
-              <td class="mono-text">{{ config.paths?.checkoutRoot }} <span class="badge" :class="config.paths?.writable?.checkoutRoot ? 'badge-7d' : 'badge-24h'">{{ config.paths?.writable?.checkoutRoot ? '可写' : '不可写' }}</span></td>
+              <td class="mono-text">{{ config.paths?.checkoutRoot }} <span class="badge" :class="config.paths?.writable?.checkoutRoot ? 'badge-success' : 'badge-danger'">{{ config.paths?.writable?.checkoutRoot ? '可写' : '不可写' }}</span></td>
             </tr>
             <tr><th>logs</th><td class="mono-text">{{ config.paths?.logDir }}</td></tr>
             <tr><th>data</th><td class="mono-text">{{ config.paths?.dataDir }}</td></tr>
@@ -103,8 +103,8 @@
             <tr>
               <th>主密钥</th>
               <td>
-                <span class="badge" :class="config.security?.masterKeyConfigured ? 'badge-7d' : 'badge-24h'">{{ config.security?.masterKeyConfigured ? '已配置' : '未配置' }}</span>
-                <span v-if="config.security?.masterKeyId" class="faint mono-text" style="margin-left: 6px">key_id={{ config.security.masterKeyId }}</span>
+                <span class="badge" :class="config.security?.masterKeyConfigured ? 'badge-success' : 'badge-warning'">{{ config.security?.masterKeyConfigured ? '已配置' : '未配置' }}</span>
+                <span v-if="config.security?.masterKeyId" class="faint mono-text key-id-text">key_id={{ config.security.masterKeyId }}</span>
               </td>
             </tr>
             <tr><th>Cookie Secure</th><td>{{ config.security?.cookieSecure ? '开启' : '关闭' }}</td></tr>
@@ -114,7 +114,7 @@
             <tr>
               <th>本地注册</th>
               <td>
-                <span class="badge" :class="config.auth?.local?.registrationEnabled ? 'badge-7d' : ''" :style="config.auth?.local?.registrationEnabled ? undefined : 'background: var(--surface-muted); color: var(--text-muted)'">
+                <span class="badge" :class="config.auth?.local?.registrationEnabled ? 'badge-success' : 'badge-muted'">
                   {{ config.auth?.local?.registrationEnabled ? '启用' : '禁用' }}
                 </span>
               </td>
@@ -135,8 +135,8 @@
             <tr><th>部署失败通知</th><td class="mono-text">{{ config.notify?.deployFailureWebhookUrl || '未配置' }}</td></tr>
             <tr><th>非管理员平台功能</th><td>{{ config.platform?.userFeaturesEnabled !== false ? '允许' : '已关闭' }}</td></tr>
             <tr><th>审计日志保留</th><td>{{ config.audit?.retentionDays === 0 ? '永久保留' : `${config.audit?.retentionDays ?? 180} 天` }}</td></tr>
-            <tr><th>时间与访问</th><td>时区 {{ config.site?.timezone || '服务器本地' }} · 下载{{ config.content?.allowDownload ? '允许' : '禁止' }} · 匿名访问{{ config.content?.allowAnonymous !== false ? '允许' : '关闭' }} · 默认可见性 {{ config.content?.defaultVisibility || 'public' }}</td></tr>
-            <tr><th>file_info.mode</th><td class="mono-text">{{ config.fileInfo?.mode }} <span class="faint">（off | lazy | indexed）</span></td></tr>
+            <tr><th>时间与访问</th><td>时区 {{ config.site?.timezone || '服务器本地' }} · 下载{{ config.content?.allowDownload ? '允许' : '禁止' }} · 匿名访问{{ config.content?.allowAnonymous !== false ? '允许' : '关闭' }} · 默认可见性 {{ visibilityLabel(config.content?.defaultVisibility) }}</td></tr>
+            <tr><th>文件元信息模式</th><td>{{ fileInfoModeLabel(config.fileInfo?.mode) }}</td></tr>
             <tr><th>首次索引范围</th><td>最近 {{ config.fileInfo?.initialScanDays }} 天 / 最多 {{ config.fileInfo?.initialScanMaxCommits }} 个提交</td></tr>
             <tr><th>日志级别 / 文件</th><td>{{ config.log?.level }} / {{ config.log?.file ? '写入文件' : '仅 stdout' }}</td></tr>
           </table>
@@ -151,7 +151,7 @@
             <el-button size="small" :loading="sessionsLoading" @click="loadSessions">刷新会话</el-button>
           </div>
         </div>
-        <div v-if="sessionsError" class="error-alert">
+        <div v-if="sessionsError" class="error-alert" role="alert">
           <span>{{ sessionsError }}</span>
           <el-button size="small" @click="loadSessions">重试</el-button>
         </div>
@@ -162,7 +162,7 @@
             <el-table-column label="用户" min-width="130">
               <template #default="{ row }">
                 <span class="mono-text">{{ row.username || row.userId }}</span>
-                <span v-if="row.current" class="badge badge-24h" style="margin-left: 6px">当前会话</span>
+                <span v-if="row.current" class="badge badge-primary current-session-badge">当前会话</span>
               </template>
             </el-table-column>
             <el-table-column label="创建时间" width="160">
@@ -205,7 +205,7 @@
               <tr v-for="(dir, idx) in diskBreakdown" :key="dir.key || dir.name || idx" :class="{ 'dim-missing': dir.exists === false }">
                 <th>
                   <span class="dim-name">{{ dir.name || '目录' }}</span>
-                  <span v-if="isCacheable(dir)" class="badge badge-24h dim-badge">缓存 · 可重建</span>
+                  <span v-if="isCacheable(dir)" class="badge badge-warning dim-badge">缓存 · 可重建</span>
                   <span v-else class="badge dim-badge" :class="dimensionBadgeClass(dir)">{{ dimensionKindLabel(dir) }}</span>
                 </th>
                 <td class="dim-size">{{ formatBytes(dir.sizeBytes ?? 0) }}</td>
@@ -349,7 +349,46 @@ function dimensionKindLabel(dir: DiskDirMetrics): string {
 }
 
 function dimensionBadgeClass(dir: DiskDirMetrics): string {
-  return dir.key === 'project_content' ? 'badge-7d' : ''
+  if (dir.key === 'project_content') return 'badge-info'
+  if (dir.key === 'logs') return 'badge-muted'
+  return 'badge-muted'
+}
+
+const healthStatusLabel = computed(() => {
+  const s = health.value?.status || ''
+  if (s === 'ok') return '正常'
+  if (s === 'degraded') return '降级'
+  if (s === 'error' || s === 'fail' || s === 'failed') return '异常'
+  return s || '—'
+})
+
+const healthStatusClass = computed(() => {
+  const s = health.value?.status || ''
+  if (s === 'ok') return 'status-success'
+  if (s === 'degraded') return 'status-degraded'
+  return 'status-failed'
+})
+
+function fileInfoModeLabel(mode: unknown): string {
+  if (mode === 'off') return '关闭'
+  if (mode === 'lazy') return '按需读取'
+  if (mode === 'indexed') return '预索引'
+  return mode ? String(mode) : '—'
+}
+
+function visibilityLabel(v: unknown): string {
+  switch (v) {
+    case 'public':
+      return '公开'
+    case 'logged_in':
+      return '任意登录用户'
+    case 'restricted':
+      return '指定用户'
+    case 'admin_only':
+      return '仅管理员'
+    default:
+      return v ? String(v) : '公开'
+  }
 }
 
 function toNumber(v: unknown): number | null {
@@ -443,6 +482,15 @@ async function refreshAll() {
 }
 
 async function rebuild() {
+  try {
+    await ElMessageBox.confirm(
+      '重建缓存与元信息索引会清空派生缓存并重新扫描全部已发布项目的目录与文件元信息，期间系统状态可能短暂变化。已发布内容本身不会被修改。确认继续？',
+      '重建缓存与索引',
+      { type: 'warning', confirmButtonText: '确认重建', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
   rebuilding.value = true
   try {
     const res = await adminRebuildCache()
@@ -488,7 +536,7 @@ onMounted(refreshAll)
   margin-top: 16px;
 }
 .health-sub h3 {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   margin: 0 0 8px;
   color: var(--text);
@@ -513,7 +561,7 @@ onMounted(refreshAll)
   color: var(--text-muted);
 }
 .metric-value {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   font-family: var(--font-mono);
   overflow-wrap: anywhere;
@@ -529,7 +577,7 @@ onMounted(refreshAll)
   gap: 2px;
 }
 .total-label {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 .total-value {
@@ -594,7 +642,13 @@ onMounted(refreshAll)
   display: flex;
   flex-wrap: wrap;
   gap: 4px 18px;
-  font-size: 12.5px;
+  font-size: 12px;
+}
+.key-id-text {
+  margin-left: 6px;
+}
+.current-session-badge {
+  margin-left: 6px;
 }
 .fs-card {
   border: 1px solid var(--border);
@@ -618,7 +672,7 @@ onMounted(refreshAll)
   display: flex;
   flex-wrap: wrap;
   gap: 4px 12px;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--text-muted);
   margin-bottom: 8px;
 }

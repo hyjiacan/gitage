@@ -120,13 +120,13 @@ func (s *Store) CountAdmins() (int, error) {
 
 // ListUsers lists users optionally filtered by keyword, with pagination.
 func (s *Store) ListUsers(q string, offset, limit int) ([]model.User, int, error) {
-	return s.ListUsersFiltered(q, "", offset, limit)
+	return s.ListUsersFiltered(q, "", "", offset, limit)
 }
 
-// ListUsersFiltered lists users with optional keyword and status filters.
-// status may be "" (all), "pending" (awaiting approval), "enabled", "disabled",
-// "untrusted" or "trusted".
-func (s *Store) ListUsersFiltered(q, status string, offset, limit int) ([]model.User, int, error) {
+// ListUsersFiltered lists users with optional keyword, status and trusted filters.
+// status may be "" (all), "pending" (awaiting approval), "enabled", "disabled";
+// trusted may be "" (all), "trusted" or "untrusted".
+func (s *Store) ListUsersFiltered(q, status, trusted string, offset, limit int) ([]model.User, int, error) {
 	conds := []string{}
 	args := []any{}
 	if strings.TrimSpace(q) != "" {
@@ -145,6 +145,12 @@ func (s *Store) ListUsersFiltered(q, status string, offset, limit int) ([]model.
 		conds = append(conds, `trusted = 0`)
 	case "trusted":
 		conds = append(conds, `trusted = 1`)
+	}
+	switch strings.TrimSpace(trusted) {
+	case "trusted":
+		conds = append(conds, `trusted = 1`)
+	case "untrusted":
+		conds = append(conds, `trusted = 0`)
 	}
 	where := ""
 	if len(conds) > 0 {

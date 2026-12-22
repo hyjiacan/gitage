@@ -1,6 +1,21 @@
 import { ref } from 'vue'
 
 const configuredTimeZone = ref('')
+const nowTick = ref(Date.now())
+let ticker: number | null = null
+
+function ensureTicker() {
+  if (ticker !== null || typeof window === 'undefined') return
+  ticker = window.setInterval(() => {
+    nowTick.value = Date.now()
+  }, 30000)
+}
+
+/** Reactive current timestamp used by relative time helpers so labels stay fresh. */
+export function currentTime(): number {
+  ensureTicker()
+  return nowTick.value || Date.now()
+}
 
 /** Sets the site-wide IANA timezone used for absolute time formatting ("" = browser local). */
 export function setConfiguredTimeZone(tz: string) {
@@ -79,7 +94,7 @@ function dateParts(d: Date): DateParts {
 export function relativeTime(value?: string | null): string {
   const d = parseDate(value)
   if (!d) return '—'
-  const now = Date.now()
+  const now = currentTime()
   const diff = Math.max(0, now - d.getTime())
   const sec = Math.floor(diff / 1000)
   if (sec < 60) return '刚刚'
@@ -107,7 +122,8 @@ export function absoluteTime(value?: string | null): string {
 export function isWithinHours(value: string | undefined | null, hours: number): boolean {
   const d = parseDate(value)
   if (!d) return false
-  return Date.now() - d.getTime() <= hours * 3600 * 1000 && d.getTime() <= Date.now() + 5 * 60 * 1000
+  const now = currentTime()
+  return now - d.getTime() <= hours * 3600 * 1000 && d.getTime() <= now + 5 * 60 * 1000
 }
 
 export type UpdateLevel = '24h' | '7d' | null
@@ -119,9 +135,17 @@ export function updateLevel(value: string | undefined | null): UpdateLevel {
 }
 
 export function formatSize(bytes: number): string {
-  if (!bytes || bytes < 0) return '—'
+  if (bytes === null || bytes === undefined || Number.isNaN(bytes) || bytes < 0) return '—'
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`
   return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`
+}
+
+export function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+export function scrollBehaviorSmooth(): ScrollBehavior {
+  return prefersReducedMotion() ? 'auto' : 'smooth'
 }

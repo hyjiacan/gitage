@@ -2,33 +2,35 @@
   <div class="branch-page">
     <DeployBanner :status="deployStatus" />
 
-    <div v-if="error || forbidden || unauthorized" class="page-container">
+    <div v-if="notFound || error || forbidden || unauthorized" class="page-container">
       <div v-if="notFound" class="not-found-block">
-        <EmptyState title="项目或分支不存在" description="该仓库分支尚未部署，或地址中的 owner/repo/分支名有误。">
+        <EmptyState title="项目或分支不存在" description="该仓库分支尚未部署，或地址中的 owner/repo/分支名有误。" :heading-level="2">
           <router-link to="/projects/">返回项目列表</router-link>
         </EmptyState>
       </div>
       <div v-else-if="forbidden" class="not-found-block">
-        <EmptyState title="无权访问该仓库" description="该仓库分支可能为私有、仅限登录用户或仅限授权用户访问。如需访问请联系仓库所有者或管理员授权。">
+        <EmptyState title="无权访问该仓库" description="该仓库分支可能为私有、仅限登录用户或仅限授权用户访问。如需访问请联系仓库所有者或管理员授权。" :heading-level="2">
           <a href="/manage/login">切换到有权限的账号登录</a>
         </EmptyState>
       </div>
       <div v-else-if="unauthorized" class="not-found-block">
-        <EmptyState title="请先登录后访问内容" description="站点当前要求登录后才能查看已发布的内容。">
+        <EmptyState title="请先登录后访问内容" description="站点当前要求登录后才能查看已发布的内容。" :heading-level="2">
           <a href="/manage/login">前往登录</a>
         </EmptyState>
       </div>
-      <div v-else class="error-alert">
+      <div v-else class="error-alert" role="alert">
         <span>加载失败：{{ error }}</span>
         <el-button size="small" @click="load">重试</el-button>
       </div>
     </div>
 
-    <div v-else-if="loading && !overview && !error && !forbidden && !unauthorized" class="loading-block">正在加载项目…</div>
+    <div v-else-if="loading && !overview" class="page-container">
+      <LoadingState text="正在加载项目…" :rows="5" />
+    </div>
 
-    <template v-if="overview">
+    <template v-if="overview && !notFound && !forbidden && !unauthorized">
       <!-- Branch header -->
-      <div class="branch-bar">
+      <div ref="branchBarEl" class="branch-bar">
         <div class="branch-bar-inner">
           <div class="branch-ident">
             <router-link class="repo-name" :to="`/projects/${encodeURIComponent(owner)}`" :title="owner">{{ owner }}</router-link>
@@ -51,29 +53,41 @@
         </div>
       </div>
 
-      <div v-if="loading" class="loading-block">正在加载内容…</div>
+      <div v-if="loading && overview" class="page-container"><LoadingState text="正在加载内容…" :rows="4" /></div>
 
       <!-- Document/explorer all file previews keep the catalog sidebar -->
       <div v-else-if="mode === 'file'" class="doc-layout" :class="{ 'no-toc': toc.length === 0 }">
-        <aside class="catalog-pane" :class="{ open: catalogOpen }" aria-label="文档目录">
+        <div v-if="catalogOpen" class="pane-backdrop" aria-hidden="true" @click="closeCatalog()"></div>
+        <aside
+          id="catalog-pane"
+          ref="catalogEl"
+          class="catalog-pane"
+          :class="{ open: catalogOpen }"
+          aria-label="文档目录"
+          @keydown="onCatalogKeydown"
+        >
           <div class="pane-head">
             <span>文档目录</span>
-            <button type="button" class="pane-close" @click="catalogOpen = false">关闭</button>
+            <button ref="catalogCloseEl" type="button" class="pane-close" @click="closeCatalog()">关闭</button>
           </div>
           <FileSearch class="pane-search" :owner="owner" :repo="repo" :branch-key="branchKey" @select="onCatalogSelect" />
           <div v-if="catalogLoading" class="faint pane-empty">目录加载中…</div>
+          <div v-else-if="catalogError" class="error-alert catalog-error" role="alert">
+            <span>目录加载失败：{{ catalogError }}</span>
+            <el-button size="small" @click="loadCatalog">重试</el-button>
+          </div>
           <div v-else-if="catalog.length === 0" class="faint pane-empty">目录为空</div>
           <nav v-else class="catalog-scroll" aria-label="文档目录树">
             <CatalogTree :items="catalog" :current-path="currentPath" @select="onCatalogSelect" />
           </nav>
         </aside>
         <div class="mobile-pane-bar">
-          <el-button size="small" @click="catalogOpen = true">文档目录</el-button>
+          <el-button ref="catalogToggleEl" size="small" :aria-expanded="catalogOpen" aria-controls="catalog-pane" @click="openCatalog">文档目录</el-button>
           <span class="mono-text faint">{{ currentPath }}</span>
         </div>
 
-        <main class="doc-main" :class="{ expanded }">
-          <div class="doc-file-head">
+        <main ref="docMainEl" class="doc-main" :class="{ expanded }">
+          <div ref="docHeadEl" class="doc-file-head">
             <div class="doc-file-title">
               <h1 class="page-title" :title="file?.name || currentPath">{{ file?.name || currentPath }}</h1>
               <div class="doc-file-sub faint">
@@ -88,8 +102,8 @@
             </div>
             <div class="doc-file-actions">
               <router-link v-if="!docLayout" class="el-button el-button--small" :to="parentDirLink">返回目录</router-link>
-              <a v-if="currentEditUrl" class="el-button el-button--small" :href="currentEditUrl" target="_blank" rel="noopener noreferrer">在 Git 平台编辑</a>
-              <a v-if="allowDownload" class="el-button el-button--small" :href="currentDownloadUrl">下载</a>
+              <a v-if="currentEditUrl && !fileNotFound" class="el-button el-button--small" :href="currentEditUrl" target="_blank" rel="noopener noreferrer">在 Git 平台编辑</a>
+              <a v-if="allowDownload && !fileNotFound" class="el-button el-button--small" :href="currentDownloadUrl">下载</a>
               <el-button
                 size="small"
                 :aria-pressed="expanded"
@@ -100,10 +114,30 @@
               </el-button>
             </div>
           </div>
-          <div v-if="fileError" class="error-alert">
+          <details v-if="toc.length > 0" ref="tocDetailsEl" class="toc-mobile">
+            <summary>本页目录（{{ toc.length }}）</summary>
+            <ul class="toc-list">
+              <li v-for="item in toc" :key="item.id" :class="`toc-level-${item.level}`">
+                <a :href="`#${item.id}`" @click.prevent="scrollToHeading(item.id, true)">{{ item.text }}</a>
+              </li>
+            </ul>
+          </details>
+          <div v-if="fileError" class="error-alert" role="alert">
             <span>文件加载失败：{{ fileError }}</span>
-            <el-button size="small" @click="load">重试</el-button>
+            <el-button size="small" @click="retryFile">重试</el-button>
           </div>
+          <EmptyState
+            v-else-if="fileNotFound"
+            title="文件不存在"
+            :description="`路径 ${currentPath} 在当前分支中不存在，可能已重命名或删除。`"
+            :heading-level="2"
+          >
+            <div class="missing-actions">
+              <router-link class="el-button el-button--small" :to="parentDirLink">返回上级目录</router-link>
+              <router-link class="el-button el-button--small" :to="publicProjectPath(owner, repo, branchKey)">返回文档首页</router-link>
+              <el-button size="small" @click="retryFile">重试</el-button>
+            </div>
+          </EmptyState>
           <FilePreview
             v-else-if="file"
             :file="file"
@@ -115,17 +149,13 @@
             :allow-download="allowDownload"
             @toc="onToc"
           />
-          <nav v-if="toc.length > 0" class="toc-mobile" aria-label="本页目录">
-            <span class="faint">本页目录：</span>
-            <a v-for="item in toc" :key="item.id" :href="`#${item.id}`" @click.prevent="scrollToHeading(item.id)">{{ item.text }}</a>
-          </nav>
         </main>
 
         <aside v-if="toc.length > 0" class="toc-pane" aria-label="本页目录">
           <div class="toc-title">本页目录</div>
           <ul class="toc-list">
             <li v-for="item in toc" :key="item.id" :class="`toc-level-${item.level}`">
-              <a :href="`#${item.id}`" @click.prevent="scrollToHeading(item.id)">{{ item.text }}</a>
+              <a :href="`#${item.id}`" @click.prevent="scrollToHeading(item.id, true)">{{ item.text }}</a>
             </li>
           </ul>
         </aside>
@@ -158,18 +188,32 @@
             </el-button>
           </div>
         </div>
-        <div v-if="treeError" class="error-alert">
+        <div v-if="treeError" class="error-alert" role="alert">
           <span>目录加载失败：{{ treeError }}</span>
-          <el-button size="small" @click="load">重试</el-button>
+          <el-button size="small" @click="retryExplorer">重试</el-button>
         </div>
+        <EmptyState
+          v-else-if="treeNotFound"
+          title="目录不存在"
+          :description="`目录 ${currentPath || '/'} 在当前分支中不存在，可能已重命名或删除。`"
+          :heading-level="2"
+        >
+          <div class="missing-actions">
+            <router-link class="el-button el-button--small" :to="parentDirLink">返回上级目录</router-link>
+            <router-link class="el-button el-button--small" :to="publicProjectPath(owner, repo, branchKey) + '?view=dir'">返回根目录</router-link>
+            <el-button size="small" @click="retryExplorer">重试</el-button>
+          </div>
+        </EmptyState>
         <ExplorerTable
           v-else
           :items="treeItems"
           :loading="treeLoading"
           :allow-download="allowDownload"
+          :meta-state="metaState"
           @open="openNode"
           @download="downloadNode"
           @meta-needed="onMetaNeeded"
+          @meta-retry="retryMeta"
         />
       </div>
 
@@ -182,7 +226,9 @@
 
     <el-drawer v-model="recentDrawer" title="最近更新" size="min(880px, 92vw)" direction="rtl">
       <div v-if="recentLoading" class="loading-block">正在加载最近更新…</div>
-      <EmptyState v-else-if="recentError" title="加载失败" :description="recentError" />
+      <EmptyState v-else-if="recentError" title="加载失败" :description="recentError">
+        <el-button size="small" @click="openRecent">重试</el-button>
+      </EmptyState>
       <EmptyState v-else-if="recentItems.length === 0" title="暂无更新记录" description="当前文件元信息模式未启用，或该分支暂无可用提交记录。" />
       <ul v-else class="recent-list">
         <li v-for="item in recentItems" :key="item.path" class="recent-item">
@@ -211,8 +257,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import type {
   BranchOverview,
   CatalogNode,
@@ -226,6 +273,7 @@ import type {
 import { ApiClientError, errorMessage } from '@/api/client'
 import { getCatalog, getDeployStatus, getFileMeta, getMeta, getOverview, getRecentUpdates, getTree, listBindings, readFile } from '@/api'
 import { buildRawUrl, encodePath, extname, publicProjectPath } from '@/utils/path'
+import { scrollBehaviorSmooth } from '@/utils/time'
 import { hasSessionHint, useAuthStore } from '@/stores/auth'
 import type { Binding } from '@/types'
 import VisibilityDialog from '@/components/VisibilityDialog.vue'
@@ -234,8 +282,9 @@ import DeployBanner from '@/components/DeployBanner.vue'
 import RelativeTime from '@/components/RelativeTime.vue'
 import UpdateBadge from '@/components/UpdateBadge.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import LoadingState from '@/components/LoadingState.vue'
 import CatalogTree from '@/components/CatalogTree.vue'
-import ExplorerTable from '@/components/ExplorerTable.vue'
+import ExplorerTable, { type MetaAvailability } from '@/components/ExplorerTable.vue'
 import FilePreview from '@/components/FilePreview.vue'
 import FileSearch from '@/components/FileSearch.vue'
 
@@ -273,21 +322,47 @@ const visibilityOpen = ref(false)
 
 const file = ref<FileContentResponse | null>(null)
 const fileError = ref('')
+const fileNotFound = ref(false)
 const toc = ref<TocItem[]>([])
 const catalog = ref<CatalogNode[]>([])
 const catalogLoading = ref(false)
+const catalogError = ref('')
 const catalogOpen = ref(false)
 const expanded = ref(false)
+const metaLoadFailed = ref(false)
+
+const branchBarEl = ref<HTMLElement | null>(null)
+const docMainEl = ref<HTMLElement | null>(null)
+const docHeadEl = ref<HTMLElement | null>(null)
+const catalogEl = ref<HTMLElement | null>(null)
+const catalogCloseEl = ref<HTMLButtonElement | null>(null)
+const catalogToggleEl = ref<any>(null)
+const tocDetailsEl = ref<HTMLDetailsElement | null>(null)
 
 const treeItems = ref<TreeNode[]>([])
 const treeLoading = ref(false)
 const treeError = ref('')
+const treeNotFound = ref(false)
+const treeMetaLoading = ref(false)
+const treeMetaError = ref('')
 const requestedMeta = new Set<string>()
+
+const metaState = computed<MetaAvailability>(() => {
+  if (!metaInfo.value) return metaLoadFailed.value ? 'error' : 'loading'
+  if (metaInfo.value.fileInfoMode === 'off') return 'off'
+  if (treeMetaError.value) return 'error'
+  if (treeMetaLoading.value) return 'loading'
+  return 'ready'
+})
 
 const deployStatus = ref<DeployStatus>({ state: 'idle' })
 let pollTimer: number | null = null
+const ACTIVE_POLL_MS = 3000
+const IDLE_POLL_MS = 15000
+let pollDelay = IDLE_POLL_MS
 let lastDeployState: string = 'idle'
 let activeBranchIdent = ''
+let catalogTrigger: HTMLElement | null = null
 
 function branchIdent(): string {
   return `${owner.value}||${repo.value}||${branchKey.value}`
@@ -374,10 +449,18 @@ function routeRel(): string {
 function clearFileState() {
   file.value = null
   fileError.value = ''
+  fileNotFound.value = false
   toc.value = []
+  catalog.value = []
+  catalogError.value = ''
   treeItems.value = []
   treeError.value = ''
+  treeNotFound.value = false
+  treeMetaLoading.value = false
+  treeMetaError.value = ''
   requestedMeta.clear()
+  currentPath.value = ''
+  mode.value = 'doc'
 }
 
 async function load() {
@@ -389,42 +472,23 @@ async function load() {
   unauthorized.value = false
   expanded.value = false
   catalogOpen.value = false
+  overview.value = null
   clearFileState()
   try {
     if (!metaInfo.value) {
-      metaInfo.value = await getMeta().catch(() => null)
+      metaLoadFailed.value = false
+      try {
+        metaInfo.value = await getMeta()
+      } catch {
+        metaInfo.value = null
+        metaLoadFailed.value = true
+      }
     }
     const ov = await getOverview(owner.value, repo.value, branchKey.value)
     overview.value = ov
     pollDeploy().catch(() => undefined)
     startPolling()
-    const rel = routeRel()
-    if (!rel) {
-      if (route.query.view !== 'dir' && ov.pageConfig.hasIndex && ov.pageConfig.index) {
-        await loadFile(ov.pageConfig.index)
-      } else {
-        await loadExplorer('')
-      }
-      return
-    }
-    if (rel.endsWith('/')) {
-      await loadExplorer(rel.replace(/\/+$/, ''))
-      return
-    }
-    if (extname(rel)) {
-      await loadFile(rel)
-      return
-    }
-    // Ambiguous path: try directory first, then file without extension.
-    try {
-      await loadExplorer(rel)
-    } catch (e) {
-      if (e instanceof ApiClientError && e.status === 404) {
-        await loadFile(rel)
-      } else {
-        throw e
-      }
-    }
+    await loadRouteContent(ov)
   } catch (e) {
     if (e instanceof ApiClientError && e.status === 404) {
       notFound.value = true
@@ -440,6 +504,37 @@ async function load() {
     }
   } finally {
     loading.value = false
+    nextTick(() => measureOffsets())
+  }
+}
+
+async function loadRouteContent(ov: BranchOverview) {
+  const rel = routeRel()
+  if (!rel) {
+    if (route.query.view !== 'dir' && ov.pageConfig.hasIndex && ov.pageConfig.index) {
+      await loadFile(ov.pageConfig.index)
+    } else {
+      await loadExplorer('', false)
+    }
+    return
+  }
+  if (rel.endsWith('/')) {
+    await loadExplorer(rel.replace(/\/+$/, ''), false)
+    return
+  }
+  if (extname(rel)) {
+    await loadFile(rel)
+    return
+  }
+  // Ambiguous path: try directory first, then file without extension.
+  try {
+    await loadExplorer(rel, true)
+  } catch (e) {
+    if (e instanceof ApiClientError && e.status === 404) {
+      await loadFile(rel)
+    } else {
+      throw e
+    }
   }
 }
 
@@ -460,11 +555,13 @@ async function loadManageableBinding() {
 
 async function loadCatalog() {
   catalogLoading.value = true
+  catalogError.value = ''
   try {
     const res = await getCatalog(owner.value, repo.value, branchKey.value)
     catalog.value = res.items
-  } catch {
+  } catch (e) {
     catalog.value = []
+    catalogError.value = errorMessage(e)
   } finally {
     catalogLoading.value = false
   }
@@ -473,15 +570,24 @@ async function loadCatalog() {
 async function loadFile(rel: string) {
   currentPath.value = rel
   mode.value = 'file'
+  file.value = null
+  fileError.value = ''
+  fileNotFound.value = false
+  toc.value = []
   try {
     const res = await readFile(owner.value, repo.value, branchKey.value, rel)
     file.value = res
-    toc.value = []
     // Every preview type keeps the catalog sidebar so users can browse files.
     await loadCatalog()
+    nextTick(() => {
+      measureOffsets()
+      scrollToInitialHash()
+    })
   } catch (e) {
     if (e instanceof ApiClientError && e.status === 404) {
-      throw e
+      fileNotFound.value = true
+      await loadCatalog()
+      return
     }
     if (e instanceof ApiClientError && e.status === 403) {
       forbidden.value = true
@@ -497,20 +603,39 @@ async function loadFile(rel: string) {
   }
 }
 
-async function loadExplorer(dir: string) {
+async function retryFile() {
+  if (!currentPath.value) {
+    await load()
+    return
+  }
+  loading.value = true
+  try {
+    await loadFile(currentPath.value)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadExplorer(dir: string, allowNotFound: boolean) {
   currentPath.value = dir
   mode.value = 'explorer'
   treeLoading.value = true
+  treeError.value = ''
+  treeNotFound.value = false
+  treeMetaError.value = ''
   requestedMeta.clear()
   try {
     const res = await getTree(owner.value, repo.value, branchKey.value, dir)
     treeItems.value = res.items
+    nextTick(() => measureOffsets())
     // Auto-load metadata for visible rows in batches.
     onMetaNeeded(res.items.filter((i) => i.type === 'file' && !i.meta?.date).map((i) => i.path))
   } catch (e) {
+    treeItems.value = []
     if (e instanceof ApiClientError && e.status === 404) {
-      // Directory does not exist; let caller decide.
-      throw e
+      if (allowNotFound) throw e
+      treeNotFound.value = true
+      return
     }
     if (e instanceof ApiClientError && e.status === 403) {
       forbidden.value = true
@@ -528,27 +653,52 @@ async function loadExplorer(dir: string) {
   }
 }
 
+async function retryExplorer() {
+  loading.value = true
+  try {
+    await loadExplorer(currentPath.value, false)
+  } finally {
+    loading.value = false
+  }
+}
+
 async function onMetaNeeded(paths: string[]) {
   if (!overview.value || !metaInfo.value || metaInfo.value.fileInfoMode === 'off') return
   const missing = paths.filter((p) => p && !requestedMeta.has(p))
   if (missing.length === 0) return
   for (const p of missing) requestedMeta.add(p)
+  treeMetaLoading.value = true
+  treeMetaError.value = ''
   const chunks: string[][] = []
   for (let i = 0; i < missing.length; i += 50) chunks.push(missing.slice(i, i + 50))
   const merged: Record<string, FileMeta> = {}
+  let failures = 0
   for (const chunk of chunks) {
     try {
       const res = await getFileMeta(owner.value, repo.value, branchKey.value, chunk)
       for (const item of res.items) merged[item.path] = item.meta
     } catch {
-      // Silent failure: rows keep em-dash placeholders.
+      failures++
+      for (const p of chunk) requestedMeta.delete(p)
     }
+  }
+  treeMetaLoading.value = false
+  if (failures > 0 && Object.keys(merged).length === 0) {
+    treeMetaError.value = '文件元信息加载失败'
+    return
   }
   if (Object.keys(merged).length === 0) return
   treeItems.value = treeItems.value.map((item) => {
     if (item.type === 'file' && merged[item.path]) return { ...item, meta: merged[item.path] }
     return item
   })
+}
+
+function retryMeta() {
+  treeMetaError.value = ''
+  const missing = treeItems.value.filter((i) => i.type === 'file' && !i.meta?.date).map((i) => i.path)
+  for (const p of missing) requestedMeta.delete(p)
+  onMetaNeeded(missing)
 }
 
 function openNode(node: TreeNode) {
@@ -566,27 +716,121 @@ function downloadNode(node: TreeNode) {
 }
 
 function onCatalogSelect(path: string) {
-  catalogOpen.value = false
+  closeCatalog(false)
   router.push(publicProjectPath(owner.value, repo.value, branchKey.value, path))
+}
+
+function catalogFocusable(): HTMLElement[] {
+  const root = catalogEl.value
+  if (!root) return []
+  return Array.from(
+    root.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'),
+  ).filter((el) => el.offsetParent !== null || el === document.activeElement)
+}
+
+function openCatalog() {
+  catalogTrigger = (catalogToggleEl.value?.$el as HTMLElement | undefined) || null
+  catalogOpen.value = true
+  nextTick(() => {
+    const focusables = catalogFocusable()
+    ;(focusables[0] || catalogCloseEl.value || catalogEl.value)?.focus()
+  })
+}
+
+function closeCatalog(restoreFocus = true) {
+  if (!catalogOpen.value) return
+  catalogOpen.value = false
+  if (restoreFocus && catalogTrigger) {
+    const trigger = catalogTrigger
+    catalogTrigger = null
+    nextTick(() => trigger.focus())
+  } else {
+    catalogTrigger = null
+  }
+}
+
+function onCatalogKeydown(e: KeyboardEvent) {
+  if (!catalogOpen.value) return
+  if (e.key === 'Escape') {
+    e.stopPropagation()
+    closeCatalog()
+    return
+  }
+  if (e.key !== 'Tab') return
+  const focusables = catalogFocusable()
+  if (focusables.length === 0) {
+    e.preventDefault()
+    return
+  }
+  const first = focusables[0]
+  const last = focusables[focusables.length - 1]
+  const active = document.activeElement as HTMLElement | null
+  if (e.shiftKey) {
+    if (active === first || !catalogEl.value?.contains(active)) {
+      e.preventDefault()
+      last.focus()
+    }
+  } else if (active === last) {
+    e.preventDefault()
+    first.focus()
+  }
+}
+
+function measureOffsets() {
+  if (typeof document === 'undefined') return
+  const root = document.documentElement
+  const barH = branchBarEl.value?.offsetHeight
+  if (barH && barH > 0) root.style.setProperty('--branch-bar-height', `${barH}px`)
+  const headH = docHeadEl.value?.offsetHeight
+  if (headH && headH > 0) root.style.setProperty('--expanded-head-height', `${headH}px`)
+}
+
+function onResize() {
+  measureOffsets()
 }
 
 function toggleExpanded() {
   expanded.value = !expanded.value
+  nextTick(() => measureOffsets())
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && expanded.value) {
+  if (e.key !== 'Escape') return
+  if (catalogOpen.value) {
+    closeCatalog()
+    return
+  }
+  if (expanded.value) {
     expanded.value = false
   }
 }
 
 function onToc(items: TocItem[]) {
   toc.value = items
+  nextTick(() => measureOffsets())
 }
 
-function scrollToHeading(id: string) {
+function scrollToHeading(id: string, updateHash = false) {
   const el = document.getElementById(id)
-  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  if (!el) return
+  el.scrollIntoView({ behavior: scrollBehaviorSmooth(), block: 'start' })
+  if (updateHash && typeof history !== 'undefined') {
+    const base = `${window.location.pathname}${window.location.search}`
+    history.replaceState(history.state, '', `${base}#${id}`)
+  }
+  if (tocDetailsEl.value) tocDetailsEl.value.open = false
+}
+
+function scrollToInitialHash() {
+  const hash = typeof window !== 'undefined' ? window.location.hash : ''
+  if (!hash || hash.length < 2) return
+  let id = hash.slice(1)
+  try {
+    id = decodeURIComponent(id)
+  } catch {
+    // keep raw
+  }
+  if (id) scrollToHeading(id, false)
 }
 
 async function openRecent() {
@@ -618,7 +862,16 @@ async function pollDeploy() {
     const prev = lastDeployState
     deployStatus.value = st
     lastDeployState = st.state
+    pollDelay = st.state === 'idle' ? IDLE_POLL_MS : ACTIVE_POLL_MS
     if ((prev === 'queued' || prev === 'running') && st.state === 'idle') {
+      const last = st.lastTask
+      if (last && last.status === 'success') {
+        ElMessage.success(`部署完成（任务 ${last.id.slice(-8)}）`)
+      } else if (last && last.status === 'failed') {
+        ElMessage.error(`部署失败（任务 ${last.id.slice(-8)}）：${last.error || '请查看部署任务详情'}`)
+      } else {
+        ElMessage.info('部署任务已结束')
+      }
       // Deployment finished: refresh content.
       load()
     }
@@ -629,20 +882,28 @@ async function pollDeploy() {
 
 function startPolling() {
   if (pollTimer !== null) return
-  pollTimer = window.setInterval(() => {
+  const tick = () => {
+    pollTimer = null
     if (document.visibilityState === 'visible') pollDeploy()
-  }, 5000)
+    schedulePoll()
+  }
+  const schedulePoll = () => {
+    if (pollTimer !== null) return
+    pollTimer = window.setTimeout(tick, pollDelay)
+  }
+  schedulePoll()
 }
 
 function stopPolling() {
   if (pollTimer !== null) {
-    window.clearInterval(pollTimer)
+    window.clearTimeout(pollTimer)
     pollTimer = null
   }
 }
 
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
+  window.addEventListener('resize', onResize)
   load()
   loadManageableBinding()
 })
@@ -650,11 +911,14 @@ onMounted(() => {
 onBeforeUnmount(() => {
   stopPolling()
   window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('resize', onResize)
   document.body.style.overflow = ''
+  document.documentElement.style.removeProperty('--branch-bar-height')
+  document.documentElement.style.removeProperty('--expanded-head-height')
 })
 
-watch(expanded, (active) => {
-  document.body.style.overflow = active ? 'hidden' : ''
+watch([expanded, catalogOpen], ([exp, cat]) => {
+  document.body.style.overflow = exp || cat ? 'hidden' : ''
 })
 
 watch(
@@ -675,7 +939,7 @@ watch(
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   position: sticky;
-  top: 52px;
+  top: var(--header-height, 52px);
   z-index: 20;
 }
 .branch-bar-inner {
@@ -693,7 +957,7 @@ watch(
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  font-size: 13.5px;
+  font-size: 13px;
   min-width: 0;
   max-width: 100%;
 }
@@ -723,7 +987,7 @@ watch(
   white-space: nowrap;
 }
 .external-link {
-  font-size: 12.5px;
+  font-size: 12px;
   margin-left: 4px;
 }
 .branch-meta {
@@ -731,7 +995,7 @@ watch(
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 .commit-msg {
   max-width: min(320px, 60vw);
@@ -769,18 +1033,31 @@ watch(
   grid-template-columns: 320px minmax(0, 1fr);
 }
 .doc-main :deep(.markdown-body) {
-  max-width: none;
+  max-width: min(78ch, 100%);
   width: 100%;
 }
 .catalog-pane {
   position: sticky;
-  top: 112px;
-  max-height: calc(100vh - 132px);
+  top: calc(var(--header-height, 52px) + var(--branch-bar-height, 52px) + 12px);
+  max-height: calc(100vh - var(--header-height, 52px) - var(--branch-bar-height, 52px) - 32px);
   overflow: auto;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 10px;
+}
+.pane-backdrop {
+  display: none;
+}
+.catalog-error {
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+.missing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
 }
 .pane-head {
   display: flex;
@@ -825,11 +1102,19 @@ watch(
 .doc-main.expanded {
   position: fixed;
   inset: 0;
-  z-index: 100;
+  z-index: var(--z-expanded, 100);
   overflow: auto;
   background: var(--surface);
   max-width: none;
   padding: 0 24px 28px;
+}
+.doc-main.expanded :deep(.markdown-body h1),
+.doc-main.expanded :deep(.markdown-body h2),
+.doc-main.expanded :deep(.markdown-body h3),
+.doc-main.expanded :deep(.markdown-body h4),
+.doc-main.expanded :deep(.markdown-body h5),
+.doc-main.expanded :deep(.markdown-body h6) {
+  scroll-margin-top: calc(var(--expanded-head-height, 76px) + 16px);
 }
 .doc-main.expanded .doc-file-head {
   position: sticky;
@@ -882,7 +1167,7 @@ watch(
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 .commit-inline {
   color: var(--text-muted);
@@ -898,10 +1183,10 @@ watch(
 }
 .toc-pane {
   position: sticky;
-  top: 112px;
-  max-height: calc(100vh - 132px);
+  top: calc(var(--header-height, 52px) + var(--branch-bar-height, 52px) + 12px);
+  max-height: calc(100vh - var(--header-height, 52px) - var(--branch-bar-height, 52px) - 32px);
   overflow: auto;
-  font-size: 12.5px;
+  font-size: 12px;
   border-left: 1px solid var(--border);
   padding-left: 14px;
 }
@@ -940,6 +1225,29 @@ watch(
 }
 .toc-mobile {
   display: none;
+  margin-bottom: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  padding: 8px 10px;
+  font-size: 12px;
+}
+.toc-mobile summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-muted);
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+}
+.toc-mobile .toc-list {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.toc-mobile .toc-list a {
+  display: block;
+  padding: 4px 0;
 }
 
 /* Explorer */
@@ -1054,14 +1362,14 @@ watch(
 }
 .recent-name {
   font-weight: 500;
-  font-size: 13.5px;
+  font-size: 13px;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .recent-path {
-  font-size: 11.5px;
+  font-size: 12px;
   overflow-wrap: anywhere;
   max-width: 100%;
 }
@@ -1098,13 +1406,7 @@ watch(
     display: none;
   }
   .toc-mobile {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 12px;
-    margin-top: 20px;
-    padding-top: 12px;
-    border-top: 1px solid var(--border);
-    font-size: 12.5px;
+    display: block;
   }
 }
 
@@ -1149,15 +1451,31 @@ watch(
     bottom: 0;
     width: min(84vw, 320px);
     max-height: none;
-    z-index: 50;
+    z-index: var(--z-drawer, 130);
     box-shadow: 0 8px 24px rgba(24, 24, 27, 0.18);
     border-radius: 0;
   }
   .catalog-pane.open {
     display: block;
   }
+  .pane-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(24, 24, 27, 0.35);
+    z-index: var(--z-drawer-backdrop, 129);
+  }
   .pane-close {
     display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+    padding: 0 6px;
+  }
+  .toc-mobile summary {
+    min-height: 44px;
+  }
+  .toc-mobile .toc-list a {
+    padding: 8px 0;
   }
   .branch-bar-inner {
     padding: 8px 16px;

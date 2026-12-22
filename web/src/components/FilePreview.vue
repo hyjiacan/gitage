@@ -46,8 +46,8 @@
         ></iframe>
       </div>
       <div v-else class="card fallback-card">
-        <h3>需要配置 kkFileView 才能在线预览 Office 文档</h3>
-        <p class="muted">当前未配置 <code>preview.kkfileview_url</code>，可以下载文件后使用本地 Office 软件打开。</p>
+        <h3>当前站点暂不支持在线预览 Office 文档</h3>
+        <p class="muted">站点尚未开启在线 Office 预览，可下载文件后使用本地 Office 软件打开。</p>
         <a v-if="allowDownload" class="el-button el-button--primary" :href="rawUrl + '?download=1'">下载 {{ file.name }}</a>
         <p v-else class="muted">当前站点已关闭文件下载，请联系管理员开启后再下载。</p>
       </div>

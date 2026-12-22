@@ -4,84 +4,103 @@
       <el-button v-if="auth.canWriteAdmin" type="primary" @click="openCreate">新增用户</el-button>
     </div>
 
+    <div v-if="auth.isAuditor" class="warning-alert" role="status">
+      <span>只读审计员仅可查看用户列表，不能创建、编辑、重置密码、禁用或删除用户。</span>
+    </div>
+
     <div class="inline-form">
       <el-input v-model="q" clearable placeholder="搜索用户名 / 显示名 / 邮箱" style="max-width: 260px" @keyup.enter="reloadFirst" @clear="reloadFirst" />
-      <el-select v-model="statusFilter" clearable placeholder="全部状态" style="width: 160px" @change="reloadFirst">
+      <el-select v-model="statusFilter" clearable placeholder="账号状态" style="width: 140px" @change="reloadFirst">
         <el-option label="待审批" value="pending" />
         <el-option label="已启用" value="enabled" />
         <el-option label="已禁用" value="disabled" />
+      </el-select>
+      <el-select v-model="trustedFilter" clearable placeholder="可信状态" style="width: 140px" @change="reloadFirst">
         <el-option label="可信用户" value="trusted" />
         <el-option label="不可信用户" value="untrusted" />
       </el-select>
       <el-button @click="reloadFirst">搜索</el-button>
+      <el-button v-if="hasFilters" link type="primary" @click="clearFilters">清除筛选</el-button>
       <span class="faint">共 {{ total }} 个用户</span>
     </div>
 
-    <div v-if="error" class="error-alert">
-      <span>{{ error }}</span>
-      <el-button size="small" @click="load">重试</el-button>
+    <div v-if="error" class="error-alert" role="alert">
+      <span>加载失败：{{ error }}<template v-if="items.length > 0">（当前显示的是上次加载的数据）</template></span>
+      <el-button size="small" @click="load()">重试</el-button>
     </div>
 
-    <div v-if="loading" class="loading-block">正在加载用户…</div>
-    <div v-else class="table-wrap">
+    <LoadingState v-if="loading && items.length === 0" text="正在加载用户…" :rows="5" />
+    <EmptyState
+      v-else-if="!error && items.length === 0"
+      title="没有匹配的用户"
+      :description="hasFilters ? '当前筛选条件下没有匹配的用户，可清除筛选条件查看全部。' : '还没有用户，可点击右上角新增用户。'"
+    >
+      <el-button v-if="hasFilters" @click="clearFilters">清除筛选</el-button>
+    </EmptyState>
+    <div v-else-if="items.length > 0" class="table-wrap">
       <el-table :data="items" style="width: 100%">
-        <el-table-column prop="username" label="用户名" min-width="130" show-overflow-tooltip />
-        <el-table-column prop="displayName" label="显示名称" min-width="130" show-overflow-tooltip />
-        <el-table-column prop="email" label="邮箱" min-width="170" show-overflow-tooltip>
+        <el-table-column prop="username" label="用户名" min-width="120" show-overflow-tooltip />
+        <el-table-column prop="displayName" label="显示名称" min-width="120" show-overflow-tooltip />
+        <el-table-column prop="email" label="邮箱" min-width="160" show-overflow-tooltip>
           <template #default="{ row }">{{ row.email || '—' }}</template>
         </el-table-column>
-        <el-table-column label="角色" width="120">
+        <el-table-column label="角色" width="110">
           <template #default="{ row }">
             <span class="badge" :class="roleBadgeClass(row.role)">{{ roleLabel(row.role) }}</span>
           </template>
         </el-table-column>
         <el-table-column label="可信用户" width="100">
           <template #default="{ row }">
-            <span class="badge" :class="row.trusted ? 'badge-7d' : 'badge-muted'">{{ row.trusted ? '可信' : '不可信' }}</span>
+            <span v-if="row.role === 'user'" class="badge" :class="row.trusted ? 'badge-success' : 'badge-muted'">{{ row.trusted ? '可信' : '不可信' }}</span>
+            <span v-else class="faint" title="仅普通用户适用可信用户开关">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="100">
+        <el-table-column label="状态" width="96">
           <template #default="{ row }">
-            <span v-if="row.pendingApproval" class="badge badge-24h">待审批</span>
-            <span v-else-if="row.enabled" class="badge badge-7d">启用</span>
+            <span v-if="row.pendingApproval" class="badge badge-warning">待审批</span>
+            <span v-else-if="row.enabled" class="badge badge-success">启用</span>
             <span v-else class="badge badge-muted">已禁用</span>
           </template>
         </el-table-column>
-        <el-table-column label="外部身份" min-width="110">
+        <el-table-column label="外部身份" min-width="100">
           <template #default="{ row }">
             <template v-if="row.identities && row.identities.length">
-              <span v-for="ident in row.identities" :key="ident.id" class="badge badge-7d" style="margin-right: 4px">{{ ident.provider }}</span>
+              <span v-for="ident in row.identities" :key="ident.id" class="badge badge-info ident-badge">{{ ident.provider }}</span>
             </template>
             <span v-else class="faint">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="380" fixed="right">
+        <el-table-column label="操作" width="150" fixed="right">
           <template #default="{ row }">
-            <div class="actions-row">
+            <div class="row-actions">
               <el-button v-if="row.pendingApproval && auth.canWriteAdmin" size="small" type="primary" @click="approve(row)">批准</el-button>
-              <el-button v-if="auth.canWriteAdmin" size="small" @click="openEdit(row)">编辑</el-button>
-              <el-button v-if="auth.canWriteAdmin" size="small" @click="openReset(row)">重置密码</el-button>
-              <el-button v-if="auth.canWriteAdmin" size="small" @click="toggle(row)">{{ row.enabled ? '禁用' : '启用' }}</el-button>
-              <el-button size="small" @click="openSessions(row)">会话</el-button>
-              <el-button
-                v-if="auth.canWriteAdmin"
-                size="small"
-                type="danger"
-                link
-                :disabled="row.id === auth.user?.id"
-                :title="row.id === auth.user?.id ? '不能删除当前登录的账号' : '删除用户'"
-                @click="remove(row)"
-              >
-                删除
-              </el-button>
+              <el-dropdown trigger="click" @command="(cmd: string) => onRowCommand(cmd, row)">
+                <el-button size="small" :aria-label="`用户 ${row.username} 的更多操作`">更多 ▾</el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item v-if="auth.canWriteAdmin" command="edit">编辑</el-dropdown-item>
+                    <el-dropdown-item v-if="auth.canWriteAdmin" command="reset">重置密码</el-dropdown-item>
+                    <el-dropdown-item v-if="auth.canWriteAdmin" command="toggle">{{ row.enabled ? '禁用' : '启用' }}</el-dropdown-item>
+                    <el-dropdown-item command="sessions">查看会话</el-dropdown-item>
+                    <el-dropdown-item
+                      v-if="auth.canWriteAdmin"
+                      command="delete"
+                      :disabled="row.id === auth.user?.id"
+                      divided
+                    >
+                      {{ row.id === auth.user?.id ? '删除（不能删除当前账号）' : '删除用户' }}
+                    </el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
             </div>
           </template>
         </el-table-column>
       </el-table>
     </div>
 
-    <div class="pager">
-      <el-pagination v-model:current-page="page" :page-size="pageSize" :total="total" layout="prev, pager, next, total" background @current-change="load" />
+    <div v-if="!error && total > pageSize" class="pager">
+      <el-pagination v-model:current-page="page" :page-size="pageSize" :total="total" layout="prev, pager, next, total" background @current-change="onPageChange" />
     </div>
 
     <el-dialog v-model="createOpen" title="新增用户" width="min(480px, 94vw)">
@@ -90,7 +109,9 @@
           <el-input v-model="createForm.username" autocomplete="off" placeholder="2-64 位字母数字及 . _ - @" />
         </el-form-item>
         <el-form-item label="初始密码" required>
-          <el-input v-model="createForm.password" type="password" show-password autocomplete="new-password" placeholder="需满足系统密码策略（默认至少 8 位）" />
+          <el-input v-model="createForm.password" type="password" show-password autocomplete="new-password" :placeholder="`密码要求：${policyHint}`" />
+          <div class="faint field-hint">密码要求：{{ policyHint }}</div>
+          <div v-if="createPasswordError" class="field-error" role="alert">{{ createPasswordError }}</div>
         </el-form-item>
         <el-form-item label="显示名称">
           <el-input v-model="createForm.displayName" />
@@ -105,8 +126,9 @@
             <el-radio value="auditor">只读审计员</el-radio>
           </el-radio-group>
         </el-form-item>
-        <el-form-item>
+        <el-form-item v-if="createForm.role === 'user'">
           <el-checkbox v-model="createForm.trusted">可信用户（允许使用平台凭据、仓库绑定与手动部署）</el-checkbox>
+          <div class="faint">新用户默认不勾选；开启后可使用平台功能。</div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -136,7 +158,7 @@
         <el-form-item>
           <el-checkbox v-model="editForm.enabled">启用账号</el-checkbox>
         </el-form-item>
-        <el-form-item>
+        <el-form-item v-if="editForm.role === 'user'">
           <el-checkbox v-model="editForm.trusted">可信用户（独立于角色；允许使用平台功能）</el-checkbox>
           <div class="faint">关闭后该用户仍可浏览与使用个人资料，但不能创建凭据/绑定或手动部署。</div>
         </el-form-item>
@@ -149,7 +171,9 @@
 
     <el-dialog v-model="resetOpen" title="重置密码" width="min(420px, 94vw)">
       <p>为 <strong>{{ resetTarget?.username }}</strong> 设置新密码，重置后该用户的全部会话将被注销。</p>
-      <el-input v-model="resetPassword" type="password" show-password autocomplete="new-password" placeholder="新密码，需满足系统密码策略" />
+      <el-input v-model="resetPassword" type="password" show-password autocomplete="new-password" :placeholder="`新密码，密码要求：${policyHint}`" />
+      <div class="faint field-hint">密码要求：{{ policyHint }}</div>
+      <div v-if="resetPasswordError" class="field-error" role="alert">{{ resetPasswordError }}</div>
       <template #footer>
         <el-button @click="resetOpen = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="submitReset">重置密码</el-button>
@@ -188,7 +212,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { AdminSessionItem, User, UserRole } from '@/types'
 import {
@@ -205,33 +229,45 @@ import {
 } from '@/api'
 import { errorMessage } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
+import { useMetaStore } from '@/stores/meta'
 import { absoluteTime } from '@/utils/time'
+import { passwordPolicyHint, validatePassword } from '@/utils/password'
 import EmptyState from '@/components/EmptyState.vue'
+import LoadingState from '@/components/LoadingState.vue'
 
 const auth = useAuthStore()
+const meta = useMetaStore()
 const items = ref<User[]>([])
 const total = ref(0)
 const page = ref(1)
 const pageSize = 20
 const q = ref('')
 const statusFilter = ref('')
+const trustedFilter = ref('')
 const loading = ref(true)
 const error = ref('')
 const saving = ref(false)
 
+const policyHint = computed(() => passwordPolicyHint(meta.passwordPolicy))
+
 const createOpen = ref(false)
-const createForm = reactive({ username: '', password: '', displayName: '', email: '', role: 'user' as UserRole, trusted: true })
+const createForm = reactive({ username: '', password: '', displayName: '', email: '', role: 'user' as UserRole, trusted: false })
 const editOpen = ref(false)
 const editTarget = ref<User | null>(null)
-const editForm = reactive({ displayName: '', email: '', role: 'user' as UserRole, enabled: true, trusted: true })
+const editForm = reactive({ displayName: '', email: '', role: 'user' as UserRole, enabled: true, trusted: false })
 const resetOpen = ref(false)
 const resetTarget = ref<User | null>(null)
 const resetPassword = ref('')
+
+const createPasswordError = computed(() => (createForm.password ? validatePassword(createForm.password, meta.passwordPolicy) : ''))
+const resetPasswordError = computed(() => (resetPassword.value ? validatePassword(resetPassword.value, meta.passwordPolicy) : ''))
 
 const sessionsOpen = ref(false)
 const sessionsTarget = ref<User | null>(null)
 const sessions = ref<AdminSessionItem[]>([])
 const sessionsLoading = ref(false)
+
+const hasFilters = computed(() => !!q.value.trim() || !!statusFilter.value || !!trustedFilter.value)
 
 function roleLabel(role: string): string {
   if (role === 'admin') return '管理员'
@@ -240,25 +276,26 @@ function roleLabel(role: string): string {
 }
 
 function roleBadgeClass(role: string): string {
-  if (role === 'admin') return 'badge-24h'
-  if (role === 'auditor') return 'badge-7d'
+  if (role === 'admin') return 'badge-primary'
+  if (role === 'auditor') return 'badge-info'
   return 'badge-muted'
 }
 
 watch(
-  () => auth.isAdmin,
-  (isAdmin) => {
-    if (isAdmin && !auth.providersLoaded) return
+  () => createForm.role,
+  (role) => {
+    if (role !== 'user') createForm.trusted = false
   },
 )
 
 async function load() {
-  loading.value = true
+  if (items.value.length === 0) loading.value = true
   error.value = ''
   try {
     const res = await adminListUsers({
       q: q.value.trim() || undefined,
       status: statusFilter.value || undefined,
+      trusted: trustedFilter.value || undefined,
       page: page.value,
       pageSize,
     })
@@ -271,7 +308,20 @@ async function load() {
   }
 }
 
+function onPageChange(p: number) {
+  page.value = p
+  load()
+}
+
 function reloadFirst() {
+  page.value = 1
+  load()
+}
+
+function clearFilters() {
+  q.value = ''
+  statusFilter.value = ''
+  trustedFilter.value = ''
   page.value = 1
   load()
 }
@@ -282,13 +332,18 @@ function openCreate() {
   createForm.displayName = ''
   createForm.email = ''
   createForm.role = 'user'
-  createForm.trusted = true
+  createForm.trusted = false
   createOpen.value = true
 }
 
 async function submitCreate() {
   if (!createForm.username.trim() || !createForm.password) {
     ElMessage.warning('请填写用户名与初始密码')
+    return
+  }
+  const pwdErr = validatePassword(createForm.password, meta.passwordPolicy)
+  if (pwdErr) {
+    ElMessage.warning(pwdErr)
     return
   }
   saving.value = true
@@ -299,7 +354,7 @@ async function submitCreate() {
       displayName: createForm.displayName.trim(),
       email: createForm.email.trim(),
       role: createForm.role,
-      trusted: createForm.trusted,
+      trusted: createForm.role === 'user' ? createForm.trusted : false,
     })
     createOpen.value = false
     ElMessage.success('用户已创建')
@@ -330,7 +385,7 @@ async function submitEdit() {
       email: editForm.email,
       role: editForm.role,
       enabled: editForm.enabled,
-      trusted: editForm.trusted,
+      trusted: editForm.role === 'user' ? editForm.trusted : editTarget.value.trusted,
     })
     editOpen.value = false
     ElMessage.success('用户已更新')
@@ -354,6 +409,11 @@ async function submitReset() {
     ElMessage.warning('请输入新密码')
     return
   }
+  const pwdErr = validatePassword(resetPassword.value, meta.passwordPolicy)
+  if (pwdErr) {
+    ElMessage.warning(pwdErr)
+    return
+  }
   saving.value = true
   try {
     await adminResetPassword(resetTarget.value.id, resetPassword.value)
@@ -364,6 +424,14 @@ async function submitReset() {
   } finally {
     saving.value = false
   }
+}
+
+function onRowCommand(cmd: string, row: User) {
+  if (cmd === 'edit') openEdit(row)
+  else if (cmd === 'reset') openReset(row)
+  else if (cmd === 'toggle') toggle(row)
+  else if (cmd === 'sessions') openSessions(row)
+  else if (cmd === 'delete') remove(row)
 }
 
 async function toggle(row: User) {
@@ -461,15 +529,22 @@ async function revokeAllSessions() {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  meta.load().catch(() => undefined)
+  load()
+})
 </script>
 
 <style scoped>
-.pager {
+.row-actions {
   display: flex;
-  justify-content: flex-end;
-  margin-top: 14px;
-  overflow-x: auto;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.ident-badge {
+  margin-right: 4px;
+  margin-bottom: 2px;
 }
 .section-head-row {
   display: flex;
@@ -478,9 +553,5 @@ onMounted(load)
   gap: 8px;
   flex-wrap: wrap;
   margin-bottom: 10px;
-}
-.badge-muted {
-  background: var(--surface-muted);
-  color: var(--text-muted);
 }
 </style>
