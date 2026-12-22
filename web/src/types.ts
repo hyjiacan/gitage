@@ -10,6 +10,8 @@ export interface User {
   selfRegistered?: boolean
   trusted: boolean
   pendingApproval?: boolean
+  external?: boolean
+  provider?: string
   createdAt: string
   updatedAt: string
   identities?: AuthIdentity[]

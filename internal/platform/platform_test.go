@@ -74,6 +74,29 @@ func TestLoadConfigInvalid(t *testing.T) {
 	}
 }
 
+func TestLDAPStartTLSConfigDefaultAndOverride(t *testing.T) {
+	cfg, err := LoadConfig("")
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.Auth.LDAP.StartTLS {
+		t.Fatal("start_tls should default to false so ldap:// works in plaintext unless explicitly enabled")
+	}
+
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(p, []byte("auth:\n  ldap:\n    url: ldap://ldap.example.com:389\n    start_tls: true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = LoadConfig(p)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if !cfg.Auth.LDAP.StartTLS || cfg.Auth.LDAP.URL != "ldap://ldap.example.com:389" {
+		t.Fatalf("ldap start_tls override not applied: %+v", cfg.Auth.LDAP)
+	}
+}
+
 func TestSecretBox(t *testing.T) {
 	box, err := NewSecretBox("test-master-key")
 	if err != nil {

@@ -270,9 +270,13 @@ func (s *Store) UpdateUserIfKeepAdmin(u *model.User, requireOtherEnabledAdmin bo
 	return n > 0, nil
 }
 
-// DeleteUser deletes a user by id.
+// DeleteUser deletes a user by id and its sessions (the session table no longer
+// declares a foreign key so session-only external identities can coexist).
 func (s *Store) DeleteUser(id string) error {
-	_, err := s.DB.Exec(`DELETE FROM admin_user WHERE id = ?`, id)
+	if _, err := s.DB.Exec(`DELETE FROM admin_user WHERE id = ?`, id); err != nil {
+		return err
+	}
+	_, err := s.DB.Exec(`DELETE FROM session WHERE user_id = ?`, id)
 	return err
 }
 
@@ -285,6 +289,9 @@ func (s *Store) DeleteUserIfNotLastAdmin(id string) (bool, error) {
 		return false, err
 	}
 	n, _ := res.RowsAffected()
+	if n > 0 {
+		_, _ = s.DB.Exec(`DELETE FROM session WHERE user_id = ?`, id)
+	}
 	return n > 0, nil
 }
 

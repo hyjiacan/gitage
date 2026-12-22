@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"gitage/internal/model"
+	"gitage/internal/platform"
+	"gitage/internal/store"
 )
 
 func TestMetaPasswordPolicyAndSetupStatusHTTP(t *testing.T) {
@@ -159,5 +161,136 @@ func TestAuditTimeRangeFilterHTTP(t *testing.T) {
 	}
 	if exp.Total != 1 || exp.MatchedTotal != 1 || exp.Truncated || exp.Limit != 10000 {
 		t.Fatalf("export payload wrong: %+v", exp)
+	}
+}
+
+func TestAdminAuditLogsAllUsersHTTP(t *testing.T) {
+	app := newTestApp(t)
+	if r := app.login("admin", "admin12345"); r.Status != 200 {
+		t.Fatalf("admin login: %d %s", r.Status, r.Body)
+	}
+	r := app.do(reqOpts{method: "POST", path: "/api/v1/admin/users", body: map[string]any{"username": "alice", "password": "alicepass123", "role": "user", "trusted": true}})
+	if r.Status != 201 {
+		t.Fatalf("create alice: %d %s", r.Status, r.Body)
+	}
+	aliceClient := app.newJarClient()
+	loginWith(t, aliceClient, app.ts.URL, "alice", "alicepass123")
+
+	// Default listing must include all users' records (not just the caller's).
+	r = app.do(reqOpts{path: "/api/v1/admin/audit-logs?pageSize=100"})
+	if r.Status != 200 {
+		t.Fatalf("audit list: %d %s", r.Status, r.Body)
+	}
+	var list struct {
+		Items []model.AuditLog `json:"items"`
+		Total int              `json:"total"`
+	}
+	if err := json.Unmarshal(r.Body, &list); err != nil {
+		t.Fatalf("decode audit list: %v", err)
+	}
+	actors := map[string]bool{}
+	var aliceLogin *model.AuditLog
+	for i := range list.Items {
+		item := &list.Items[i]
+		actors[item.ActorUsername] = true
+		if item.Action == "auth.login" && item.ActorUsername == "alice" {
+			aliceLogin = item
+		}
+	}
+	if !actors["admin"] || !actors["alice"] {
+		t.Fatalf("audit list should include all users, got actors=%v total=%d", actors, list.Total)
+	}
+	if aliceLogin == nil {
+		t.Fatalf("alice login audit missing: %+v", list.Items)
+	}
+
+	// Explicit actor filter narrows results to that user only.
+	r = app.do(reqOpts{path: "/api/v1/admin/audit-logs?actor=alice&pageSize=100"})
+	if r.Status != 200 {
+		t.Fatalf("audit actor filter: %d %s", r.Status, r.Body)
+	}
+	var filtered struct {
+		Items []model.AuditLog `json:"items"`
+		Total int              `json:"total"`
+	}
+	if err := json.Unmarshal(r.Body, &filtered); err != nil {
+		t.Fatalf("decode filtered audit list: %v", err)
+	}
+	if filtered.Total == 0 {
+		t.Fatal("actor filter should return alice records")
+	}
+	for _, item := range filtered.Items {
+		if item.ActorUsername != "alice" {
+			t.Fatalf("actor filter leaked other user: %+v", item)
+		}
+	}
+
+	// Normal users cannot read the audit log endpoint.
+	if r = app.do(reqOpts{path: "/api/v1/admin/audit-logs", client: aliceClient}); r.Status != 403 {
+		t.Fatalf("normal user audit list should 403: %d %s", r.Status, r.Body)
+	}
+}
+
+func TestExternalSessionHTTPAccess(t *testing.T) {
+	app := newTestApp(t)
+	const rawToken = "external-session-raw-token"
+	sess := &model.Session{
+		IDHash:              platform.HashSessionID(rawToken),
+		UserID:              "ext_oidc_testuser",
+		ExpiresAt:           time.Now().UTC().Add(time.Hour),
+		CreatedAt:           time.Now().UTC(),
+		UserAgent:           "test-agent",
+		IP:                  "198.51.100.8",
+		ExternalProvider:    "oidc",
+		ExternalSubject:     "sub-testuser",
+		ExternalUsername:    "oidc:alice",
+		ExternalDisplayName: "Alice External",
+		ExternalEmail:       "alice@corp.example",
+		ExternalRole:        model.RoleUser,
+	}
+	if err := app.st.CreateSession(sess); err != nil {
+		t.Fatalf("create external session: %v", err)
+	}
+	cookie := sessionCookieName + "=" + rawToken
+
+	r := app.do(reqOpts{path: "/api/v1/auth/me", cookie: cookie})
+	if r.Status != 200 {
+		t.Fatalf("external me: %d %s", r.Status, r.Body)
+	}
+	u, _ := r.JSON(t)["user"].(map[string]any)
+	if u == nil || u["external"] != true || u["username"] != "oidc:alice" || u["displayName"] != "Alice External" || u["role"] != "user" || u["trusted"] != false {
+		t.Fatalf("external me payload wrong: %+v", u)
+	}
+	// External users never get admin access.
+	if r = app.do(reqOpts{path: "/api/v1/admin/users", cookie: cookie}); r.Status != 403 {
+		t.Fatalf("external user admin access should 403: %d %s", r.Status, r.Body)
+	}
+	// Local profile/password mutations are rejected for external identities.
+	if r = app.do(reqOpts{method: "PATCH", path: "/api/v1/me/profile", cookie: cookie, body: map[string]any{"displayName": "Changed"}}); r.Status != 403 {
+		t.Fatalf("external profile update should 403: %d %s", r.Status, r.Body)
+	}
+	if r = app.do(reqOpts{method: "PUT", path: "/api/v1/me/password", cookie: cookie, body: map[string]any{"currentPassword": "", "newPassword": "newpassword123"}}); r.Status != 403 {
+		t.Fatalf("external password change should 403: %d %s", r.Status, r.Body)
+	}
+	// No local user row exists for the external identity.
+	if n, _ := app.st.CountUsers(); n != 1 {
+		t.Fatalf("expected only admin local user, got %d", n)
+	}
+	// Logout works and records an audit entry for the external actor.
+	if r = app.do(reqOpts{method: "POST", path: "/api/v1/auth/logout", cookie: cookie}); r.Status != 204 {
+		t.Fatalf("external logout: %d %s", r.Status, r.Body)
+	}
+	logs, _, err := app.st.ListAuditLogs(store.AuditFilter{Action: "auth.logout", Page: 1, PageSize: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, l := range logs {
+		if l.ActorUsername == "oidc:alice" && l.ActorUserID == "ext_oidc_testuser" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("external logout audit missing: %+v", logs)
 	}
 }

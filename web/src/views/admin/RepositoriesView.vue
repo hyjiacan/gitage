@@ -51,6 +51,11 @@
             <span class="mono-text">{{ row.owner }}/{{ row.repo }}</span>
           </template>
         </el-table-column>
+        <el-table-column label="仓库类型" width="110">
+          <template #default="{ row }">
+            <span class="badge badge-muted" :title="platformHint(row.platform)">{{ platformLabel(row.platform) }}</span>
+          </template>
+        </el-table-column>
         <el-table-column label="分支" min-width="120">
           <template #default="{ row }">
             <span class="mono-text branch-cell" :title="row.branch">{{ row.branch }}</span>
@@ -65,19 +70,16 @@
             >{{ formatSize(row.sizeBytes || 0) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="凭据" min-width="150">
+        <el-table-column label="凭据" min-width="150" show-overflow-tooltip>
           <template #default="{ row }">
-            <div class="cell-ellipsis" :title="row.credentialName || row.credentialId">{{ row.credentialName || row.credentialId }}</div>
-            <div class="faint">{{ row.platform }}<span v-if="row.credentialEnabled === false"> · 凭据已禁用</span></div>
+            <span v-if="row.credentialName" class="cell-ellipsis" :title="row.credentialName">{{ row.credentialName }}</span>
+            <span v-else class="faint" title="凭据可能已被删除或无权查看">未知凭据</span>
           </template>
         </el-table-column>
-        <el-table-column label="Webhook" min-width="160">
+        <el-table-column label="Webhook" width="110">
           <template #default="{ row }">
-            <template v-if="row.webhookId">
-              <span class="status-pill status-success"><span class="dot"></span>已注册</span>
-              <div class="faint mono-text">ID: {{ row.webhookId }}</div>
-            </template>
-            <span v-else class="status-pill"><span class="dot"></span>未注册</span>
+            <span v-if="row.webhookId" class="status-pill status-success" :title="'Webhook 已配置'"><span class="dot"></span>已配置</span>
+            <span v-else class="status-pill" :title="'Webhook 未配置'"><span class="dot"></span>未配置</span>
           </template>
         </el-table-column>
         <el-table-column label="可见性" width="110">
@@ -481,6 +483,20 @@ const auditorScopeNote = computed(() => {
 
 function visibilityLabel(v: string): string {
   return { public: '公开', logged_in: '登录可见', restricted: '指定用户', admin_only: '仅管理员' }[v] || v || '公开'
+}
+const platformLabels: Record<string, string> = {
+  gitea: 'Gitea',
+  gogs: 'Gogs',
+  gitlab: 'GitLab',
+  github: 'GitHub',
+}
+function platformLabel(platform?: string): string {
+  const key = (platform || '').toLowerCase()
+  if (!key) return '未知类型'
+  return platformLabels[key] || platform || '未知类型'
+}
+function platformHint(platform?: string): string {
+  return platform ? `仓库托管平台：${platformLabel(platform)}（${platform}）` : '未获取到仓库平台信息'
 }
 function visibilityHint(v: string): string {
   return {

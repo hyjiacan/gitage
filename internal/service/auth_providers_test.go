@@ -73,3 +73,38 @@ func TestLDAPProviderRejectsInvalidFilter(t *testing.T) {
 		t.Fatalf("valid filter provider should be enabled: enabled=%v err=%q", valid.Enabled(), valid.InitError())
 	}
 }
+
+func TestLDAPProviderTLSModes(t *testing.T) {
+	cases := []struct {
+		name       string
+		url        string
+		startTLS   bool
+		wantEnable bool
+	}{
+		{"plain ldap without starttls", "ldap://ldap.example.com:389", false, true},
+		{"ldap with starttls", "ldap://ldap.example.com:389", true, true},
+		{"ldaps without starttls", "ldaps://ldap.example.com:636", false, true},
+		{"ldaps with starttls ignored", "ldaps://ldap.example.com:636", true, true},
+		{"unsupported scheme", "http://ldap.example.com:389", false, false},
+		{"missing host", "ldap://", false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newLDAPProvider(platform.LDAPConfig{
+				URL:        tc.url,
+				StartTLS:   tc.startTLS,
+				BaseDN:     "dc=example,dc=com",
+				UserFilter: "(uid=%s)",
+			})
+			if p.Enabled() != tc.wantEnable || p.Ready() != tc.wantEnable {
+				t.Fatalf("enabled=%v ready=%v, want %v", p.Enabled(), p.Ready(), tc.wantEnable)
+			}
+			if tc.wantEnable && p.InitError() != "" {
+				t.Fatalf("unexpected InitError: %q", p.InitError())
+			}
+			if !tc.wantEnable && p.State() != "error" {
+				t.Fatalf("state=%s, want error", p.State())
+			}
+		})
+	}
+}

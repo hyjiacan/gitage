@@ -19,7 +19,14 @@
         <router-link to="/projects/" active-class="active" @click="menuOpen = false">项目</router-link>
         <router-link to="/about" active-class="active" @click="menuOpen = false">关于</router-link>
         <div class="nav-extra">
-          <a v-if="auth.user" class="nav-manage-link" href="/manage/profile" @click="menuOpen = false">管理后台</a>
+          <template v-if="auth.user">
+            <div class="nav-user" :title="userTitle" :aria-label="`当前登录用户：${displayName}`">
+              <span class="nav-user-label">当前用户</span>
+              <span class="nav-user-name">{{ displayName }}</span>
+            </div>
+            <a class="nav-manage-link" href="/manage/profile" @click="menuOpen = false">管理后台</a>
+            <button type="button" class="nav-logout-btn" @click="logout">退出登录</button>
+          </template>
           <a v-else class="nav-manage-link" href="/manage/login" @click="menuOpen = false">登录 / 注册</a>
           <OnboardingGuide scope="public" button-class="nav-guide-btn" trigger-text="使用引导" />
           <ThemeToggle labeled />
@@ -28,7 +35,11 @@
       <div class="header-right">
         <ThemeToggle />
         <OnboardingGuide scope="public" button-class="header-guide-btn" trigger-text="使用引导" />
-        <a v-if="auth.user" class="manage-link" href="/manage/profile">管理后台</a>
+        <template v-if="auth.user">
+          <span class="header-user" :title="userTitle" :aria-label="`当前登录用户：${displayName}`">{{ displayName }}</span>
+          <a class="manage-link" href="/manage/profile">管理后台</a>
+          <button type="button" class="header-logout-btn" @click="logout">退出登录</button>
+        </template>
         <a v-else class="manage-link" href="/manage/login">登录 / 注册</a>
       </div>
     </div>
@@ -46,6 +57,18 @@ const menuOpen = ref(false)
 const meta = useMetaStore()
 const auth = useAuthStore()
 const siteName = computed(() => meta.info.name || 'Gitage')
+const displayName = computed(() => auth.user?.displayName || auth.user?.username || '')
+const userTitle = computed(() => {
+  if (!auth.user) return ''
+  const name = displayName.value
+  const account = auth.user.username && auth.user.username !== name ? `（${auth.user.username}）` : ''
+  return `当前登录用户：${name}${account}`
+})
+
+async function logout() {
+  await auth.logout()
+  menuOpen.value = false
+}
 </script>
 
 <style scoped>
@@ -134,6 +157,57 @@ const siteName = computed(() => meta.info.name || 'Gitage')
   color: var(--primary);
   text-decoration: none;
 }
+.header-user {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.header-logout-btn,
+.nav-logout-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.header-logout-btn:hover,
+.nav-logout-btn:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.nav-user {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 2px 4px;
+  font-size: 13px;
+  color: var(--text);
+}
+.nav-user-label {
+  flex: none;
+  color: var(--text-faint);
+  font-size: 12px;
+}
+.nav-user-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
 .header-right :deep(.onboarding-trigger) {
   height: 30px;
   font-size: 13px;
@@ -202,6 +276,10 @@ const siteName = computed(() => meta.info.name || 'Gitage')
     border-radius: var(--radius-md);
     padding: 10px 12px;
     color: var(--text);
+  }
+  .nav-logout-btn {
+    min-height: 44px;
+    font-size: 14px;
   }
   .header-right {
     display: none;

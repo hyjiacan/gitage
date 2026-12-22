@@ -154,13 +154,7 @@
       </div>
 
       <div class="admin-section">
-        <div class="section-head-row">
-          <h2>外部身份认证</h2>
-          <div class="actions-row">
-            <span v-if="authDirty" class="dirty-hint" role="status">有未保存的修改</span>
-            <el-button type="primary" :loading="savingAuth" :disabled="readonly || !authDirty" @click="saveAuthConfig">保存认证配置</el-button>
-          </div>
-        </div>
+        <h2>外部身份认证</h2>
         <p class="hint">密钥类字段为只写：留空表示保持现有值不变；保存后立即生效并重载外部登录提供方。</p>
         <el-form :disabled="readonly" :label-position="formLabelPosition" :label-width="isNarrow ? 'auto' : '190px'" style="max-width: 760px" @submit.prevent>
           <el-form-item label="本地自助注册">
@@ -289,10 +283,16 @@
                 <div v-if="ldapStatusText" class="field-hint" :class="{ 'field-error': ldapStatusIsError }">{{ ldapStatusText }}</div>
               </el-form-item>
               <el-form-item label="LDAP URL">
-                <el-input v-model="authForm.ldapUrl" placeholder="ldaps://ldap.example.com:636 或 ldap://ldap.example.com:389（ldap:// 需启用 StartTLS）" />
+                <el-input v-model="authForm.ldapUrl" placeholder="ldaps://ldap.example.com:636 或 ldap://ldap.example.com:389" />
               </el-form-item>
               <el-form-item label="StartTLS">
                 <el-switch v-model="authForm.ldapStartTls" />
+                <div class="field-hint">
+                  仅对 ldap:// 生效：开启后先建立连接再升级为 TLS；ldaps:// 始终使用 TLS，无需开启。
+                </div>
+                <div v-if="ldapPlaintext" class="field-warning">
+                  当前使用未加密的 ldap:// 明文连接，Bind 凭据与用户密码将以明文传输；建议启用 StartTLS 或改用 ldaps://。
+                </div>
               </el-form-item>
               <el-form-item label="Bind DN">
                 <el-input v-model="authForm.ldapBindDn" placeholder="cn=readonly,dc=example,dc=com" />
@@ -335,6 +335,12 @@
           <div class="faint">
             基于对外地址{{ config.server?.publicUrl ? '' : '；当前未配置对外地址，暂以浏览器当前地址展示' }}。
           </div>
+        </div>
+
+        <div class="section-footer">
+          <el-button type="primary" :loading="savingAuth" :disabled="readonly || !authDirty" @click="saveAuthConfig">保存认证配置</el-button>
+          <span v-if="authDirty" class="dirty-hint" role="status">有未保存的修改</span>
+          <span v-else class="faint">保存后立即生效并重载外部登录提供方</span>
         </div>
       </div>
     </template>
@@ -445,6 +451,7 @@ const ldapStatusIsError = computed(() => config.value?.auth?.ldap?.status === 'e
 const oidcStatusText = computed(() => providerStatusText(config.value?.auth?.oidc))
 const oauth2StatusText = computed(() => providerStatusText(config.value?.auth?.oauth2))
 const ldapStatusText = computed(() => providerStatusText(config.value?.auth?.ldap))
+const ldapPlaintext = computed(() => /^ldap:\/\//i.test(authForm.ldapUrl.trim()) && !authForm.ldapStartTls)
 
 function secretStateOf(state: unknown, masked: unknown): 'configured' | 'unset' | 'decrypt_failed' {
   if (state === 'configured' || state === 'unset' || state === 'decrypt_failed') return state
@@ -911,9 +918,27 @@ onBeforeUnmount(() => {
   padding: 1px 4px;
   font-size: 12px;
 }
+.section-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.section-footer .dirty-hint {
+  margin-left: 0;
+}
 @media (max-width: 767px) {
   .section-head-row {
     align-items: flex-start;
+  }
+  .section-footer {
+    align-items: stretch;
+  }
+  .section-footer .el-button {
+    width: 100%;
   }
 }
 </style>

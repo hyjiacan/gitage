@@ -286,8 +286,10 @@ func (h *Handler) apiAuthMe(c *gin.Context) {
 		respondError(c, model.ErrUnauthorized(""))
 		return
 	}
-	if ids, err := h.Store.ListIdentitiesByUser(u.ID); err == nil {
-		u.Identities = ids
+	if !u.External {
+		if ids, err := h.Store.ListIdentitiesByUser(u.ID); err == nil {
+			u.Identities = ids
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{"user": u})
 }

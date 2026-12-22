@@ -51,14 +51,20 @@ func (h *Handler) registerMeRoutes(g *gin.RouterGroup) {
 
 func (h *Handler) apiMeProfileGet(c *gin.Context) {
 	u := currentUser(c)
-	if ids, err := h.Store.ListIdentitiesByUser(u.ID); err == nil {
-		u.Identities = ids
+	if !u.External {
+		if ids, err := h.Store.ListIdentitiesByUser(u.ID); err == nil {
+			u.Identities = ids
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{"user": u})
 }
 
 func (h *Handler) apiMeProfilePatch(c *gin.Context) {
 	u := currentUser(c)
+	if u.External {
+		respondError(c, model.ErrForbidden("当前通过外部身份登录，资料由身份提供方管理，无法在本地修改"))
+		return
+	}
 	var req struct {
 		DisplayName *string `json:"displayName"`
 		Email       *string `json:"email"`
@@ -93,6 +99,10 @@ func (h *Handler) apiMeProfilePatch(c *gin.Context) {
 
 func (h *Handler) apiMePassword(c *gin.Context) {
 	u := currentUser(c)
+	if u.External {
+		respondError(c, model.ErrForbidden("当前通过外部身份登录，不支持设置本地密码"))
+		return
+	}
 	var req struct {
 		CurrentPassword string `json:"currentPassword"`
 		NewPassword     string `json:"newPassword"`
@@ -176,6 +186,10 @@ func (h *Handler) apiMeSessionDelete(c *gin.Context) {
 
 func (h *Handler) apiMeIdentityDelete(c *gin.Context) {
 	u := currentUser(c)
+	if u.External {
+		respondError(c, model.ErrForbidden("当前通过外部身份登录，未绑定本地账号"))
+		return
+	}
 	id := c.Param("id")
 	ids, err := h.Store.ListIdentitiesByUser(u.ID)
 	if err != nil {

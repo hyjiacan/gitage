@@ -1,6 +1,11 @@
 <template>
   <div>
-    <div class="admin-section">
+    <div v-if="auth.user?.external" class="warning-alert external-hint" role="status">
+      <span>
+        当前通过外部身份{{ auth.user.provider ? `（${auth.user.provider}）` : '' }}登录，未创建本地账号；资料与密码由身份提供方管理，无法在本地修改。
+      </span>
+    </div>
+    <div v-if="!auth.user?.external" class="admin-section">
       <h2>基本信息</h2>
       <el-form :label-position="formLabelPosition" :label-width="isNarrow ? 'auto' : '110px'" style="max-width: 480px" @submit.prevent>
         <el-form-item label="用户名">
@@ -21,7 +26,7 @@
       </el-form>
     </div>
 
-    <div class="admin-section">
+    <div v-if="!auth.user?.external" class="admin-section">
       <h2>修改密码</h2>
       <el-form :label-position="formLabelPosition" :label-width="isNarrow ? 'auto' : '110px'" style="max-width: 480px" @submit.prevent>
         <el-form-item label="当前密码">
@@ -42,7 +47,7 @@
       </el-form>
     </div>
 
-    <div class="admin-section">
+    <div v-if="!auth.user?.external" class="admin-section">
       <h2>外部身份绑定</h2>
       <p v-if="!auth.user?.identities || auth.user.identities.length === 0" class="hint">当前没有绑定任何外部身份（OIDC / OAuth2 / LDAP）。</p>
       <div v-else class="table-wrap">
@@ -250,5 +255,8 @@ onMounted(() => {
 }
 .pwd-note {
   margin-left: 8px;
+}
+.external-hint {
+  margin-bottom: 16px;
 }
 </style>

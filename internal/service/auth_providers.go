@@ -471,8 +471,9 @@ type ldapProvider struct {
 }
 
 func newLDAPProvider(c platform.LDAPConfig) *ldapProvider {
-	u, err := url.Parse(c.URL)
-	ok := err == nil && c.URL != "" && c.BaseDN != "" && c.UserFilter != "" && (u.Scheme == "ldaps" || (u.Scheme == "ldap" && c.StartTLS))
+	// Both ldap:// (plaintext unless start_tls is enabled) and ldaps://
+	// (TLS from the start) are supported.
+	ok := c.URL != "" && c.BaseDN != "" && c.UserFilter != "" && isLDAPURL(c.URL)
 	var filterErr error
 	if ok {
 		filterErr = validateLDAPUserFilter(c.UserFilter)
@@ -494,7 +495,7 @@ func (p *ldapProvider) InitError() string {
 	if p.enabled {
 		return ""
 	}
-	return "LDAP 配置不完整（需要 ldaps:// 或启用 start_tls 的 ldap://、base_dn、user_filter）"
+	return "LDAP 配置不完整（需要 ldap:// 或 ldaps:// 地址、base_dn、user_filter）"
 }
 func (p *ldapProvider) State() string {
 	if p.enabled {
@@ -531,20 +532,11 @@ func (p *ldapProvider) Authenticate(ctx context.Context, username, password stri
 	}
 	host := u.Hostname()
 	tlsCfg := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
-	conn, err := ldap.DialURL(p.cfg.URL, ldap.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}), ldap.DialWithTLSConfig(tlsCfg))
+	conn, err := p.dial("ldap", u, tlsCfg)
 	if err != nil {
-		return nil, fmt.Errorf("ldap connect failed: %w", err)
+		return nil, err
 	}
 	defer conn.Close()
-	conn.SetTimeout(5 * time.Second)
-	if u.Scheme == "ldap" {
-		if !p.cfg.StartTLS {
-			return nil, errors.New("ldap requires ldaps:// or start_tls")
-		}
-		if err := conn.StartTLS(tlsCfg); err != nil {
-			return nil, fmt.Errorf("ldap starttls failed: %w", err)
-		}
-	}
 	if p.cfg.BindDN != "" {
 		if err := conn.Bind(p.cfg.BindDN, p.cfg.BindPassword); err != nil {
 			return nil, fmt.Errorf("ldap service bind failed: %w", err)
@@ -569,17 +561,11 @@ func (p *ldapProvider) Authenticate(ctx context.Context, username, password stri
 		return nil, errors.New("ldap user not found or ambiguous")
 	}
 	entry := sr.Entries[0]
-	userConn, err := ldap.DialURL(p.cfg.URL, ldap.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}), ldap.DialWithTLSConfig(tlsCfg))
+	userConn, err := p.dial("ldap user", u, tlsCfg)
 	if err != nil {
-		return nil, fmt.Errorf("ldap user connect failed: %w", err)
+		return nil, err
 	}
 	defer userConn.Close()
-	userConn.SetTimeout(5 * time.Second)
-	if u.Scheme == "ldap" {
-		if err := userConn.StartTLS(tlsCfg); err != nil {
-			return nil, fmt.Errorf("ldap user starttls failed: %w", err)
-		}
-	}
 	if err := userConn.Bind(entry.DN, password); err != nil {
 		return nil, errors.New("ldap bind failed")
 	}
@@ -589,6 +575,29 @@ func (p *ldapProvider) Authenticate(ctx context.Context, username, password stri
 	}
 	email := entry.GetAttributeValue(attrs[3])
 	return &model.AuthIdentity{Provider: "ldap", Subject: entry.DN, Email: email, DisplayName: display}, nil
+}
+
+// dial opens an LDAP connection according to the configured URL scheme and
+// StartTLS option:
+//   - ldaps://: TLS is negotiated by DialURL using tlsCfg (certificate verified).
+//   - ldap:// with start_tls: connect in plaintext, then upgrade via StartTLS.
+//   - ldap:// without start_tls: keep the plaintext connection as configured.
+//
+// No implicit downgrade or certificate-verification bypass happens here; the
+// transport is entirely determined by the explicit configuration.
+func (p *ldapProvider) dial(label string, u *url.URL, tlsCfg *tls.Config) (*ldap.Conn, error) {
+	conn, err := ldap.DialURL(p.cfg.URL, ldap.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}), ldap.DialWithTLSConfig(tlsCfg))
+	if err != nil {
+		return nil, fmt.Errorf("%s connect failed: %w", label, err)
+	}
+	conn.SetTimeout(5 * time.Second)
+	if u.Scheme == "ldap" && p.cfg.StartTLS {
+		if err := conn.StartTLS(tlsCfg); err != nil {
+			conn.Close()
+			return nil, fmt.Errorf("%s starttls failed: %w", label, err)
+		}
+	}
+	return conn, nil
 }
 
 // ensure strings import used

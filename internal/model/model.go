@@ -221,10 +221,19 @@ type User struct {
 	Trusted bool `json:"trusted"`
 	// PendingApproval marks self-registered accounts awaiting administrator
 	// approval (disabled until approved).
-	PendingApproval bool           `json:"pendingApproval,omitempty"`
-	CreatedAt       time.Time      `json:"createdAt"`
-	UpdatedAt       time.Time      `json:"updatedAt"`
-	Identities      []AuthIdentity `json:"identities,omitempty"`
+	PendingApproval bool `json:"pendingApproval,omitempty"`
+	// External marks a session-only identity authenticated by an external
+	// provider (OIDC/OAuth2/LDAP). External identities never have a local
+	// admin_user row; they carry only minimal identity data in the session.
+	External bool `json:"external,omitempty"`
+	// Provider is the external identity provider name for External users.
+	Provider string `json:"provider,omitempty"`
+	// ExternalSubject is the immutable subject claimed by the provider. It is
+	// never exposed over HTTP and is only persisted in the session table.
+	ExternalSubject string           `json:"-"`
+	CreatedAt       time.Time        `json:"createdAt"`
+	UpdatedAt       time.Time        `json:"updatedAt"`
+	Identities      []AuthIdentity   `json:"identities,omitempty"`
 }
 
 type AuthIdentity struct {
@@ -245,6 +254,14 @@ type Session struct {
 	CreatedAt time.Time `json:"createdAt"`
 	UserAgent string    `json:"userAgent"`
 	IP        string    `json:"ip"`
+	// External identity fields carried by session-only external logins.
+	// They are empty for local-user sessions.
+	ExternalProvider    string `json:"-"`
+	ExternalSubject     string `json:"-"`
+	ExternalUsername    string `json:"-"`
+	ExternalDisplayName string `json:"-"`
+	ExternalEmail       string `json:"-"`
+	ExternalRole        string `json:"-"`
 	// Joined fields for admin session views.
 	Username    string `json:"username,omitempty"`
 	DisplayName string `json:"displayName,omitempty"`

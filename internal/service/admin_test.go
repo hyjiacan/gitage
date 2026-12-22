@@ -533,6 +533,7 @@ func TestAdminConfigViewAuthFields(t *testing.T) {
 	cfg.Auth.OAuth2.AllowedEmailDomains = []string{"corp.example"}
 	cfg.Auth.LDAP.Enabled = true
 	cfg.Auth.LDAP.URL = "ldaps://ldap.example.com:636"
+	cfg.Auth.LDAP.StartTLS = true
 	cfg.Auth.LDAP.BindDN = "cn=svc,dc=example,dc=com"
 	cfg.Auth.LDAP.BindPassword = "ldap-secret-value"
 	cfg.Auth.LDAP.BaseDN = "dc=example,dc=com"
@@ -649,10 +650,6 @@ func TestAdminRuntimeAuthConfigPatch(t *testing.T) {
 		{"ldap missing fields", map[string]any{settingLDAPEnabled: true}},
 		{"oauth2 bad url", map[string]any{settingOAuth2AuthURL: "ftp://bad"}},
 		{"ldap bad url", map[string]any{settingLDAPURL: "http://bad"}},
-		{"ldap no starttls", map[string]any{
-			settingLDAPEnabled: true, settingLDAPURL: "ldap://ldap.example.com",
-			settingLDAPBaseDN: "dc=x", settingLDAPUserFilter: "(uid=%s)", settingLDAPStartTLS: false,
-		}},
 		{"bad list type", map[string]any{settingOAuth2AllowedDomains: 123}},
 		{"bad bool type", map[string]any{settingOAuth2Enabled: "notabool"}},
 	}
@@ -840,6 +837,62 @@ func TestAdminRuntimeAuthConfigPatch(t *testing.T) {
 	}
 	if !foundKeys {
 		t.Errorf("config.update audit detail missing key names: %+v", logs)
+	}
+}
+
+func TestAdminRuntimeAuthConfigLDAPPlaintextAllowed(t *testing.T) {
+	cfg := testConfig(t)
+	st := testStore(t, cfg)
+	box := testBox(t, cfg)
+	auth := NewAuthService(st, cfg, box, testLogger())
+	admin, _ := auth.CreateAdmin("admin", "admin12345", "", "")
+	content := NewContentService(st, cfg, testLogger(), NewPublishLocks(), store.NewCache(64), nil)
+	adm := NewAdminService(st, auth, cfg, content, nil, box, testLogger(), "test")
+
+	patch := map[string]any{
+		settingLDAPEnabled:      true,
+		settingLDAPURL:          "ldap://ldap.example.com:389",
+		settingLDAPStartTLS:     false,
+		settingLDAPBindDN:       "cn=svc,dc=example,dc=com",
+		settingLDAPBindPassword: "ldap-secret-plain",
+		settingLDAPBaseDN:       "dc=example,dc=com",
+		settingLDAPUserFilter:   "(uid=%s)",
+	}
+	if err := adm.UpdateRuntimeConfig(admin, "1.1.1.1", patch); err != nil {
+		t.Fatalf("ldap:// without start_tls should be accepted: %v", err)
+	}
+	if !cfg.Auth.LDAP.Enabled || cfg.Auth.LDAP.URL != "ldap://ldap.example.com:389" || cfg.Auth.LDAP.StartTLS {
+		t.Fatalf("ldap plaintext config not applied: %+v", cfg.Auth.LDAP)
+	}
+	if !containsString(auth.ProviderNames(), "ldap") {
+		t.Fatalf("ldap provider not active for plaintext ldap://: %v", auth.ProviderNames())
+	}
+	view := adm.ConfigView()
+	warnings, _ := view["warnings"].([]string)
+	found := false
+	for _, w := range warnings {
+		if strings.Contains(w, "ldap://") && strings.Contains(w, "明文") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected non-blocking plaintext warning, got %v", view["warnings"])
+	}
+
+	// Enabling StartTLS keeps working and clears the plaintext warning.
+	if err := adm.UpdateRuntimeConfig(admin, "1.1.1.1", map[string]any{settingLDAPStartTLS: true}); err != nil {
+		t.Fatalf("enable ldap start_tls: %v", err)
+	}
+	if !cfg.Auth.LDAP.StartTLS {
+		t.Fatal("start_tls not applied")
+	}
+	if warnings, _ := adm.ConfigView()["warnings"].([]string); len(warnings) > 0 {
+		for _, w := range warnings {
+			if strings.Contains(w, "明文") {
+				t.Fatalf("plaintext warning should disappear with start_tls: %v", warnings)
+			}
+		}
 	}
 }
 

@@ -204,41 +204,159 @@ func TestExternalIdentityResolution(t *testing.T) {
 	st := testStore(t, cfg)
 	box := testBox(t, cfg)
 	auth := NewAuthService(st, cfg, box, testLogger())
-	_, _ = auth.CreateAdmin("admin", "admin12345", "", "")
+	admin, _ := auth.CreateAdmin("admin", "admin12345", "", "")
 
 	ident := &model.AuthIdentity{Provider: "oidc", Subject: "sub-123", Email: "user@corp.example", DisplayName: "External User"}
-	// Empty allowed domains -> no auto-provision.
-	if _, err := auth.resolveExternalIdentity("oidc", ident, nil); err == nil {
-		t.Fatal("expected forbidden without allowed domains")
+	// Empty allowed domains means unrestricted: ephemeral user, no local row.
+	u, err := auth.resolveExternalIdentity("oidc", ident, nil)
+	if err != nil || u == nil {
+		t.Fatalf("resolve without domain restriction: %+v %v", u, err)
 	}
-	// Disallowed domain.
+	if !u.External || u.Provider != "oidc" || u.Role != model.RoleUser || u.Trusted || u.Email != "user@corp.example" {
+		t.Fatalf("ephemeral user fields wrong: %+v", u)
+	}
+	if !strings.HasPrefix(u.Username, "oidc:") {
+		t.Fatalf("ephemeral username should identify provider: %q", u.Username)
+	}
+	if u.ID == admin.ID || u.Username == admin.Username {
+		t.Fatalf("external identity must not reuse local admin: %+v", u)
+	}
+	// Disallowed domain is rejected when an allowlist is configured.
 	if _, err := auth.resolveExternalIdentity("oidc", ident, []string{"other.example"}); err == nil {
 		t.Fatal("expected forbidden for disallowed domain")
 	}
-	// Allowed domain -> auto provision as normal user.
-	u, err := auth.resolveExternalIdentity("oidc", ident, []string{"corp.example"})
-	if err != nil || u == nil || u.Role != model.RoleUser || u.Email != "user@corp.example" {
-		t.Fatalf("auto provision: %+v %v", u, err)
-	}
-	// Second login reuses same user.
+	// Allowed domain yields the same deterministic ephemeral identity.
 	u2, err := auth.resolveExternalIdentity("oidc", &model.AuthIdentity{Provider: "oidc", Subject: "sub-123", Email: "user@corp.example", DisplayName: "Renamed"}, []string{"corp.example"})
 	if err != nil || u2.ID != u.ID {
-		t.Fatalf("reuse identity: %+v %v", u2, err)
+		t.Fatalf("stable external identity: %+v %v", u2, err)
 	}
-	// Never auto-link to existing admin by email.
+	// No local user or identity rows were provisioned.
+	if n, err := st.CountUsers(); err != nil || n != 1 {
+		t.Fatalf("external login must not create local users: count=%d err=%v", n, err)
+	}
+	if stored, err := st.GetIdentityBySubject("oidc", "sub-123"); err != nil || stored != nil {
+		t.Fatalf("external login must not create auth_identity rows: %+v err=%v", stored, err)
+	}
+	// Never auto-link to an existing admin by email.
 	identAdmin := &model.AuthIdentity{Provider: "oidc", Subject: "sub-admin", Email: "admin@example.com", DisplayName: "admin"}
 	uAdmin, err := auth.resolveExternalIdentity("oidc", identAdmin, []string{"example.com"})
 	if err != nil {
-		t.Fatalf("provision admin-email user: %v", err)
+		t.Fatalf("resolve admin-email identity: %v", err)
 	}
-	if uAdmin.Username == "admin" || uAdmin.Role != model.RoleUser {
+	if !uAdmin.External || uAdmin.ID == admin.ID || uAdmin.Username == "admin" || uAdmin.Role != model.RoleUser || uAdmin.Trusted {
 		t.Fatalf("should not auto-link to existing admin: %+v", uAdmin)
 	}
-	// Disabled user with existing identity cannot login.
-	u.Enabled = false
-	_ = st.UpdateUser(u)
-	if _, err := auth.resolveExternalIdentity("oidc", &model.AuthIdentity{Provider: "oidc", Subject: "sub-123"}, []string{"corp.example"}); err == nil {
-		t.Fatal("disabled external user should be rejected")
+}
+
+func TestExternalIdentityLinkedLocalAccountCompat(t *testing.T) {
+	cfg := testConfig(t)
+	st := testStore(t, cfg)
+	box := testBox(t, cfg)
+	auth := NewAuthService(st, cfg, box, testLogger())
+	_, _ = auth.CreateAdmin("admin", "admin12345", "", "")
+	local := &model.User{ID: "usr_linked", Username: "linkeduser", DisplayName: "Linked", Email: "old@corp.example", Role: model.RoleUser, Enabled: true, Trusted: true}
+	if err := st.CreateUser(local); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateIdentity(&model.AuthIdentity{UserID: local.ID, Provider: "oidc", Subject: "sub-linked", Email: "old@corp.example", DisplayName: "Linked"}); err != nil {
+		t.Fatal(err)
+	}
+	u, err := auth.resolveExternalIdentity("oidc", &model.AuthIdentity{Provider: "oidc", Subject: "sub-linked", Email: "new@corp.example", DisplayName: "Renamed"}, nil)
+	if err != nil {
+		t.Fatalf("linked identity: %v", err)
+	}
+	if u.External || u.ID != local.ID || u.Username != "linkeduser" || u.Role != model.RoleUser || !u.Trusted {
+		t.Fatalf("linked identity should keep local account: %+v", u)
+	}
+	// Identity attributes still refresh for linked accounts.
+	stored, err := st.GetIdentityBySubject("oidc", "sub-linked")
+	if err != nil || stored == nil || stored.Email != "new@corp.example" || stored.DisplayName != "Renamed" {
+		t.Fatalf("refreshed identity attributes not persisted: %+v err=%v", stored, err)
+	}
+	// Disabled linked account cannot login.
+	local.Enabled = false
+	_ = st.UpdateUser(local)
+	if _, err := auth.resolveExternalIdentity("oidc", &model.AuthIdentity{Provider: "oidc", Subject: "sub-linked"}, nil); err == nil {
+		t.Fatal("disabled linked user should be rejected")
+	}
+}
+
+type stubExternalProvider struct {
+	ident *model.AuthIdentity
+}
+
+func (p *stubExternalProvider) Name() string                   { return "oidc" }
+func (p *stubExternalProvider) Kind() string                   { return "oidc" }
+func (p *stubExternalProvider) Enabled() bool                  { return true }
+func (p *stubExternalProvider) BeginLogin(ctx context.Context, state, nonce, verifier, redirectURI string) (string, error) {
+	return "https://idp.example/auth", nil
+}
+func (p *stubExternalProvider) HandleCallback(ctx context.Context, code, nonce, verifier, redirectURI string) (*model.AuthIdentity, error) {
+	return p.ident, nil
+}
+func (p *stubExternalProvider) Authenticate(ctx context.Context, username, password string) (*model.AuthIdentity, error) {
+	return nil, model.ErrUnauthorized("not supported")
+}
+
+func TestFinishExternalCreatesSessionWithoutLocalUser(t *testing.T) {
+	cfg := testConfig(t)
+	st := testStore(t, cfg)
+	box := testBox(t, cfg)
+	auth := NewAuthService(st, cfg, box, testLogger())
+	admin, _ := auth.CreateAdmin("admin", "admin12345", "", "")
+	auth.Providers["oidc"] = &stubExternalProvider{ident: &model.AuthIdentity{
+		Provider: "oidc", Subject: "ext-sub-42", Email: "alice@corp.example", DisplayName: "Alice External",
+	}}
+	auth.pending["st-1"] = pendingLogin{provider: "oidc", expires: time.Now().Add(5 * time.Minute)}
+
+	u, token, _, err := auth.FinishExternal("oidc", "st-1", "code-1", "198.51.100.7", "test-agent")
+	if err != nil {
+		t.Fatalf("FinishExternal: %v", err)
+	}
+	if !u.External || u.Provider != "oidc" || u.Role != model.RoleUser || u.Trusted || u.DisplayName != "Alice External" {
+		t.Fatalf("unexpected external user: %+v", u)
+	}
+	if token == "" {
+		t.Fatal("expected session token")
+	}
+	// No local user or identity rows created.
+	if n, _ := st.CountUsers(); n != 1 {
+		t.Fatalf("expected only the admin user, got %d", n)
+	}
+	if stored, _ := st.GetIdentityBySubject("oidc", "ext-sub-42"); stored != nil {
+		t.Fatalf("unexpected auth_identity row: %+v", stored)
+	}
+	// Session persists minimal identity info and validates without a local user.
+	sess, err := st.GetSession(hashForTest(token))
+	if err != nil || sess == nil {
+		t.Fatalf("session missing: %+v err=%v", sess, err)
+	}
+	if sess.ExternalProvider != "oidc" || sess.ExternalSubject != "ext-sub-42" || sess.ExternalUsername != u.Username || sess.ExternalDisplayName != "Alice External" {
+		t.Fatalf("session external fields wrong: %+v", sess)
+	}
+	vu, vsess, err := auth.ValidateSession(token)
+	if err != nil || vu == nil || vsess == nil {
+		t.Fatalf("ValidateSession: %+v %+v %v", vu, vsess, err)
+	}
+	if !vu.External || vu.ID != u.ID || vu.Username != u.Username || vu.Role != model.RoleUser || vu.Trusted {
+		t.Fatalf("validated external user wrong: %+v", vu)
+	}
+	if vu.ID == admin.ID {
+		t.Fatal("external user must not map to admin")
+	}
+	// Audit log records the external actor with provider + subject detail.
+	logs, _, err := st.ListAuditLogs(store.AuditFilter{Action: "auth.login", Page: 1, PageSize: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, l := range logs {
+		if l.ActorUserID == u.ID && l.ActorUsername == u.Username && l.Result == "success" && strings.Contains(l.Detail, "provider=oidc") && strings.Contains(l.Detail, "subject=ext-sub-42") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("external login audit missing: %+v", logs)
 	}
 }
 
@@ -520,9 +638,12 @@ func TestExternalIdentityRefreshPersisted(t *testing.T) {
 	auth := NewAuthService(st, cfg, box, testLogger())
 	_, _ = auth.CreateAdmin("admin", "admin12345", "", "")
 
-	ident := &model.AuthIdentity{Provider: "oidc", Subject: "sub-refresh", Email: "user@corp.example", DisplayName: "Original"}
-	if _, err := auth.resolveExternalIdentity("oidc", ident, []string{"corp.example"}); err != nil {
-		t.Fatalf("provision: %v", err)
+	local := &model.User{ID: "usr_refresh", Username: "refreshuser", DisplayName: "Original", Email: "user@corp.example", Role: model.RoleUser, Enabled: true, Trusted: false}
+	if err := st.CreateUser(local); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateIdentity(&model.AuthIdentity{UserID: local.ID, Provider: "oidc", Subject: "sub-refresh", Email: "user@corp.example", DisplayName: "Original"}); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := auth.resolveExternalIdentity("oidc", &model.AuthIdentity{Provider: "oidc", Subject: "sub-refresh", Email: "new@corp.example", DisplayName: "Renamed"}, []string{"corp.example"}); err != nil {
 		t.Fatalf("refresh: %v", err)

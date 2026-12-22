@@ -87,8 +87,8 @@ auth:
     allowed_email_domains: []
   ldap:
     enabled: false
-    url: ""                   # 必须 ldaps:// 或配合 start_tls: true
-    start_tls: true
+    url: ""                   # ldap:// 或 ldaps://；ldaps:// 始终使用 TLS
+    start_tls: false          # 仅对 ldap:// 生效：true 时先明文连接再升级 TLS，false 时使用明文连接（凭据明文传输，不推荐）
     bind_dn: ""
     bind_password: ""
     base_dn: ""

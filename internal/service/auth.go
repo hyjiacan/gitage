@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
@@ -834,7 +835,7 @@ func (a *AuthService) LoginLDAP(ctx context.Context, username, password, ip, use
 	if err != nil {
 		return nil, "", err
 	}
-	writeAudit(a.Store, u.ID, u.Username, "auth.login", "ldap:"+u.Username, "success", ip, "")
+	a.auditExternalLogin("ldap", u, ident, ip)
 	return u, token, nil
 }
 
@@ -919,7 +920,7 @@ func (a *AuthService) FinishExternal(providerName, state, code, ip, userAgent st
 	if err != nil {
 		return nil, "", "", err
 	}
-	writeAudit(a.Store, u.ID, u.Username, "auth.login", providerName+":"+u.Username, "success", ip, "")
+	a.auditExternalLogin(providerName, u, ident, ip)
 	return u, token, "", nil
 }
 
@@ -940,7 +941,12 @@ func (a *AuthService) redirectURI(providerName string) string {
 	return strings.TrimRight(base, "/") + "/api/v1/auth/callback/" + providerName
 }
 
-// resolveExternalIdentity maps an external identity to a local user according to AD-7 rules.
+// resolveExternalIdentity maps a verified external identity to the user for
+// the new session. Existing linked local accounts (rows in auth_identity) keep
+// working and retain their local role. Any other external identity gets a
+// session-only, ephemeral user: no admin_user row and no auth_identity row is
+// ever created. Ephemeral users are always untrusted regular users (role=user,
+// trusted=false) and never receive admin/auditor privileges.
 func (a *AuthService) resolveExternalIdentity(provider string, ident *model.AuthIdentity, allowedDomains []string) (*model.User, error) {
 	if ident == nil || ident.Subject == "" {
 		return nil, model.ErrUnauthorized("外部身份信息不完整")
@@ -957,7 +963,7 @@ func (a *AuthService) resolveExternalIdentity(provider string, ident *model.Auth
 		if u == nil || !u.Enabled {
 			return nil, model.ErrForbidden("账号已被禁用")
 		}
-		// Refresh identity attributes.
+		// Refresh identity attributes for linked local accounts.
 		if existing.Email != ident.Email || existing.DisplayName != ident.DisplayName {
 			existing.Email = ident.Email
 			existing.DisplayName = ident.DisplayName
@@ -967,47 +973,68 @@ func (a *AuthService) resolveExternalIdentity(provider string, ident *model.Auth
 		}
 		return u, nil
 	}
-	// New identity: only auto-provision when email domain is allowed. Never auto-link to existing accounts.
-	if len(allowedDomains) == 0 || ident.Email == "" || !emailDomainAllowed(ident.Email, allowedDomains) {
-		return nil, model.ErrForbidden("该外部账号未绑定本地用户，请联系管理员")
+	// Unlinked external identity: enforce the optional email-domain allowlist
+	// (empty list means unrestricted), then build an ephemeral session user.
+	if len(allowedDomains) > 0 {
+		if ident.Email == "" || !emailDomainAllowed(ident.Email, allowedDomains) {
+			return nil, model.ErrForbidden("该外部账号的邮箱域不在允许范围内，请联系管理员")
+		}
 	}
-	// Generate a unique username.
+	return ephemeralExternalUser(provider, ident), nil
+}
+
+// ephemeralExternalUser builds the minimal in-memory identity carried by an
+// external login session. The ID is deterministic per provider+subject so
+// audit rows and session listings stay grouped without a local user row.
+func ephemeralExternalUser(provider string, ident *model.AuthIdentity) *model.User {
 	base := sanitizeUsername(ident.DisplayName)
 	if base == "" {
 		base = sanitizeUsername(strings.Split(ident.Email, "@")[0])
 	}
 	if base == "" {
-		base = provider + "user"
+		base = sanitizeUsername(ident.Subject)
 	}
-	username := base
-	for i := 1; i < 100; i++ {
-		ex, err := a.Store.GetUserByUsername(username)
-		if err != nil {
-			return nil, err
+	if base == "" {
+		base = "user"
+	}
+	display := strings.TrimSpace(ident.DisplayName)
+	if display == "" {
+		display = strings.TrimSpace(ident.Email)
+	}
+	if display == "" {
+		display = base
+	}
+	sum := sha256.Sum256([]byte(provider + "\x00" + ident.Subject))
+	return &model.User{
+		ID:              "ext_" + provider + "_" + hex.EncodeToString(sum[:8]),
+		Username:        provider + ":" + base,
+		DisplayName:     display,
+		Email:           ident.Email,
+		Role:            model.RoleUser,
+		Enabled:         true,
+		Trusted:         false,
+		External:        true,
+		Provider:        provider,
+		ExternalSubject: ident.Subject,
+	}
+}
+
+// auditExternalLogin records a successful external login. Ephemeral actors are
+// identified by provider-prefixed username plus provider/subject detail so the
+// audit trail stays complete without a local user row.
+func (a *AuthService) auditExternalLogin(provider string, u *model.User, ident *model.AuthIdentity, ip string) {
+	if u == nil {
+		return
+	}
+	if u.External {
+		detail := "external provider=" + provider
+		if ident != nil && ident.Subject != "" {
+			detail += " subject=" + truncate(ident.Subject, 120)
 		}
-		if ex == nil {
-			break
-		}
-		username = fmt.Sprintf("%s_%d", base, i)
+		writeAudit(a.Store, u.ID, u.Username, "auth.login", u.Username, "success", ip, detail)
+		return
 	}
-	u := &model.User{
-		ID:          platform.NewID("usr"),
-		Username:    username,
-		DisplayName: ident.DisplayName,
-		Email:       ident.Email,
-		Role:        model.RoleUser,
-		Enabled:     true,
-		Trusted:     false,
-	}
-	if err := a.Store.CreateUser(u); err != nil {
-		return nil, err
-	}
-	ident.UserID = u.ID
-	ident.Provider = provider
-	if err := a.Store.CreateIdentity(ident); err != nil {
-		return nil, err
-	}
-	return u, nil
+	writeAudit(a.Store, u.ID, u.Username, "auth.login", provider+":"+u.Username, "success", ip, "linked_local_user")
 }
 
 func emailDomainAllowed(email string, domains []string) bool {
@@ -1052,10 +1079,30 @@ func (a *AuthService) createSession(u *model.User, ip, userAgent string) (string
 		UserAgent: truncate(userAgent, 300),
 		IP:        ip,
 	}
+	if u.External {
+		sess.ExternalProvider = u.Provider
+		sess.ExternalSubject = u.ExternalSubject
+		sess.ExternalUsername = u.Username
+		sess.ExternalDisplayName = u.DisplayName
+		sess.ExternalEmail = u.Email
+		sess.ExternalRole = model.RoleUser
+	}
 	if err := a.Store.CreateSession(sess); err != nil {
 		return "", err
 	}
 	return raw, nil
+}
+
+// renewSessionIfNeeded slides the session expiry when less than half the TTL remains.
+func (a *AuthService) renewSessionIfNeeded(hash string, sess *model.Session) {
+	now := time.Now().UTC()
+	ttl := a.SessionTTL()
+	if sess.ExpiresAt.Sub(now) < ttl/2 {
+		newExp := now.Add(ttl)
+		if err := a.Store.TouchSession(hash, newExp); err == nil {
+			sess.ExpiresAt = newExp
+		}
+	}
 }
 
 func truncate(s string, n int) string {
@@ -1085,17 +1132,31 @@ func (a *AuthService) ValidateSession(raw string) (*model.User, *model.Session, 
 		_ = a.Store.DeleteSession(hash)
 		return nil, nil, nil
 	}
+	if sess.ExternalProvider != "" {
+		// Session-only external identity: rebuild the ephemeral user from the
+		// session snapshot. Role is always clamped to regular untrusted user.
+		u := &model.User{
+			ID:              sess.UserID,
+			Username:        sess.ExternalUsername,
+			DisplayName:     sess.ExternalDisplayName,
+			Email:           sess.ExternalEmail,
+			Role:            model.RoleUser,
+			Enabled:         true,
+			Trusted:         false,
+			External:        true,
+			Provider:        sess.ExternalProvider,
+			ExternalSubject: sess.ExternalSubject,
+			CreatedAt:       sess.CreatedAt,
+			UpdatedAt:       sess.CreatedAt,
+		}
+		a.renewSessionIfNeeded(hash, sess)
+		return u, sess, nil
+	}
 	u, err := a.Store.GetUser(sess.UserID)
 	if err != nil || u == nil || !u.Enabled {
 		return nil, nil, err
 	}
-	ttl := a.SessionTTL()
-	if sess.ExpiresAt.Sub(now) < ttl/2 {
-		newExp := now.Add(ttl)
-		if err := a.Store.TouchSession(hash, newExp); err == nil {
-			sess.ExpiresAt = newExp
-		}
-	}
+	a.renewSessionIfNeeded(hash, sess)
 	return u, sess, nil
 }
 

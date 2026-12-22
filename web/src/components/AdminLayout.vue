@@ -95,6 +95,15 @@
         <span class="topbar-title" :title="title">{{ title }}</span>
         <span v-if="auth.isAuditor" class="badge badge-info topbar-badge">只读审计员</span>
         <span class="spacer"></span>
+        <div
+          v-if="auth.user"
+          class="topbar-user"
+          :title="userTitle"
+          :aria-label="`当前登录用户：${displayName}，${roleLabel}`"
+        >
+          <span class="topbar-user-name">{{ displayName }}</span>
+          <span class="topbar-user-role">{{ roleLabel }}</span>
+        </div>
         <div class="topbar-desktop">
           <ThemeToggle />
           <OnboardingGuide
@@ -151,6 +160,12 @@ const roleLabel = computed(() => {
   if (role === 'admin') return '管理员'
   if (role === 'auditor') return '只读审计员'
   return '普通用户'
+})
+const displayName = computed(() => auth.user?.displayName || auth.user?.username || '')
+const userTitle = computed(() => {
+  if (!auth.user) return ''
+  const account = auth.user.username && auth.user.username !== displayName.value ? `（${auth.user.username}）` : ''
+  return `当前登录用户：${displayName.value}${account} · ${roleLabel.value}`
 })
 
 function sideFocusable(): HTMLElement[] {
@@ -361,6 +376,34 @@ async function logout() {
 .topbar-badge {
   flex: none;
 }
+.topbar-user {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 220px;
+  flex: 0 1 auto;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  font-size: 13px;
+  line-height: 1.2;
+}
+.topbar-user-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text);
+}
+.topbar-user-role {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
 .topbar-desktop {
   display: flex;
   align-items: center;
@@ -452,6 +495,13 @@ async function logout() {
     gap: 8px;
   }
   .topbar-desktop {
+    display: none;
+  }
+  .topbar-user {
+    max-width: 132px;
+    padding: 4px 8px;
+  }
+  .topbar-user-role {
     display: none;
   }
   .side-extra {

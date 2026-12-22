@@ -222,6 +222,31 @@ var migrations = [][]string{
 		`ALTER TABLE deploy_task ADD COLUMN progress_stage TEXT NOT NULL DEFAULT 'queued'`,
 		`ALTER TABLE deploy_task ADD COLUMN progress_detail TEXT NOT NULL DEFAULT ''`,
 	},
+	// Version 5: session-only external identities. External logins must not
+	// create local admin_user rows, so the session table drops its foreign key
+	// to admin_user and carries the minimal external identity fields itself.
+	// Local user deletion cleans up sessions explicitly in the store layer.
+	{
+		`CREATE TABLE session_v5 (
+			id_hash TEXT PRIMARY KEY,
+			user_id TEXT NOT NULL,
+			expires_at TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			user_agent TEXT NOT NULL DEFAULT '',
+			ip TEXT NOT NULL DEFAULT '',
+			external_provider TEXT NOT NULL DEFAULT '',
+			external_subject TEXT NOT NULL DEFAULT '',
+			external_username TEXT NOT NULL DEFAULT '',
+			external_display_name TEXT NOT NULL DEFAULT '',
+			external_email TEXT NOT NULL DEFAULT '',
+			external_role TEXT NOT NULL DEFAULT 'user'
+		)`,
+		`INSERT INTO session_v5 (id_hash, user_id, expires_at, created_at, user_agent, ip)
+			SELECT id_hash, user_id, expires_at, created_at, user_agent, ip FROM session`,
+		`DROP TABLE session`,
+		`ALTER TABLE session_v5 RENAME TO session`,
+		`CREATE INDEX IF NOT EXISTS idx_session_user ON session(user_id)`,
+	},
 }
 
 func (s *Store) migrate() error {

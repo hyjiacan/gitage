@@ -227,7 +227,9 @@ func DefaultConfig() *Config {
 				DisplayNameField: "name",
 			},
 			LDAP: LDAPConfig{
-				StartTLS:        true,
+				// StartTLS is opt-in: ldap:// works in plaintext unless start_tls
+				// is explicitly enabled; ldaps:// is TLS by URL scheme.
+				StartTLS:        false,
 				UserFilter:      "(uid=%s)",
 				DisplayNameAttr: "displayName",
 				EmailAttr:       "mail",

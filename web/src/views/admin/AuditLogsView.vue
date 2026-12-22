@@ -8,7 +8,7 @@
       <el-select v-model="actionFilter" clearable filterable placeholder="操作类型" style="width: 220px" @change="reloadFirst">
         <el-option v-for="a in actionOptions" :key="a.value" :label="a.label" :value="a.value" />
       </el-select>
-      <el-input v-model="actorFilter" clearable placeholder="操作者（用户名或 ID）" style="width: 190px" @keyup.enter="reloadFirst" @clear="reloadFirst" />
+      <el-input v-model="actorFilter" clearable placeholder="操作者（留空查看全部用户）" style="width: 210px" @keyup.enter="reloadFirst" @clear="reloadFirst" />
       <el-select v-model="resultFilter" clearable placeholder="结果" style="width: 110px" @change="reloadFirst">
         <el-option label="成功" value="success" />
         <el-option label="失败" value="failure" />

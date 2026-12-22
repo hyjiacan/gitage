@@ -908,6 +908,11 @@ func (a *AdminService) ConfigView() map[string]any {
 	if authCfg.LDAP.Enabled && !ldapReady {
 		warnings = append(warnings, "LDAP 已配置但尚未就绪："+ldapErr)
 	}
+	if authCfg.LDAP.Enabled {
+		if u, err := url.Parse(authCfg.LDAP.URL); err == nil && u.Scheme == "ldap" && !authCfg.LDAP.StartTLS {
+			warnings = append(warnings, "LDAP 使用未加密的 ldap:// 明文连接（未启用 start_tls）：Bind 凭据与用户密码将以明文传输，建议启用 StartTLS 或改用 ldaps://")
+		}
+	}
 	for _, item := range []struct {
 		label string
 		state string
@@ -2070,9 +2075,6 @@ func validateTouchedAuthProviders(cfg platform.AuthConfig, touched map[string]bo
 		}
 		if err := validateLDAPUserFilter(cfg.LDAP.UserFilter); err != nil {
 			return err
-		}
-		if u, err := url.Parse(cfg.LDAP.URL); err == nil && u.Scheme == "ldap" && !cfg.LDAP.StartTLS {
-			return model.ValidationField(settingLDAPStartTLS, "LDAP 使用 ldap:// 时必须启用 start_tls，或改用 ldaps://")
 		}
 	}
 	return nil
