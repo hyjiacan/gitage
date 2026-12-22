@@ -27,7 +27,8 @@ import (
 	"gitage/web"
 )
 
-const Version = "1.0.0"
+// Version is injected at build time via -ldflags "-X main.Version=...".
+var Version = "dev"
 
 // askpassMode handles git's askpass invocation when GITAGE_ASKPASS=1 is set.
 func askpassMode() {
