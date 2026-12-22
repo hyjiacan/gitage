@@ -11,7 +11,15 @@ export function standardBase64(input: string): string {
 
 export function buildKkFileViewUrl(kkBase: string, rawAbsoluteUrl: string): string {
   const base = kkBase.replace(/\/+$/, '')
-  return `${base}/onlinePreview?url=${encodeURIComponent(standardBase64(rawAbsoluteUrl))}`
+  // Match the legacy integration: kkFileView fetches the URL after decoding,
+  // so pass raw UTF-8 characters (decodeURI keeps reserved escapes intact).
+  let target = rawAbsoluteUrl
+  try {
+    target = decodeURI(rawAbsoluteUrl)
+  } catch {
+    // Fall back to the encoded URL if decoding fails.
+  }
+  return `${base}/onlinePreview?url=${encodeURIComponent(standardBase64(target))}`
 }
 
 export function absoluteRawUrl(rawUrl: string): string {
