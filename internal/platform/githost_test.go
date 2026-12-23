@@ -401,8 +401,6 @@ type hostListSpec struct {
 	platform      string
 	authType      string
 	pageSize      int
-	reposPath     string
-	reposQuery    string
 	branchesPath  string
 	branchesQuery string
 	metaPath      string
@@ -414,28 +412,24 @@ func hostListSpecs() []hostListSpec {
 	return []hostListSpec{
 		{
 			platform: "gitea", authType: "token", pageSize: 50,
-			reposPath: "/api/v1/user/repos", reposQuery: "limit=50&page=1",
 			branchesPath: "/api/v1/repos/o/r/branches", branchesQuery: "limit=50&page=1",
 			metaPath:      "/api/v1/repos/o/r",
 			expAuthHeader: "Authorization", expAuthValue: "token pat123",
 		},
 		{
 			platform: "gogs", authType: "token", pageSize: 50,
-			reposPath: "/api/v1/user/repos", reposQuery: "limit=50&page=1",
 			branchesPath: "/api/v1/repos/o/r/branches", branchesQuery: "limit=50&page=1",
 			metaPath:      "/api/v1/repos/o/r",
 			expAuthHeader: "Authorization", expAuthValue: "token pat123",
 		},
 		{
 			platform: "gitlab", authType: "token", pageSize: 100,
-			reposPath: "/api/v4/projects", reposQuery: "membership=true&simple=true&per_page=100&page=1",
 			branchesPath: "/api/v4/projects/o%2Fr/repository/branches", branchesQuery: "per_page=100&page=1",
 			metaPath:      "/api/v4/projects/o%2Fr",
 			expAuthHeader: "PRIVATE-TOKEN", expAuthValue: "pat123",
 		},
 		{
 			platform: "github", authType: "token", pageSize: 100,
-			reposPath: "/user/repos", reposQuery: "per_page=100&page=1&affiliation=owner,collaborator,organization_member&sort=updated",
 			branchesPath: "/repos/o/r/branches", branchesQuery: "per_page=100&page=1",
 			metaPath:      "/repos/o/r",
 			expAuthHeader: "Authorization", expAuthValue: "Bearer pat123",
@@ -443,14 +437,48 @@ func hostListSpecs() []hostListSpec {
 	}
 }
 
-func TestHostClientListReposPlatforms(t *testing.T) {
-	for _, spec := range hostListSpecs() {
+type hostRepoListSpec struct {
+	platform      string
+	authType      string
+	listPath      string
+	listQuery     string
+	listAuthKey   string
+	listAuthValue string
+}
+
+func hostRepoListSpecs() []hostRepoListSpec {
+	return []hostRepoListSpec{
+		{
+			platform: "gitea", authType: "token",
+			listPath: "/api/v1/user/repos", listQuery: "limit=20&page=1",
+			listAuthKey: "Authorization", listAuthValue: "token pat123",
+		},
+		{
+			platform: "gogs", authType: "token",
+			listPath: "/api/v1/user/repos", listQuery: "limit=20&page=1",
+			listAuthKey: "Authorization", listAuthValue: "token pat123",
+		},
+		{
+			platform: "gitlab", authType: "token",
+			listPath: "/api/v4/projects", listQuery: "membership=true&simple=true&per_page=20&page=1",
+			listAuthKey: "PRIVATE-TOKEN", listAuthValue: "pat123",
+		},
+		{
+			platform: "github", authType: "token",
+			listPath: "/user/repos", listQuery: "per_page=20&page=1&affiliation=owner,collaborator,organization_member&sort=updated",
+			listAuthKey: "Authorization", listAuthValue: "Bearer pat123",
+		},
+	}
+}
+
+func TestHostClientListReposPlatformsEmptyKeywordSinglePage(t *testing.T) {
+	for _, spec := range hostRepoListSpecs() {
 		spec := spec
 		t.Run(spec.platform, func(t *testing.T) {
 			var mu sync.Mutex
 			var paths, queries []string
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Header.Get(spec.expAuthHeader) != spec.expAuthValue {
+				if r.Header.Get(spec.listAuthKey) != spec.listAuthValue {
 					w.WriteHeader(401)
 					return
 				}
@@ -458,37 +486,30 @@ func TestHostClientListReposPlatforms(t *testing.T) {
 				paths = append(paths, r.URL.EscapedPath())
 				queries = append(queries, r.URL.RawQuery)
 				mu.Unlock()
-				if r.URL.EscapedPath() != spec.reposPath {
+				if r.URL.EscapedPath() != spec.listPath {
 					w.WriteHeader(404)
 					return
 				}
-				page := r.URL.Query().Get("page")
-				if page == "1" {
-					items := make([]map[string]any, 0, spec.pageSize)
-					for i := 0; i < spec.pageSize-1; i++ {
-						items = append(items, hostListRepoItem(spec.platform, i))
-					}
-					items = append(items, hostListInvalidRepoItem(spec.platform))
-					_ = json.NewEncoder(w).Encode(items)
-					return
+				// Return 25 items (one invalid) to verify the 20-item cap and
+				// that only a single page is requested.
+				items := make([]map[string]any, 0, 25)
+				for i := 0; i < 24; i++ {
+					items = append(items, hostListRepoItem(spec.platform, i))
 				}
-				if page == "2" {
-					_ = json.NewEncoder(w).Encode([]map[string]any{hostListRepoItem(spec.platform, spec.pageSize-1)})
-					return
-				}
-				_ = json.NewEncoder(w).Encode([]map[string]any{})
+				items = append(items, hostListInvalidRepoItem(spec.platform))
+				_ = json.NewEncoder(w).Encode(items)
 			}))
 			defer srv.Close()
 			client := NewHostClient(spec.platform, srv.URL, spec.authType, "", "pat123")
-			repos, truncated, err := client.ListRepos(context.Background())
+			repos, truncated, err := client.ListRepos(context.Background(), "")
 			if err != nil {
 				t.Fatalf("ListRepos: %v", err)
 			}
-			if truncated {
-				t.Fatalf("unexpected truncation")
+			if !truncated {
+				t.Fatal("expected truncated=true when more than 20 repos returned")
 			}
-			if len(repos) != spec.pageSize {
-				t.Fatalf("repo count = %d, want %d (invalid entry filtered, page 2 included)", len(repos), spec.pageSize)
+			if len(repos) != 20 {
+				t.Fatalf("repo count = %d, want 20", len(repos))
 			}
 			first := repos[0]
 			if first.Owner != "o0" || first.Repo != "r0" || first.FullName != "o0/r0" || first.Description != "desc 0" {
@@ -510,90 +531,248 @@ func TestHostClientListReposPlatforms(t *testing.T) {
 			if !strings.HasPrefix(first.WebURL, "https://") || strings.HasSuffix(first.WebURL, "/") {
 				t.Fatalf("web url not parsed/trimmed: %q", first.WebURL)
 			}
-			last := repos[spec.pageSize-1]
-			wantLast := fmt.Sprintf("o%d", spec.pageSize-1)
-			if last.Owner != wantLast || last.Repo != fmt.Sprintf("r%d", spec.pageSize-1) {
-				t.Fatalf("page 2 repo missing: %+v", last)
-			}
 			mu.Lock()
 			defer mu.Unlock()
-			if len(paths) != 2 || paths[0] != spec.reposPath || paths[1] != spec.reposPath {
-				t.Fatalf("request paths = %v", paths)
+			if len(paths) != 1 || len(queries) != 1 {
+				t.Fatalf("expected exactly 1 request, got paths=%v queries=%v", paths, queries)
 			}
-			wantQuery2 := strings.Replace(spec.reposQuery, "&page=1", "&page=2", 1)
-			if queries[0] != spec.reposQuery || queries[1] != wantQuery2 {
-				t.Fatalf("queries = %v, want [%s %s]", queries, spec.reposQuery, wantQuery2)
+			if paths[0] != spec.listPath || queries[0] != spec.listQuery {
+				t.Fatalf("request = %s?%s, want %s?%s", paths[0], queries[0], spec.listPath, spec.listQuery)
 			}
 		})
 	}
 }
 
-func TestHostClientListReposTruncatedAtPageCap(t *testing.T) {
-	pages := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		pages++
-		items := make([]map[string]any, 0, 50)
-		for i := 0; i < 50; i++ {
-			items = append(items, hostListRepoItem("gitea", pages*1000+i))
-		}
-		_ = json.NewEncoder(w).Encode(items)
-	}))
-	defer srv.Close()
-	client := NewHostClient("gitea", srv.URL, "token", "", "pat123")
-	repos, truncated, err := client.ListRepos(context.Background())
-	if err != nil {
-		t.Fatalf("ListRepos: %v", err)
+func TestHostClientListReposSearchKeywordEncoded(t *testing.T) {
+	keyword := "  a b/c&d  "
+	wantEncoded := "a+b%2Fc%26d"
+	specs := []struct {
+		platform      string
+		authType      string
+		path          string
+		query         string
+		authKey       string
+		authValue     string
+		responseShape string
+	}{
+		{
+			platform: "gitea", authType: "token",
+			path: "/api/v1/repos/search", query: "q=" + wantEncoded + "&limit=20&page=1",
+			authKey: "Authorization", authValue: "token pat123", responseShape: "gitea",
+		},
+		{
+			platform: "gogs", authType: "token",
+			path: "/api/v1/repos/search", query: "q=" + wantEncoded + "&limit=20&page=1",
+			authKey: "Authorization", authValue: "token pat123", responseShape: "gitea",
+		},
+		{
+			platform: "gitlab", authType: "token",
+			path: "/api/v4/projects", query: "membership=true&simple=true&per_page=20&page=1&search=" + wantEncoded,
+			authKey: "PRIVATE-TOKEN", authValue: "pat123", responseShape: "array",
+		},
+		{
+			platform: "github", authType: "token",
+			path: "/search/repositories", query: "q=" + wantEncoded + "&per_page=20&page=1",
+			authKey: "Authorization", authValue: "Bearer pat123", responseShape: "github",
+		},
 	}
-	if !truncated {
-		t.Fatal("expected truncated at page cap")
-	}
-	if len(repos) != 500 || pages != 10 {
-		t.Fatalf("repos=%d pages=%d, want 500/10", len(repos), pages)
+	for _, spec := range specs {
+		spec := spec
+		t.Run(spec.platform, func(t *testing.T) {
+			var mu sync.Mutex
+			var paths, queries []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get(spec.authKey) != spec.authValue {
+					w.WriteHeader(401)
+					return
+				}
+				mu.Lock()
+				paths = append(paths, r.URL.EscapedPath())
+				queries = append(queries, r.URL.RawQuery)
+				mu.Unlock()
+				if r.URL.EscapedPath() != spec.path {
+					w.WriteHeader(404)
+					return
+				}
+				item := hostListRepoItem(spec.platform, 3)
+				switch spec.responseShape {
+				case "github":
+					_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 1, "items": []map[string]any{item}})
+				case "gitea":
+					_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": []map[string]any{item}})
+				default:
+					_ = json.NewEncoder(w).Encode([]map[string]any{item})
+				}
+			}))
+			defer srv.Close()
+			client := NewHostClient(spec.platform, srv.URL, spec.authType, "", "pat123")
+			repos, truncated, err := client.ListRepos(context.Background(), keyword)
+			if err != nil {
+				t.Fatalf("ListRepos: %v", err)
+			}
+			if truncated || len(repos) != 1 || repos[0].Repo != "r3" {
+				t.Fatalf("repos=%+v truncated=%v, want 1 result r3", repos, truncated)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(paths) != 1 {
+				t.Fatalf("expected exactly 1 request, got paths=%v", paths)
+			}
+			if paths[0] != spec.path || queries[0] != spec.query {
+				t.Fatalf("request = %s?%s, want %s?%s", paths[0], queries[0], spec.path, spec.query)
+			}
+		})
 	}
 }
 
-func TestHostClientListReposGiteaServerLimitCap(t *testing.T) {
-	// Simulate a Gitea/Gogs server enforcing MAX_RESPONSE_ITEMS=50 even if a
-	// client requests more. Pagination must continue past page 1 and not hide
-	// repositories or wrongly report truncation.
-	const total = 120
-	var limits []int
-	pageCalls := 0
+func TestNormalizeRepoSearchQuery(t *testing.T) {
+	if got := NormalizeRepoSearchQuery("  docs  "); got != "docs" {
+		t.Fatalf("trim = %q, want docs", got)
+	}
+	long := strings.Repeat("x", 150)
+	if got := NormalizeRepoSearchQuery(long); len([]rune(got)) != 100 {
+		t.Fatalf("long keyword rune length = %d, want 100", len([]rune(got)))
+	}
+	cjk := strings.Repeat("库", 120)
+	if got := NormalizeRepoSearchQuery(cjk); len([]rune(got)) != 100 {
+		t.Fatalf("cjk keyword rune length = %d, want 100", len([]rune(got)))
+	}
+	if got := NormalizeRepoSearchQuery("   "); got != "" {
+		t.Fatalf("blank keyword = %q, want empty", got)
+	}
+}
+
+func TestHostClientListReposGitLabFallbackToMinimal(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		keyword   string
+		wantQuery string
+	}{
+		{name: "empty", keyword: "", wantQuery: ""},
+		{name: "with_search", keyword: "docs", wantQuery: "search=docs"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var paths, queries []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				paths = append(paths, r.URL.EscapedPath())
+				queries = append(queries, r.URL.RawQuery)
+				mu.Unlock()
+				if strings.Contains(r.URL.RawQuery, "membership=true") {
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"message":"filtered query rejected"}`))
+					return
+				}
+				_ = json.NewEncoder(w).Encode([]map[string]any{hostListRepoItem("gitlab", 7)})
+			}))
+			defer srv.Close()
+			client := NewHostClient("gitlab", srv.URL, "token", "", "pat123")
+			repos, truncated, err := client.ListRepos(context.Background(), tc.keyword)
+			if err != nil {
+				t.Fatalf("ListRepos fallback: %v", err)
+			}
+			if truncated || len(repos) != 1 || repos[0].Repo != "r7" {
+				t.Fatalf("repos=%+v truncated=%v", repos, truncated)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(queries) != 2 {
+				t.Fatalf("expected filtered then minimal requests, got %v", queries)
+			}
+			if !strings.Contains(queries[0], "membership=true") {
+				t.Fatalf("first query should be filtered: %v", queries)
+			}
+			if paths[1] != "/api/v4/projects" || queries[1] != tc.wantQuery {
+				t.Fatalf("fallback request = %s?%s, want /api/v4/projects?%s", paths[1], queries[1], tc.wantQuery)
+			}
+		})
+	}
+}
+
+func TestHostClientListReposSearchFallbackFiltersLocally(t *testing.T) {
+	for _, tc := range []struct {
+		platform      string
+		searchPath    string
+		fallbackPath  string
+		fallbackQuery string
+		authKey       string
+		authValue     string
+	}{
+		{
+			platform: "gitea", searchPath: "/api/v1/repos/search",
+			fallbackPath: "/api/v1/user/repos", fallbackQuery: "limit=50&page=1",
+			authKey: "Authorization", authValue: "token pat123",
+		},
+		{
+			platform: "github", searchPath: "/search/repositories",
+			fallbackPath: "/user/repos", fallbackQuery: "per_page=100&page=1&affiliation=owner,collaborator,organization_member&sort=updated",
+			authKey: "Authorization", authValue: "Bearer pat123",
+		},
+	} {
+		tc := tc
+		t.Run(tc.platform, func(t *testing.T) {
+			var mu sync.Mutex
+			var paths, queries []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get(tc.authKey) != tc.authValue {
+					w.WriteHeader(401)
+					return
+				}
+				mu.Lock()
+				paths = append(paths, r.URL.EscapedPath())
+				queries = append(queries, r.URL.RawQuery)
+				mu.Unlock()
+				switch r.URL.EscapedPath() {
+				case tc.searchPath:
+					w.WriteHeader(http.StatusInternalServerError)
+					_, _ = w.Write([]byte(`{"message":"search unavailable"}`))
+				case tc.fallbackPath:
+					_ = json.NewEncoder(w).Encode([]map[string]any{
+						hostListRepoItem(tc.platform, 1),
+						hostListRepoItem(tc.platform, 2),
+					})
+				default:
+					w.WriteHeader(404)
+				}
+			}))
+			defer srv.Close()
+			client := NewHostClient(tc.platform, srv.URL, "token", "", "pat123")
+			// hostListRepoItem names repos r1/r2, descriptions "desc 1"/"desc 2".
+			repos, truncated, err := client.ListRepos(context.Background(), "desc 2")
+			if err != nil {
+				t.Fatalf("ListRepos fallback: %v", err)
+			}
+			if truncated {
+				t.Fatal("unexpected truncation")
+			}
+			if len(repos) != 1 || repos[0].Repo != "r2" {
+				t.Fatalf("fallback must filter to matching repos only, got %+v", repos)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(paths) != 2 || paths[0] != tc.searchPath || paths[1] != tc.fallbackPath {
+				t.Fatalf("paths = %v, want [%s %s]", paths, tc.searchPath, tc.fallbackPath)
+			}
+			if queries[1] != tc.fallbackQuery {
+				t.Fatalf("fallback query = %q, want %q", queries[1], tc.fallbackQuery)
+			}
+		})
+	}
+}
+
+func TestHostClientListReposSearchFailureReturnsErrorWithoutFallbackData(t *testing.T) {
+	// When both the search endpoint and the listing fallback fail, the error is
+	// surfaced instead of returning an unfiltered/mismatched list.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		pageCalls++
-		limit := 0
-		_, _ = fmt.Sscanf(r.URL.Query().Get("limit"), "%d", &limit)
-		limits = append(limits, limit)
-		if limit > 50 {
-			limit = 50
-		}
-		page := 1
-		_, _ = fmt.Sscanf(r.URL.Query().Get("page"), "%d", &page)
-		start := (page - 1) * limit
-		items := make([]map[string]any, 0)
-		for i := start; i < total && i < start+limit; i++ {
-			items = append(items, hostListRepoItem("gitea", i))
-		}
-		_ = json.NewEncoder(w).Encode(items)
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"message":"bad search"}`))
 	}))
 	defer srv.Close()
-	client := NewHostClient("gitea", srv.URL, "token", "", "pat123")
-	repos, truncated, err := client.ListRepos(context.Background())
-	if err != nil {
-		t.Fatalf("ListRepos: %v", err)
-	}
-	if truncated {
-		t.Fatal("unexpected truncation")
-	}
-	if len(repos) != total {
-		t.Fatalf("repo count = %d, want %d", len(repos), total)
-	}
-	if pageCalls != 3 {
-		t.Fatalf("page calls = %d, want 3", pageCalls)
-	}
-	for _, l := range limits {
-		if l != 50 {
-			t.Fatalf("requested limit = %d, want 50 for gitea/gogs", l)
+	for _, platformName := range []string{"gitea", "gogs", "github", "gitlab"} {
+		client := NewHostClient(platformName, srv.URL, "token", "", "pat123")
+		if _, _, err := client.ListRepos(context.Background(), "docs"); err == nil {
+			t.Fatalf("%s: expected error when search and fallback both fail", platformName)
 		}
 	}
 }
@@ -607,12 +786,12 @@ func TestHostClientListReposGitLabNestedSubgroup(t *testing.T) {
 	}))
 	defer srv.Close()
 	client := NewHostClient("gitlab", srv.URL, "token", "", "pat123")
-	repos, truncated, err := client.ListRepos(context.Background())
+	repos, truncated, err := client.ListRepos(context.Background(), "")
 	if err != nil || truncated {
 		t.Fatalf("ListRepos: truncated=%v err=%v", truncated, err)
 	}
 	if len(repos) != 2 {
-		t.Fatalf("repo count = %d, want 2 (nested repo reported, not silently dropped): %+v", len(repos), repos)
+		t.Fatalf("repo count = %d, want 2 (nested repo included): %+v", len(repos), repos)
 	}
 	var nested *HostRepo
 	var normal *HostRepo
@@ -624,11 +803,14 @@ func TestHostClientListReposGitLabNestedSubgroup(t *testing.T) {
 			normal = &repos[i]
 		}
 	}
-	if nested == nil || !nested.Unsupported || nested.SkipReason == "" {
-		t.Fatalf("nested subgroup repo not marked unsupported: %+v", repos)
+	if nested == nil {
+		t.Fatalf("nested subgroup repo missing: %+v", repos)
 	}
-	if normal == nil || normal.Unsupported {
-		t.Fatalf("normal repo marked wrong: %+v", normal)
+	if nested.Owner != "group/sub" || nested.Repo != "docs" {
+		t.Fatalf("nested subgroup owner/repo wrong: %+v", nested)
+	}
+	if normal == nil || normal.Owner != "o1" || normal.Repo != "r1" {
+		t.Fatalf("normal repo wrong: %+v", normal)
 	}
 }
 
@@ -729,7 +911,7 @@ func TestHostClientListEmptyResults(t *testing.T) {
 	}))
 	defer srv.Close()
 	client := NewHostClient("gitea", srv.URL, "token", "", "pat123")
-	repos, truncated, err := client.ListRepos(context.Background())
+	repos, truncated, err := client.ListRepos(context.Background(), "")
 	if err != nil || truncated || repos == nil || len(repos) != 0 {
 		t.Fatalf("empty repos: %+v truncated=%v err=%v", repos, truncated, err)
 	}
@@ -751,7 +933,7 @@ func TestHostClientListErrorsRedactSecret(t *testing.T) {
 	}))
 	defer srv.Close()
 	client := NewHostClient("gitea", srv.URL, "token", "", "supersecret")
-	if _, _, err := client.ListRepos(context.Background()); err == nil {
+	if _, _, err := client.ListRepos(context.Background(), ""); err == nil {
 		t.Fatal("expected repo list error")
 	} else if strings.Contains(err.Error(), "supersecret") || StatusCode(err) != 401 {
 		t.Fatalf("repo error not redacted/status wrong: %v (%d)", err, StatusCode(err))
@@ -767,7 +949,7 @@ func TestHostClientListErrorsRedactSecret(t *testing.T) {
 	}))
 	defer badJSON.Close()
 	c2 := NewHostClient("gitea", badJSON.URL, "token", "", "pat123")
-	if _, _, err := c2.ListRepos(context.Background()); err == nil {
+	if _, _, err := c2.ListRepos(context.Background(), ""); err == nil {
 		t.Fatal("expected parse error for malformed repo list")
 	}
 	if _, _, err := c2.ListBranches(context.Background(), "o", "r"); err == nil {
@@ -777,8 +959,8 @@ func TestHostClientListErrorsRedactSecret(t *testing.T) {
 
 func TestHostClientGetFileEscapesPathSegments(t *testing.T) {
 	owner, repo := "o o", "r#r"
-	ref, filePath := "feature~x/bad?", "a b/c#d.md"
-	wantRefQuery := "ref=feature~x%2Fbad%3F"
+	ref, filePath := "feature/x/bad?", "a b/c#d.md"
+	wantRefQuery := "ref=feature%2Fx%2Fbad%3F"
 	cases := []struct {
 		platform string
 		wantPath string

@@ -177,13 +177,13 @@ export function prepare({ build = true } = {}) {
   fs.rmSync(path.join(projectMaster, 'docs', 'ignored.tmp'), { force: true })
   write('projects/teamcity/docs/master/gitage.push.json', JSON.stringify(pushMeta, null, 2))
 
-  // Feature branch fixture (branchKey feature~x).
+  // Feature branch fixture (branchKey feature%2Fx).
   const pushFeature = JSON.parse(JSON.stringify(pushMeta))
   pushFeature.repository.updated_at = new Date(Date.now() - 86400 * 1000).toISOString()
   pushFeature.head_commit.message = 'feature branch initial'
-  write('projects/teamcity/docs/feature~x/gitage.config.json', JSON.stringify({ type: 'markdown', path: 'docs' }))
-  write('projects/teamcity/docs/feature~x/docs/index.md', '# 特性分支文档\n\n这是 `feature/x` 分支的首页。\n')
-  write('projects/teamcity/docs/feature~x/gitage.push.json', JSON.stringify(pushFeature, null, 2))
+  write('projects/teamcity/docs/feature%2Fx/gitage.config.json', JSON.stringify({ type: 'markdown', path: 'docs' }))
+  write('projects/teamcity/docs/feature%2Fx/docs/index.md', '# 特性分支文档\n\n这是 `feature/x` 分支的首页。\n')
+  write('projects/teamcity/docs/feature%2Fx/gitage.push.json', JSON.stringify(pushFeature, null, 2))
 
   // 2. Local mirror for successful manual deploy E2E.
   const mirrorBase = path.join(runDir, 'mirror')

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRedactionTable(t *testing.T) {
@@ -345,5 +346,39 @@ func TestHostClientAPIFailureLogging(t *testing.T) {
 	}
 	if strings.Contains(out, secret) {
 		t.Errorf("platform failure log leaked secret: %s", out)
+	}
+}
+
+func TestHostClientFailureLogContextAndNoDuplicateFields(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	var buf bytes.Buffer
+	h := slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug, ReplaceAttr: redactSlogAttr})
+	client := NewHostClient("gitlab", srv.URL, "token", "u", "pat-secret")
+	client.Logger = slog.New(h).With("component", "platform")
+	client.CredentialID = "cred_60d5923e"
+	ctx, cancel := context.WithTimeout(WithRequestID(context.Background(), "req_test"), 50*time.Millisecond)
+	defer cancel()
+	if _, err := client.TestConnection(ctx); err == nil {
+		t.Fatal("expected timeout error")
+	} else {
+		if strings.Count(err.Error(), "context deadline exceeded") != 1 {
+			t.Fatalf("error message duplicated underlying cause: %s", err.Error())
+		}
+		if errors.Unwrap(err) == nil {
+			t.Fatalf("error chain should preserve underlying cause: %s", err.Error())
+		}
+	}
+	out := buf.String()
+	if strings.Count(out, "component=") != 1 {
+		t.Errorf("component attribute should appear exactly once: %s", out)
+	}
+	for _, want := range []string{"event=platform.api.failed", "requestId=req_test", "credentialId=cred_60d5923e", "status=0", "error="} {
+		if !strings.Contains(out, want) {
+			t.Errorf("platform failure log missing %q: %s", want, out)
+		}
 	}
 }

@@ -1615,8 +1615,12 @@ func TestCredentialDiscoveryTruncatedAndSkippedHints(t *testing.T) {
 		t.Fatalf("repos: %d %s", r.Status, r.Body)
 	}
 	reposResp := r.JSON(t)
-	if reposResp["truncated"] != true || int(reposResp["total"].(float64)) != 500 {
-		t.Fatalf("repos truncated flag wrong: %s", r.Body)
+	if reposResp["truncated"] != true || int(reposResp["total"].(float64)) != 20 {
+		t.Fatalf("repos should be capped at 20 and flagged truncated: %s", r.Body)
+	}
+	repoItems, _ := reposResp["items"].([]any)
+	if len(repoItems) != 20 {
+		t.Fatalf("repos items = %d, want 20", len(repoItems))
 	}
 	r = app.do(reqOpts{path: "/api/v1/me/credentials/" + credID + "/branches?owner=o&repo=r"})
 	if r.Status != 200 {
@@ -1627,12 +1631,15 @@ func TestCredentialDiscoveryTruncatedAndSkippedHints(t *testing.T) {
 		t.Fatalf("branches truncated flag wrong: %s", r.Body)
 	}
 
-	// GitLab nested subgroup repo is reported via skipped/warnings, not dropped silently.
+	// GitLab nested subgroup repos are fully supported (listed and branch-queryable).
+	var glBranchPath string
+	var glProjectQueries []string
 	gitlabSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.EscapedPath() {
 		case "/api/v4/user":
 			_ = json.NewEncoder(w).Encode(map[string]any{"username": "bob"})
 		case "/api/v4/projects":
+			glProjectQueries = append(glProjectQueries, r.URL.RawQuery)
 			_ = json.NewEncoder(w).Encode([]map[string]any{
 				{
 					"name": "docs", "path": "docs", "path_with_namespace": "group/sub/docs",
@@ -1645,6 +1652,9 @@ func TestCredentialDiscoveryTruncatedAndSkippedHints(t *testing.T) {
 					"namespace": map[string]any{"full_path": "group"},
 				},
 			})
+		case "/api/v4/projects/group%2Fsub%2Fdocs/repository/branches":
+			glBranchPath = r.URL.EscapedPath()
+			_ = json.NewEncoder(w).Encode([]map[string]any{{"name": "main", "default": true}})
 		default:
 			w.WriteHeader(404)
 		}
@@ -1662,18 +1672,120 @@ func TestCredentialDiscoveryTruncatedAndSkippedHints(t *testing.T) {
 		t.Fatalf("gitlab repos: %d %s", r.Status, r.Body)
 	}
 	glResp := r.JSON(t)
-	if int(glResp["total"].(float64)) != 1 || glResp["truncated"] != false {
-		t.Fatalf("gitlab supported repo count/truncated wrong: %s", r.Body)
+	if int(glResp["total"].(float64)) != 2 || glResp["truncated"] != false {
+		t.Fatalf("gitlab repo count/truncated wrong: %s", r.Body)
 	}
-	skipped, _ := glResp["skipped"].([]any)
-	if len(skipped) != 1 || skipped[0].(map[string]any)["fullName"] != "group/sub/docs" {
-		t.Fatalf("gitlab skipped nested repo missing: %s", r.Body)
+	items, _ := glResp["items"].([]any)
+	foundNested := false
+	for _, it := range items {
+		m := it.(map[string]any)
+		if m["fullName"] == "group/sub/docs" && m["owner"] == "group/sub" && m["repo"] == "docs" {
+			foundNested = true
+		}
 	}
-	warnings, _ := glResp["warnings"].([]any)
-	if len(warnings) == 0 || !strings.Contains(warnings[0].(string), "嵌套") {
-		t.Fatalf("gitlab skipped warning missing: %s", r.Body)
+	if !foundNested {
+		t.Fatalf("gitlab nested subgroup repo missing: %s", r.Body)
 	}
-	if r = app.do(reqOpts{path: "/api/v1/me/credentials/" + glID + "/branches?owner=group/sub&repo=docs"}); r.Status != 400 || !strings.Contains(r.String(), "子组") {
-		t.Fatalf("gitlab nested branches should return explicit 400: %d %s", r.Status, r.Body)
+	if r = app.do(reqOpts{path: "/api/v1/me/credentials/" + glID + "/branches?owner=group/sub&repo=docs"}); r.Status != 200 {
+		t.Fatalf("gitlab nested branches should succeed: %d %s", r.Status, r.Body)
+	}
+	if glBranchPath != "/api/v4/projects/group%2Fsub%2Fdocs/repository/branches" {
+		t.Fatalf("gitlab nested branch request path = %q", glBranchPath)
+	}
+	// Keyword q is trimmed and forwarded as GitLab's search parameter.
+	r = app.do(reqOpts{path: "/api/v1/me/credentials/" + glID + "/repos?q=%20%20docs%20api%20%20"})
+	if r.Status != 200 {
+		t.Fatalf("gitlab repos with q: %d %s", r.Status, r.Body)
+	}
+	if len(glProjectQueries) < 2 {
+		t.Fatalf("expected second GitLab projects request, got %v", glProjectQueries)
+	}
+	if got := glProjectQueries[len(glProjectQueries)-1]; got != "membership=true&simple=true&per_page=20&page=1&search=docs+api" {
+		t.Fatalf("gitlab q not forwarded/encoded: %q", got)
+	}
+}
+
+func TestCredentialReposKeywordPassthroughHTTP(t *testing.T) {
+	app := newTestApp(t)
+	if r := app.login("admin", "admin12345"); r.Status != 200 {
+		t.Fatalf("login: %d %s", r.Status, r.Body)
+	}
+	var mu sync.Mutex
+	var searchQueries []string
+	giteaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/user":
+			_ = json.NewEncoder(w).Encode(map[string]any{"login": "alice"})
+		case "/api/v1/repos/search":
+			mu.Lock()
+			searchQueries = append(searchQueries, r.URL.RawQuery)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok": true,
+				"data": []map[string]any{
+					{
+						"full_name": "team/docs", "name": "docs", "owner": map[string]any{"login": "team"},
+						"default_branch": "master", "description": "team docs repo",
+						"html_url": "https://git.local/team/docs",
+					},
+				},
+			})
+		case "/api/v1/user/repos":
+			mu.Lock()
+			searchQueries = append(searchQueries, "list:"+r.URL.RawQuery)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"full_name": "team/docs", "name": "docs", "owner": map[string]any{"login": "team"},
+					"default_branch": "master", "description": "team docs repo",
+				},
+			})
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer giteaSrv.Close()
+	r := app.do(reqOpts{method: "POST", path: "/api/v1/me/credentials", body: map[string]any{
+		"platform": "gitea", "baseUrl": giteaSrv.URL, "name": "search", "secret": "pat-123456",
+	}})
+	if r.Status != 201 {
+		t.Fatalf("create credential: %d %s", r.Status, r.Body)
+	}
+	credID := r.JSON(t)["id"].(string)
+	// and admin route share the same handler; verify q reaches the platform
+	// search endpoint trimmed and URL-encoded on both routes.
+	for _, path := range []string{
+		"/api/v1/me/credentials/" + credID + "/repos?q=%20%20team+docs%20%20",
+		"/api/v1/admin/credentials/" + credID + "/repos?q=team+docs",
+	} {
+		r = app.do(reqOpts{path: path})
+		if r.Status != 200 {
+			t.Fatalf("%s: %d %s", path, r.Status, r.Body)
+		}
+		resp := r.JSON(t)
+		if int(resp["total"].(float64)) != 1 || resp["truncated"] != false {
+			t.Fatalf("%s: response wrong: %s", path, r.Body)
+		}
+	}
+	// Long keywords are bounded to 100 runes before reaching the platform.
+	longQ := strings.Repeat("a", 120)
+	r = app.do(reqOpts{path: "/api/v1/me/credentials/" + credID + "/repos?q=" + longQ})
+	if r.Status != 200 {
+		t.Fatalf("long q repos: %d %s", r.Status, r.Body)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(searchQueries) != 3 {
+		t.Fatalf("search requests = %v, want 3", searchQueries)
+	}
+	for i := 0; i < 2; i++ {
+		want := "q=team+docs&limit=20&page=1"
+		if searchQueries[i] != want {
+			t.Fatalf("search query[%d] = %q, want %q", i, searchQueries[i], want)
+		}
+	}
+	wantLong := "q=" + strings.Repeat("a", 100) + "&limit=20&page=1"
+	if searchQueries[2] != wantLong {
+		t.Fatalf("long search query length = %d, want bounded query %q", len(searchQueries[2]), wantLong[:40])
 	}
 }

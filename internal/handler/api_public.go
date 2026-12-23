@@ -84,10 +84,32 @@ func (h *Handler) apiUserSearch(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"items": opts})
 }
 
+// decodeBranchParams decodes and normalizes the public route params
+// (owner, repo, branch). Owner may be a multi-segment GitLab subgroup.
+func decodeBranchParams(c *gin.Context) (owner, repo, branchKey string, ok bool) {
+	owner, ok = model.DecodePathSegment(c.Param("user"))
+	if !ok || !model.IsValidOwnerPath(owner) {
+		return "", "", "", false
+	}
+	repo, ok = model.DecodePathSegment(c.Param("project"))
+	if !ok || !model.IsValidOwnerOrRepo(repo) {
+		return "", "", "", false
+	}
+	branchKey, _, ok = model.NormalizeBranchKey(c.Param("branch"))
+	if !ok {
+		return "", "", "", false
+	}
+	return owner, repo, branchKey, true
+}
+
 // requireBranchAccess answers 403 when the viewer may not see the branch content.
 // Must run after the maintenance/anonymous contentGate.
 func (h *Handler) requireBranchAccess(c *gin.Context) (string, string, string, bool) {
-	owner, repo, branchKey := c.Param("user"), c.Param("project"), c.Param("branch")
+	owner, repo, branchKey, ok := decodeBranchParams(c)
+	if !ok {
+		respondError(c, model.ErrNotFound("项目分支不存在"))
+		return "", "", "", false
+	}
 	if !h.Content.BranchAccess(currentUser(c), owner, repo, branchKey) {
 		respondError(c, model.ErrForbidden("无权访问该仓库或内容不存在"))
 		return owner, repo, branchKey, false
@@ -109,8 +131,8 @@ func (h *Handler) apiListProjects(c *gin.Context) {
 
 func (h *Handler) apiUserProjects(c *gin.Context) {
 	page, pageSize := pageParams(c)
-	user := c.Param("user")
-	if !model.IsValidOwnerOrRepo(user) {
+	user, ok := model.DecodePathSegment(c.Param("user"))
+	if !ok || !model.IsValidOwnerPath(user) {
 		respondError(c, model.ErrNotFound("用户不存在"))
 		return
 	}

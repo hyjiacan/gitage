@@ -109,7 +109,7 @@ test('1. 公开站点：首页、项目列表、用户页与文档渲染', async
   await expect(page.getByRole('link', { name: '下载', exact: true })).toHaveCount(0)
 
   // 多级分支 feature/x
-  await page.goto('/projects/teamcity/docs/feature~x/')
+  await page.goto('/projects/teamcity/docs/feature%2Fx/')
   await expect(page.locator('.branch-ident')).toContainText('feature/x')
   await expect(page.locator('.markdown-body h1')).toHaveText('特性分支文档')
   await expect(page.locator('.markdown-body')).toContainText('feature/x 分支的首页')
@@ -274,9 +274,9 @@ test('3. 管理后台：登录、凭据、仓库 Hook、手动部署与发布验
   dialog = page.locator('.el-dialog')
   await dialog.locator('.el-select').first().click()
   await page.locator('.el-select-dropdown__item', { hasText: 'e2e-platform' }).click()
-  // 从平台仓库列表选择（按凭据加载有权限的仓库；el-select-v2 虚拟滚动 + 自定义过滤）
+  // 从平台仓库远程搜索选择（空关键字加载前 20 条；输入关键字防抖后远程搜索）
   const repoFormItem = dialog.locator('.el-form-item', { hasText: '选择仓库' })
-  await repoFormItem.getByText('共 6 个仓库，可输入名称或描述筛选').waitFor()
+  await repoFormItem.getByText(/仅显示前 20 条匹配结果，不代表该凭据下的全部仓库/).waitFor()
   await repoFormItem.locator('.el-select').click()
   const repoPopper = page.locator('.repo-select-popper')
   await expect(repoPopper).toBeVisible()
@@ -291,12 +291,11 @@ test('3. 管理后台：登录、凭据、仓库 Hook、手动部署与发布验
   await expect(longDesc).toHaveAttribute('title', /超长描述用于验证下拉弹层宽度限制/)
   await expect(longRepoOption.locator('.repo-option-name')).toHaveAttribute('title', /extreme-long-repository-name/)
   expect(await longDesc.evaluate((el) => el.scrollWidth > el.clientWidth)).toBeTruthy()
-  // 按描述筛选（大小写不敏感，匹配 owner/repo/描述）
+  // 远程关键字搜索（300ms 防抖后请求平台 search 接口并替换选项）
   const repoFilterInput = repoFormItem.locator('.el-select input')
   await repoFilterInput.fill('ARCHIVE-KEYWORD')
   await expect(repoPopper.locator('.el-select-dropdown__item', { hasText: 'mockorg/archive-site' })).toBeVisible()
   await expect(repoPopper.locator('.el-select-dropdown__item', { hasText: 'mockorg/mockrepo' })).toHaveCount(0)
-  await expect(repoFormItem).toContainText('当前匹配 1 个')
   await repoFilterInput.fill('mockrepo')
   await page.locator('.el-select-dropdown__item', { hasText: 'mockorg/mockrepo' }).click()
   await expect(dialog.getByPlaceholder('例如 teamcity')).toHaveValue('mockorg')

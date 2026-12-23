@@ -318,8 +318,6 @@ export interface CredentialRepo {
   description: string
   private: boolean
   webUrl: string
-  unsupported?: boolean
-  skipReason?: string
 }
 
 export interface CredentialBranch {
@@ -331,7 +329,6 @@ export interface CredentialReposResponse {
   items: CredentialRepo[]
   total: number
   truncated: boolean
-  skipped?: CredentialRepo[]
   warnings?: string[]
 }
 

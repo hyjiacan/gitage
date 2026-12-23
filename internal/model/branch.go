@@ -4,43 +4,46 @@ import (
 	"strings"
 )
 
-// EncodeBranchKey encodes a real branch name into a single path segment.
-// '~' becomes '~~' and '/' becomes '~', e.g. "feature/x" -> "feature~x".
+const maxBranchKeyInput = 1024
+
+// EncodeBranchKey encodes a real branch name into its canonical single path
+// segment using RFC 3986 percent-encoding, e.g. "feature/x" -> "feature%2Fx".
 func EncodeBranchKey(branch string) string {
-	var b strings.Builder
-	for _, r := range branch {
-		switch r {
-		case '~':
-			b.WriteString("~~")
-		case '/':
-			b.WriteString("~")
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
+	return EncodePathSegment(branch)
 }
 
-// DecodeBranchKey reverses EncodeBranchKey.
+// DecodeBranchKey reverses EncodeBranchKey by decoding exactly one layer of
+// percent-encoding. It does not validate the resulting branch name.
 func DecodeBranchKey(key string) (string, bool) {
-	var b strings.Builder
-	runes := []rune(key)
-	for i := 0; i < len(runes); i++ {
-		if runes[i] == '~' {
-			if i+1 >= len(runes) {
-				return "", false
-			}
-			if runes[i+1] == '~' {
-				b.WriteRune('~')
-				i++
-			} else {
-				b.WriteRune('/')
-			}
-		} else {
-			b.WriteRune(runes[i])
-		}
+	return DecodePathSegment(key)
+}
+
+// NormalizeBranchKey accepts a percent-encoded branch key and returns
+// (canonicalKey, branchName, ok).
+func NormalizeBranchKey(key string) (string, string, bool) {
+	if key == "" || len(key) > maxBranchKeyInput {
+		return "", "", false
 	}
-	return b.String(), true
+	if strings.ContainsAny(key, "/\\") {
+		return "", "", false
+	}
+	branch, ok := DecodePathSegment(key)
+	if !ok {
+		return "", "", false
+	}
+	if err := ValidateBranchName(branch); err != nil {
+		return "", "", false
+	}
+	return EncodeBranchKey(branch), branch, true
+}
+
+// CanonicalBranchKey returns the canonical encoded key for key, or key itself
+// when it cannot be normalized (diagnostic keys only).
+func CanonicalBranchKey(key string) string {
+	if canonical, _, ok := NormalizeBranchKey(key); ok {
+		return canonical
+	}
+	return key
 }
 
 // ValidateBranchName validates a real branch name (may contain '/').
@@ -75,10 +78,9 @@ func ValidateBranchName(name string) error {
 			return NewValidation("分支名包含控制字符", map[string]any{"field": "branch"})
 		}
 		switch r {
-		case '\\', ':', '*', '?', '"', '<', '>', '|', ' ', '\t', '~', '^', '[':
-			// '~' is rejected because git itself forbids it in ref names and the
-			// branchKey encoding (~ for '/', ~~ for '~') would be ambiguous when
-			// both characters are adjacent.
+		case '\\', ':', '*', '?', '"', '<', '>', '|', ' ', '\t', '~', '^', '[', '%':
+			// '~' and '^' are rejected by git-check-ref-format; '%' is rejected
+			// to keep branch names unambiguous when percent-encoded.
 			return NewValidation("分支名包含非法字符", map[string]any{"field": "branch"})
 		}
 	}
@@ -99,31 +101,10 @@ func isWindowsReservedName(name string) bool {
 	return false
 }
 
-// ValidateBranchKey validates that a branchKey is a safe single path segment and decodes cleanly.
+// ValidateBranchKey validates that a branchKey is a safe single path segment
+// and decodes cleanly.
 func ValidateBranchKey(key string) error {
-	if key == "" || len(key) > 250 {
-		return NewValidation("非法的分支标识", map[string]any{"field": "branch"})
-	}
-	if strings.Contains(key, "/") || strings.Contains(key, "\\") || strings.Contains(key, "..") {
-		return NewValidation("非法的分支标识", map[string]any{"field": "branch"})
-	}
-	for _, r := range key {
-		if r < 0x20 || r == 0x7f {
-			return NewValidation("非法的分支标识", map[string]any{"field": "branch"})
-		}
-		switch r {
-		case ':', '*', '?', '"', '<', '>', '|':
-			return NewValidation("非法的分支标识", map[string]any{"field": "branch"})
-		}
-	}
-	if strings.HasSuffix(key, ".") || strings.HasSuffix(key, " ") || isWindowsReservedName(key) {
-		return NewValidation("非法的分支标识", map[string]any{"field": "branch"})
-	}
-	branch, ok := DecodeBranchKey(key)
-	if !ok {
-		return NewValidation("非法的分支标识", map[string]any{"field": "branch"})
-	}
-	if err := ValidateBranchName(branch); err != nil {
+	if _, _, ok := NormalizeBranchKey(key); !ok {
 		return NewValidation("非法的分支标识", map[string]any{"field": "branch"})
 	}
 	return nil

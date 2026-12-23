@@ -226,11 +226,11 @@ func TestCredentialsAndBindings(t *testing.T) {
 	if err != nil || secret != "v1:x:y:z" || platformName != "gitea" || base != "https://git.x" || authType != "token" || username != "" {
 		t.Fatalf("credential secret: %s %s %s %s %s %v", secret, platformName, base, authType, username, err)
 	}
-	b := &model.RepositoryBinding{ID: "bind_1", CredentialID: "cred_1", Owner: "o", Repo: "r", Branch: "feature/x", BranchKey: "feature~x", Enabled: true, OwnerUserID: u.ID}
+	b := &model.RepositoryBinding{ID: "bind_1", CredentialID: "cred_1", Owner: "o", Repo: "r", Branch: "feature/x", BranchKey: "feature%2Fx", Enabled: true, OwnerUserID: u.ID}
 	if err := st.CreateBinding(b); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.CreateBinding(&model.RepositoryBinding{ID: "bind_2", CredentialID: "cred_1", Owner: "o", Repo: "r", Branch: "feature/x", BranchKey: "feature~x", Enabled: true}); err == nil {
+	if err := st.CreateBinding(&model.RepositoryBinding{ID: "bind_2", CredentialID: "cred_1", Owner: "o", Repo: "r", Branch: "feature/x", BranchKey: "feature%2Fx", Enabled: true}); err == nil {
 		t.Fatal("expected binding unique conflict")
 	}
 	// Different branch on same repo is allowed.
@@ -238,7 +238,7 @@ func TestCredentialsAndBindings(t *testing.T) {
 		t.Fatalf("multi-branch binding should be allowed: %v", err)
 	}
 	gotB, err := st.GetBinding("bind_1")
-	if err != nil || gotB == nil || gotB.CredentialName != "prod" || gotB.Platform != "gitea" || gotB.BranchKey != "feature~x" {
+	if err != nil || gotB == nil || gotB.CredentialName != "prod" || gotB.Platform != "gitea" || gotB.BranchKey != "feature%2Fx" {
 		t.Fatalf("get binding: %+v %v", gotB, err)
 	}
 	byRepo, _ := st.ListBindingsByRepo("o", "r")

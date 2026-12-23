@@ -263,6 +263,19 @@ var migrations = [][]string{
 		`ALTER TABLE session_v5 RENAME TO session`,
 		`CREATE INDEX IF NOT EXISTS idx_session_user ON session(user_id)`,
 	},
+	// Version 6: backfill terminal deploy task progress fields for rows that
+	// existed before version 4. The v4 ALTER TABLE defaults set every old row's
+	// progress_stage to 'queued', so completed tasks were rendered as queued.
+	{
+		`UPDATE deploy_task
+		 SET progress = 100,
+		     progress_stage = 'done',
+		     progress_detail = CASE WHEN progress_detail IN ('', '等待执行') THEN '部署完成' ELSE progress_detail END
+		 WHERE status = 'success' AND (progress_stage <> 'done' OR progress < 100)`,
+		`UPDATE deploy_task
+		 SET progress_stage = 'failed'
+		 WHERE status = 'failed' AND progress_stage <> 'failed'`,
+	},
 }
 
 func (s *Store) migrate() error {

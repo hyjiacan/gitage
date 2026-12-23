@@ -1,4 +1,5 @@
 import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from './client'
+import { encodeSegment } from '@/utils/path'
 import type {
   AdminSessionItem,
   AuditLog,
@@ -37,23 +38,23 @@ export const getMeta = () => apiGet<MetaInfo>('/meta')
 export const listProjects = (params: { user?: string; page?: number; pageSize?: number; sort?: string }) =>
   apiGet<ListResponse<ProjectItem>>('/projects', params)
 export const listUserProjects = (user: string, params: { page?: number; pageSize?: number }) =>
-  apiGet<ListResponse<ProjectItem>>(`/users/${encodeURIComponent(user)}/projects`, params)
+  apiGet<ListResponse<ProjectItem>>(`/users/${encodeSegment(user)}/projects`, params)
 export const getOverview = (owner: string, repo: string, branchKey: string) =>
-  apiGet<BranchOverview>(`/projects/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branchKey)}`)
+  apiGet<BranchOverview>(`/projects/${encodeSegment(owner)}/${encodeSegment(repo)}/${branchKey}`)
 export const getTree = (owner: string, repo: string, branchKey: string, path = '') =>
-  apiGet<{ path: string; items: TreeNode[] }>(`/projects/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branchKey)}/tree`, { path })
+  apiGet<{ path: string; items: TreeNode[] }>(`/projects/${encodeSegment(owner)}/${encodeSegment(repo)}/${branchKey}/tree`, { path })
 export const getCatalog = (owner: string, repo: string, branchKey: string) =>
-  apiGet<{ items: CatalogNode[] }>(`/projects/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branchKey)}/catalog`)
+  apiGet<{ items: CatalogNode[] }>(`/projects/${encodeSegment(owner)}/${encodeSegment(repo)}/${branchKey}/catalog`)
 export const readFile = (owner: string, repo: string, branchKey: string, path: string) =>
-  apiGet<FileContentResponse>(`/projects/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branchKey)}/file`, { path })
+  apiGet<FileContentResponse>(`/projects/${encodeSegment(owner)}/${encodeSegment(repo)}/${branchKey}/file`, { path })
 export const getFileMeta = (owner: string, repo: string, branchKey: string, paths: string[]) =>
-  apiGet<{ items: MetaItem[] }>(`/projects/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branchKey)}/file-meta`, { paths: paths.join(',') })
+  apiGet<{ items: MetaItem[] }>(`/projects/${encodeSegment(owner)}/${encodeSegment(repo)}/${branchKey}/file-meta`, { paths: paths.join(',') })
 export const getDeployStatus = (owner: string, repo: string, branchKey: string) =>
-  apiGet<DeployStatus>(`/projects/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branchKey)}/deploy-status`)
+  apiGet<DeployStatus>(`/projects/${encodeSegment(owner)}/${encodeSegment(repo)}/${branchKey}/deploy-status`)
 export const getRecentUpdates = (owner: string, repo: string, branchKey: string, limit = 50) =>
-  apiGet<{ items: RecentItem[] }>(`/projects/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branchKey)}/recent-updates`, { limit })
+  apiGet<{ items: RecentItem[] }>(`/projects/${encodeSegment(owner)}/${encodeSegment(repo)}/${branchKey}/recent-updates`, { limit })
 export const searchFiles = (owner: string, repo: string, branchKey: string, q: string, limit = 50) =>
-  apiGet<SearchResult>(`/projects/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branchKey)}/search`, { q, limit })
+  apiGet<SearchResult>(`/projects/${encodeSegment(owner)}/${encodeSegment(repo)}/${branchKey}/search`, { q, limit })
 
 // Auth
 export const getAuthProviders = () => apiGet<AuthProvidersResponse>('/auth/providers')
@@ -100,8 +101,11 @@ export const updateCredential = (scope: Scope, id: string, data: CredentialInput
 export const deleteCredential = (scope: Scope, id: string) => apiDelete<void>(`${scopeBase(scope)}/credentials/${encodeURIComponent(id)}`)
 export const testCredential = (scope: Scope, id: string) =>
   apiPost<{ ok: boolean; message: string; username?: string }>(`${scopeBase(scope)}/credentials/${encodeURIComponent(id)}/test`)
-export const listCredentialRepos = (scope: Scope, id: string) =>
-  apiGet<CredentialReposResponse>(`${scopeBase(scope)}/credentials/${encodeURIComponent(id)}/repos`)
+export const listCredentialRepos = (scope: Scope, id: string, q?: string) =>
+  apiGet<CredentialReposResponse>(
+    `${scopeBase(scope)}/credentials/${encodeURIComponent(id)}/repos`,
+    q && q.trim() ? { q: q.trim() } : undefined,
+  )
 export const listCredentialBranches = (scope: Scope, id: string, owner: string, repo: string) =>
   apiGet<CredentialBranchesResponse>(`${scopeBase(scope)}/credentials/${encodeURIComponent(id)}/branches`, { owner, repo })
 

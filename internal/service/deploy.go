@@ -239,7 +239,7 @@ func (d *DeployService) stagingRoot() string {
 }
 
 func (d *DeployService) oldDirFor(owner, repo, branchKey string) string {
-	return filepath.Join(d.stagingRoot(), ".old", owner, repo, branchKey)
+	return BranchDirPath(filepath.Join(d.stagingRoot(), ".old"), owner, repo, branchKey)
 }
 
 // recoverStaging restores interrupted swaps and removes orphan staging directories.
@@ -277,6 +277,11 @@ func (d *DeployService) recoverStaging() {
 				}
 				oldPath := filepath.Join(oldRoot, oe.Name(), re.Name(), be.Name())
 				target := filepath.Join(d.Cfg.Paths.ProjectRoot, oe.Name(), re.Name(), be.Name())
+				if owner, ok := model.DecodePathSegment(oe.Name()); ok && model.IsValidOwnerPath(owner) {
+					if branchKey, _, ok2 := model.NormalizeBranchKey(be.Name()); ok2 {
+						target = BranchDirPath(d.Cfg.Paths.ProjectRoot, owner, re.Name(), branchKey)
+					}
+				}
 				if !platform.DirExists(target) {
 					_ = os.MkdirAll(filepath.Dir(target), 0o755)
 					if err := platform.RenameWithRetry(oldPath, target, 20); err != nil && d.Log != nil {
@@ -369,7 +374,7 @@ func (d *DeployService) execute(task model.DeployTask) {
 		return
 	}
 	run.task.CommitAfter = commit
-	target := filepath.Join(d.Cfg.Paths.ProjectRoot, binding.Owner, binding.Repo, binding.BranchKey)
+	target := BranchDirPath(d.Cfg.Paths.ProjectRoot, binding.Owner, binding.Repo, binding.BranchKey)
 	full := BranchFullName(binding.Owner, binding.Repo, binding.BranchKey)
 	run.progress(75, model.DeployStagePublishing, "正在发布新版本")
 	unlock := d.Locks.Lock(full)
@@ -559,7 +564,7 @@ func (d *DeployService) TriggerManualCtx(ctx context.Context, actor *model.User,
 		return nil, model.ErrConflict("平台凭据已被管理员禁用，无法部署")
 	}
 	var push map[string]any
-	pushPath := filepath.Join(d.Cfg.Paths.ProjectRoot, b.Owner, b.Repo, b.BranchKey, "gitage.push.json")
+	pushPath := filepath.Join(BranchDirPath(d.Cfg.Paths.ProjectRoot, b.Owner, b.Repo, b.BranchKey), "gitage.push.json")
 	if data, err := os.ReadFile(pushPath); err == nil {
 		_ = json.Unmarshal(data, &push)
 	}

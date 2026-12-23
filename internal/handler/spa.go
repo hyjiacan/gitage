@@ -38,7 +38,12 @@ func (h *Handler) noRoute(c *gin.Context) {
 	if (p == "/projects" || strings.HasPrefix(p, "/projects/")) && !strings.HasSuffix(p, "/") {
 		last := p[strings.LastIndex(p, "/")+1:]
 		if !strings.Contains(last, ".") {
-			target := p + "/"
+			// Preserve percent-encoding such as %2F in owner/branch segments.
+			escaped := c.Request.URL.EscapedPath()
+			if !strings.HasSuffix(escaped, "/") {
+				escaped += "/"
+			}
+			target := escaped
 			if q := c.Request.URL.RawQuery; q != "" {
 				target += "?" + q
 			}

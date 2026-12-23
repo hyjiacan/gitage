@@ -166,7 +166,7 @@
             <el-radio-button value="manual">手动输入</el-radio-button>
           </el-radio-group>
           <div class="faint source-hint">
-            {{ createForm.source === 'platform' ? '自动加载该凭据可访问的仓库与分支；若仓库不在列表中，可切换为手动输入。' : '手动填写 owner / repo / 分支，适合列表未返回或自定义分支。' }}
+            {{ createForm.source === 'platform' ? '最多显示前 20 条匹配结果，不代表该凭据下的全部仓库；输入关键字缩小范围（主要匹配仓库名称/路径），搜不到可切换「手动输入」填写仓库 URL。' : '可直接粘贴仓库 URL 自动解析 owner / repo，也可手动填写；适合列表未返回或自定义分支。' }}
           </div>
         </el-form-item>
 
@@ -176,20 +176,22 @@
               v-model="selectedRepoFullName"
               :options="repoSelectOptions"
               filterable
+              remote
+              :remote-method="filterRepos"
+              :debounce="300"
               clearable
               :loading="reposLoading"
-              :filter-method="filterRepos"
               :item-height="34"
               :height="288"
               popper-class="repo-select-popper"
-              no-data-text="没有可访问的仓库"
-              no-match-text="没有匹配的仓库，请调整关键词"
-              placeholder="选择该凭据有权限的仓库"
+              no-data-text="未获取到仓库，可输入关键字搜索，或切换「手动输入」填写仓库 URL"
+              no-match-text="没有匹配的仓库，请调整关键字，或切换「手动输入」填写仓库 URL"
+              placeholder="输入关键字搜索仓库（最多显示前 20 条）"
               style="width: 100%"
               @change="onRepoSelect"
             >
               <template #loading>
-                <span>正在加载仓库列表…</span>
+                <span>正在搜索仓库…</span>
               </template>
               <template #empty>
                 <span>{{ repoEmptyText }}</span>
@@ -203,21 +205,25 @@
               </template>
             </el-select-v2>
             <div v-if="!createForm.credentialId" class="faint source-hint">请先选择平台凭据。</div>
-            <div v-else-if="reposLoading" class="faint source-hint" role="status">正在加载仓库列表…</div>
+            <div v-else-if="reposLoading" class="faint source-hint" role="status">正在搜索仓库…</div>
             <div v-else-if="reposError" class="error-alert repo-error" role="alert">
               <span>仓库加载失败：{{ reposError }}（可切换为「手动输入」）</span>
-              <el-button size="small" @click="loadRepos()">重试</el-button>
+              <el-button size="small" @click="loadRepos(reposKeyword)">重试</el-button>
             </div>
             <div v-else-if="reposLoadedFor === createForm.credentialId && repos.length === 0" class="faint source-hint">
-              {{ reposWarnings.length > 0 ? '该凭据下没有可绑定的仓库（部分仓库暂不支持，详见下方提示）。' : '该凭据下没有可访问的仓库，可点击重试或切换为「手动输入」。' }}
-              <el-button size="small" link type="primary" @click="loadRepos()">重试</el-button>
+              <template v-if="reposKeyword">未找到匹配「{{ reposKeyword }}」的仓库（仅显示前 20 条匹配结果，不代表全部仓库）；可调整关键字，或切换「手动输入」填写仓库 URL。</template>
+              <template v-else>未返回仓库（仅显示前 20 条匹配结果，不代表全部仓库）；可点击重试、输入关键字搜索，或切换「手动输入」填写仓库 URL。</template>
+              <el-button size="small" link type="primary" @click="loadRepos(reposKeyword)">重试</el-button>
             </div>
             <div v-else-if="reposLoadedFor === createForm.credentialId && repos.length > 0" class="faint source-hint repo-count-hint" role="status">
-              共 {{ repos.length }} 个仓库，可输入名称或描述筛选
-              <template v-if="repoQuery.trim()">（当前匹配 {{ repoSelectOptions.length }} 个）</template>
+              仅显示前 20 条匹配结果，不代表该凭据下的全部仓库；可输入关键字缩小范围（主要匹配仓库名称/路径），或切换「手动输入」填写仓库 URL。
             </div>
-            <div v-if="reposLoadedFor === createForm.credentialId && reposTruncated" class="warning-alert repo-warning" role="status">
-              <span>仓库列表已达到分页上限，仅显示前 {{ repos.length }} 条，可能还有更多仓库未列出；可切换为「手动输入」直接填写 owner / repo。</span>
+            <div
+              v-if="reposLoadedFor === createForm.credentialId && (reposTruncated || repos.length >= 20)"
+              class="warning-alert repo-warning"
+              role="status"
+            >
+              <span>最多显示前 20 条匹配结果，可能还有更多匹配仓库未列出；请输入更精确的关键字搜索更多，或切换「手动输入」填写仓库 URL。</span>
             </div>
             <div v-if="reposLoadedFor === createForm.credentialId && reposWarnings.length > 0" class="warning-alert repo-warning" role="status">
               <span v-for="(w, idx) in reposWarnings" :key="idx" class="repo-warning-line">{{ w }}</span>
@@ -269,8 +275,23 @@
         </template>
 
         <template v-else>
+          <el-form-item label="仓库 URL（可选）">
+            <el-input
+              v-model="repoUrlInput"
+              clearable
+              placeholder="粘贴仓库地址，例如 https://gitlab.example.com/group/sub/repo.git"
+              @input="onRepoUrlInput"
+              @blur="onRepoUrlInput"
+            />
+            <div v-if="parsedRepoUrl" class="faint source-hint" role="status">
+              已解析：owner = <span class="mono-text">{{ parsedRepoUrl.owner }}</span>，repo =
+              <span class="mono-text">{{ parsedRepoUrl.repo }}</span>
+            </div>
+            <div v-else-if="repoUrlInput.trim()" class="faint source-hint">暂未识别出仓库地址，请检查格式或直接填写下方 owner / repo。</div>
+            <div v-else class="faint source-hint">支持 HTTPS / SSH（git@host:group/repo.git）及浏览器中的仓库页面地址。</div>
+          </el-form-item>
           <el-form-item label="仓库 owner" required :error="createErrors.owner">
-            <el-input v-model="createForm.owner" placeholder="例如 teamcity" />
+            <el-input v-model="createForm.owner" placeholder="例如 teamcity 或 group/sub" />
           </el-form-item>
           <el-form-item label="仓库名 repo" required :error="createErrors.repo">
             <el-input v-model="createForm.repo" placeholder="例如 docs" />
@@ -456,6 +477,7 @@ import {
 } from '@/api'
 import { errorMessage } from '@/api/client'
 import { publicProjectPath } from '@/utils/path'
+import { parseRepoUrl } from '@/utils/repoUrl'
 import { formatSize } from '@/utils/time'
 import EmptyState from '@/components/EmptyState.vue'
 import LoadingState from '@/components/LoadingState.vue'
@@ -602,6 +624,8 @@ const createForm = reactive({
 })
 
 const selectedRepoFullName = ref('')
+const repoUrlInput = ref('')
+const parsedRepoUrl = computed(() => parseRepoUrl(repoUrlInput.value))
 const repos = ref<CredentialRepo[]>([])
 const reposLoading = ref(false)
 const reposError = ref('')
@@ -609,6 +633,7 @@ const reposLoadedFor = ref('')
 const reposTruncated = ref(false)
 const reposWarnings = ref<string[]>([])
 const repoQuery = ref('')
+const reposKeyword = ref('')
 const branches = ref<CredentialBranch[]>([])
 const branchesLoading = ref(false)
 const branchesError = ref('')
@@ -617,27 +642,24 @@ const branchesTruncated = ref(false)
 let reposReqSeq = 0
 let branchesReqSeq = 0
 
-// el-select-v2 uses virtual scrolling for large repository lists. Its
-// filter-method is a hook (not a predicate): we filter the option list here and
-// expose the resulting options while keeping fullName as the value/label.
-const repoSelectOptions = computed(() => {
-  const q = repoQuery.value.trim().toLowerCase()
-  const list = q
-    ? repos.value.filter((r) =>
-        [r.fullName, r.owner, r.repo, r.description].some((v) => (v || '').toLowerCase().includes(q)),
-      )
-    : repos.value
-  return list.map((r) => ({
+// Remote search returns at most 20 repositories; options reflect the latest
+// server response as-is (no local filtering), keeping fullName as value/label.
+const repoSelectOptions = computed(() =>
+  repos.value.map((r) => ({
     value: r.fullName,
     label: r.fullName,
     private: r.private,
     description: r.description || '',
-  }))
-})
+  })),
+)
 
 const repoEmptyText = computed(() => {
-  if (repos.value.length === 0) return '没有可访问的仓库'
-  return repoQuery.value.trim() ? '没有匹配的仓库，请调整关键词' : '没有可访问的仓库'
+  if (reposLoading.value) return '正在搜索仓库…'
+  if (reposError.value) return '仓库加载失败，可切换「手动输入」填写仓库 URL'
+  if (reposKeyword.value) {
+    return `未找到匹配「${reposKeyword.value}」的仓库（最多显示前 20 条匹配结果，不代表全部仓库），可调整关键字或切换「手动输入」`
+  }
+  return '未返回仓库（最多显示前 20 条匹配结果，不代表全部仓库），可输入关键字搜索，或切换「手动输入」填写仓库 URL'
 })
 
 const branchSelectOptions = computed(() => {
@@ -648,8 +670,19 @@ const branchSelectOptions = computed(() => {
   return options
 })
 
+// select-v2 calls remote-method after its built-in 300ms debounce; the request
+// sequence guard in loadRepos discards stale responses.
 function filterRepos(query: string) {
-  repoQuery.value = query || ''
+  const q = query || ''
+  repoQuery.value = q
+  loadRepos(q, { resetSelection: false })
+}
+
+function onRepoUrlInput() {
+  const parsed = parsedRepoUrl.value
+  if (!parsed) return
+  createForm.owner = parsed.owner
+  createForm.repo = parsed.repo
 }
 
 const editOpen = ref(false)
@@ -764,11 +797,13 @@ function resetRepoDiscovery() {
   reposTruncated.value = false
   reposWarnings.value = []
   repoQuery.value = ''
+  reposKeyword.value = ''
   resetBranches()
 }
 
 function openCreate() {
   resetRepoDiscovery()
+  repoUrlInput.value = ''
   createForm.credentialId = credentials.value.find((c) => c.enabled !== false)?.id || ''
   createForm.source = 'platform'
   createForm.owner = ''
@@ -778,32 +813,37 @@ function openCreate() {
   createForm.visibility = 'public'
   createForm.autoDeploy = meta.info.features?.deployAutoDefault !== false
   createOpen.value = true
-  if (createForm.credentialId) loadRepos()
+  if (createForm.credentialId) loadRepos('')
 }
 
-async function loadRepos() {
+async function loadRepos(keyword = repoQuery.value, opts: { resetSelection?: boolean } = {}) {
   const credId = createForm.credentialId
+  const q = (keyword || '').trim()
+  repoQuery.value = q
   reposReqSeq++
   const mySeq = reposReqSeq
-  selectedRepoFullName.value = ''
+  if (opts.resetSelection !== false) {
+    selectedRepoFullName.value = ''
+    resetBranches()
+  }
   repos.value = []
   reposError.value = ''
   reposTruncated.value = false
   reposWarnings.value = []
-  repoQuery.value = ''
-  resetBranches()
   if (!credId) {
     reposLoading.value = false
     reposLoadedFor.value = ''
+    reposKeyword.value = ''
     return
   }
   reposLoading.value = true
   reposLoadedFor.value = credId
   try {
-    const res = await listCredentialRepos(props.scope, credId)
+    const res = await listCredentialRepos(props.scope, credId, q)
     if (mySeq !== reposReqSeq || createForm.credentialId !== credId) return
     repos.value = res.items || []
-    reposTruncated.value = !!res.truncated
+    reposKeyword.value = q
+    reposTruncated.value = !!res.truncated || repos.value.length >= 20
     reposWarnings.value = Array.isArray(res.warnings) ? res.warnings : []
     const match = repos.value.find(
       (r) => r.owner === createForm.owner.trim() && r.repo === createForm.repo.trim(),
@@ -819,6 +859,7 @@ async function loadRepos() {
     repos.value = []
     reposTruncated.value = false
     reposWarnings.value = []
+    reposKeyword.value = q
   } finally {
     if (mySeq === reposReqSeq) reposLoading.value = false
   }
@@ -879,7 +920,7 @@ function onCredentialChange() {
     createForm.source = 'manual'
     return
   }
-  if (createForm.source === 'platform' && createForm.credentialId) loadRepos()
+  if (createForm.source === 'platform' && createForm.credentialId) loadRepos('')
 }
 
 function onSourceChange() {
@@ -889,7 +930,7 @@ function onSourceChange() {
   }
   if (!createForm.credentialId) return
   if (reposLoadedFor.value !== createForm.credentialId) {
-    loadRepos()
+    loadRepos('')
     return
   }
   const match = repos.value.find((r) => r.owner === createForm.owner.trim() && r.repo === createForm.repo.trim())

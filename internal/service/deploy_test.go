@@ -262,7 +262,7 @@ func TestNestedBranchAndTagDeploy(t *testing.T) {
 
 	// Nested branch deploy.
 	env := setupDeployEnv(t, repo, "feature/x", model.FileInfoLazy)
-	if env.binding.BranchKey != "feature~x" {
+	if env.binding.BranchKey != "feature%2Fx" {
 		t.Fatalf("branchKey = %s", env.binding.BranchKey)
 	}
 	task := env.addTask("push", "refs/heads/feature/x", "feature/x", "nested-1")
@@ -271,12 +271,12 @@ func TestNestedBranchAndTagDeploy(t *testing.T) {
 	if done.Status != model.TaskSuccess {
 		t.Fatalf("nested deploy failed: %+v", done)
 	}
-	target := filepath.Join(env.cfg.Paths.ProjectRoot, "o", "r", "feature~x")
+	target := filepath.Join(env.cfg.Paths.ProjectRoot, "o", "r", "feature%2Fx")
 	data, err := os.ReadFile(filepath.Join(target, "docs", "index.md"))
 	if err != nil || string(data) != "# Feature X" {
 		t.Fatalf("nested branch content wrong: %q %v", data, err)
 	}
-	ov, err := env.content.Overview("o", "r", "feature~x")
+	ov, err := env.content.Overview("o", "r", "feature%2Fx")
 	if err != nil || ov.Branch != "feature/x" {
 		t.Fatalf("overview nested: %+v %v", ov, err)
 	}
@@ -555,4 +555,108 @@ func TestManualDeployAndWorker(t *testing.T) {
 	env.deploy.Stop(ctx)
 	cancel()
 	t.Fatal("worker did not process task within timeout")
+}
+
+func TestSubgroupOwnerDeploy(t *testing.T) {
+	base := t.TempDir()
+	bare := filepath.Join(base, "group", "sub", "docs.git")
+	if err := os.MkdirAll(bare, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, bare, "init", "--bare")
+	work := filepath.Join(t.TempDir(), "work")
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, work, "init", "-b", "master")
+	gitRun(t, work, "config", "user.name", "Test Author")
+	gitRun(t, work, "config", "user.email", "test@example.com")
+	gitRun(t, work, "remote", "add", "origin", bare)
+	writeFile(t, filepath.Join(work, "gitage.config.json"), `{"type":"markdown","path":"docs"}`)
+	writeFile(t, filepath.Join(work, "docs", "index.md"), "# Master")
+	gitRun(t, work, "add", "-A")
+	gitRun(t, work, "commit", "-m", "master commit")
+	gitRun(t, work, "push", "origin", "master")
+	gitRun(t, work, "checkout", "-b", "feature/x")
+	writeFile(t, filepath.Join(work, "docs", "index.md"), "# Subgroup Feature")
+	gitRun(t, work, "add", "-A")
+	gitRun(t, work, "commit", "-m", "feature commit")
+	gitRun(t, work, "push", "origin", "feature/x")
+	gitRun(t, work, "checkout", "master")
+
+	cfg := testConfig(t)
+	cfg.FileInfo.Mode = model.FileInfoLazy
+	st := testStore(t, cfg)
+	box := testBox(t, cfg)
+	actor := createTestAdmin(t, st, cfg)
+	ps := NewPlatformService(st, cfg, box, testLogger())
+	locks := NewPublishLocks()
+	cache := store.NewCache(512)
+	git := &platform.GitRunner{Timeout: 2 * time.Minute}
+	content := NewContentService(st, cfg, testLogger(), locks, cache, git)
+	deploy := NewDeployService(st, cfg, box, testLogger(), git, content, ps, locks)
+
+	p := filepath.ToSlash(base)
+	baseURL := "file://" + p
+	if !strings.HasPrefix(p, "/") {
+		baseURL = "file:///" + p
+	}
+	cred, err := ps.CreateCredential(actor, "127.0.0.1", CredentialInput{
+		Platform: model.PlatformGitea, BaseURL: baseURL, AuthType: "token", Name: "subgroup", Secret: "test-secret-token",
+	})
+	if err != nil {
+		t.Fatalf("create credential: %v", err)
+	}
+	binding, _, err := ps.CreateBinding(actor, "127.0.0.1", BindingInput{CredentialID: cred.ID, Owner: "group/sub", Repo: "docs", Branch: "feature/x"}, "http://gitage.local")
+	if err != nil {
+		t.Fatalf("create subgroup binding: %v", err)
+	}
+	if binding.BranchKey != "feature%2Fx" {
+		t.Fatalf("binding branchKey = %q", binding.BranchKey)
+	}
+
+	task := &model.DeployTask{
+		ID:                  platform.NewID("task"),
+		RepositoryBindingID: binding.ID,
+		DeliveryID:          "sub-1",
+		Event:               model.EventPush,
+		Ref:                 "refs/heads/feature/x",
+		Branch:              "feature/x",
+		Status:              model.TaskQueued,
+		PushJSON:            makePushPayload("refs/heads/feature/x", "deploy feature/x"),
+		PayloadJSON:         "{}",
+	}
+	if err := st.CreateDeployTask(task); err != nil {
+		t.Fatal(err)
+	}
+	deploy.RunTaskNow(task.ID)
+	done, _ := st.GetDeployTask(task.ID)
+	if done == nil || done.Status != model.TaskSuccess {
+		t.Fatalf("subgroup deploy failed: %+v", done)
+	}
+	canonical := filepath.Join(cfg.Paths.ProjectRoot, "group%2Fsub", "docs", "feature%2Fx", "docs", "index.md")
+	data, err := os.ReadFile(canonical)
+	if err != nil || string(data) != "# Subgroup Feature" {
+		t.Fatalf("canonical artifact wrong: %q %v", data, err)
+	}
+	ov, err := content.Overview("group/sub", "docs", "feature%2Fx")
+	if err != nil || ov.BranchKey != "feature%2Fx" {
+		t.Fatalf("overview after deploy: %+v %v", ov, err)
+	}
+	tree, err := content.Tree("group/sub", "docs", "feature%2Fx", "")
+	if err != nil || len(tree) != 1 || tree[0].Name != "index.md" {
+		t.Fatalf("tree: %+v %v", tree, err)
+	}
+	f, err := content.ReadFile("group/sub", "docs", "feature%2Fx", "index.md")
+	if err != nil || f.Content != "# Subgroup Feature" || f.Path != "index.md" {
+		t.Fatalf("read file: %+v %v", f, err)
+	}
+	raw, err := content.ResolveRaw("group/sub", "docs", "feature%2Fx", "/index.md")
+	if err != nil || raw.IsDir {
+		t.Fatalf("resolve raw: %+v %v", raw, err)
+	}
+	res, err := content.SearchFiles("group/sub", "docs", "feature%2Fx", "index", 10)
+	if err != nil || res.Total != 1 {
+		t.Fatalf("search: %+v %v", res, err)
+	}
 }

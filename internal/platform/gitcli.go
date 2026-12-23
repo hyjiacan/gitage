@@ -154,7 +154,6 @@ func (r *GitRunner) Run(ctx context.Context, dir string, cred *GitCredential, ar
 			redactedArgs := RedactString(strings.Join(args, " "), secrets...)
 			r.Log.Warn("git 命令失败",
 				"event", "git.exec",
-				"component", "git",
 				"verb", verb,
 				"args", TruncateString(redactedArgs, 500),
 				"dir", dir,
@@ -175,7 +174,6 @@ func (r *GitRunner) Run(ctx context.Context, dir string, cred *GitCredential, ar
 		redactedArgs := RedactString(strings.Join(args, " "), secrets...)
 		r.Log.Debug("git 命令完成",
 			"event", "git.exec",
-			"component", "git",
 			"verb", verb,
 			"args", TruncateString(redactedArgs, 500),
 			"dir", dir,

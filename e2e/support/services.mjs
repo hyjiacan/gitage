@@ -26,7 +26,7 @@ const platformServer = http.createServer((req, res) => {
       if (req.headers.authorization !== 'token mock-pat-token') return json(res, 401, { message: 'bad token' })
       return json(res, 200, { id: 1, login: 'mockuser', username: 'mockuser' })
     }
-    if (req.method === 'GET' && p === '/api/v1/user/repos') {
+    if (req.method === 'GET' && (p === '/api/v1/user/repos' || p === '/api/v1/repos/search')) {
       if (req.headers.authorization !== 'token mock-pat-token') return json(res, 401, { message: 'bad token' })
       const repos = [
         {
@@ -67,7 +67,7 @@ const platformServer = http.createServer((req, res) => {
           owner: { login: 'mockorg', username: 'mockorg' },
           private: false,
           default_branch: 'main',
-          description: 'Legacy 归档站点（archive-keyword 用于按描述筛选验证）',
+          description: 'Legacy 归档站点（archive-keyword 用于关键字搜索验证）',
           html_url: 'http://127.0.0.1:18198/mockorg/archive-site',
         },
         {
@@ -91,8 +91,17 @@ const platformServer = http.createServer((req, res) => {
           html_url: 'http://127.0.0.1:18198/mockorg/tools',
         },
       ]
+      if (p === '/api/v1/repos/search') {
+        const q = (url.searchParams.get('q') || '').trim().toLowerCase()
+        const matched = q
+          ? repos.filter((r) =>
+              [r.full_name, r.name, r.description].some((v) => (v || '').toLowerCase().includes(q)),
+            )
+          : repos
+        return json(res, 200, { ok: true, data: matched.slice(0, 20) })
+      }
       res.setHeader('X-Total-Count', String(repos.length))
-      return json(res, 200, repos)
+      return json(res, 200, repos.slice(0, 20))
     }
     if (req.method === 'GET' && p === '/api/v1/repos/mockorg/mockrepo/branches') {
       if (req.headers.authorization !== 'token mock-pat-token') return json(res, 401, { message: 'bad token' })

@@ -85,7 +85,7 @@ func (c *ContentService) cachedLazyMeta(bi *branchInfo, rel string) (model.FileM
 }
 
 func (c *ContentService) worktreeDir(owner, repo, branchKey string) string {
-	return filepath.Join(c.Cfg.Paths.CheckoutRoot, owner, repo, branchKey)
+	return BranchDirPath(c.Cfg.Paths.CheckoutRoot, owner, repo, branchKey)
 }
 
 // lazyMeta computes metadata for a single path via a bounded git log invocation (lazy mode / fallback).
@@ -297,6 +297,9 @@ func parseGitLogNameStatus(output string) []gitMetaEvent {
 // IndexBranch incrementally updates the SQLite metadata index for a branch using a single git log process.
 func (c *ContentService) IndexBranch(ctx context.Context, owner, repo, branchKey string) (err error) {
 	start := time.Now()
+	if canonical, _, ok := model.NormalizeBranchKey(branchKey); ok {
+		branchKey = canonical
+	}
 	branchLabel := owner + "/" + repo + "/" + branchKey
 	log := c.Log.ForComponent(componentContent)
 	log.Debug("开始更新分支元信息索引",
@@ -515,7 +518,7 @@ func (c *ContentService) RecentUpdates(owner, repo, branchKey string, limit int)
 	unlock := c.Locks.RLock(bi.fullName())
 	defer unlock()
 	// Fetch a large candidate window, then filter before applying the limit.
-	records, err := c.Store.ListRecentFileMeta(owner, repo, branchKey, 2000)
+	records, err := c.Store.ListRecentFileMeta(bi.Owner, bi.Repo, bi.BranchKey, 2000)
 	if err != nil {
 		return nil, err
 	}

@@ -165,17 +165,24 @@ func NewContentService(st *store.Store, cfg *platform.Config, log *platform.Logg
 
 // BranchFullName returns the canonical full name owner/repo/branchKey.
 func BranchFullName(owner, repo, branchKey string) string {
-	return owner + "/" + repo + "/" + branchKey
+	return owner + "/" + repo + "/" + model.CanonicalBranchKey(branchKey)
 }
 
-// BranchDir returns the on-disk branch artifact directory.
+// BranchDirPath returns the canonical on-disk branch artifact directory.
+// Owner is percent-encoded as a single directory segment (subgroup owner
+// "group/sub" -> "group%2Fsub") so the layout stays owner/repo/branchKey.
+func BranchDirPath(root, owner, repo, branchKey string) string {
+	return filepath.Join(root, model.OwnerDirName(owner), repo, model.CanonicalBranchKey(branchKey))
+}
+
+// BranchDir returns the canonical on-disk branch artifact directory.
 func (c *ContentService) BranchDir(owner, repo, branchKey string) string {
-	return filepath.Join(c.Cfg.Paths.ProjectRoot, owner, repo, branchKey)
+	return BranchDirPath(c.Cfg.Paths.ProjectRoot, owner, repo, branchKey)
 }
 
 // ValidateBranchParams validates owner/repo/branchKey path params.
 func ValidateBranchParams(owner, repo, branchKey string) error {
-	if !model.IsValidOwnerOrRepo(owner) {
+	if !model.IsValidOwnerPath(owner) {
 		return model.ValidationField("user", "非法的用户名")
 	}
 	if !model.IsValidOwnerOrRepo(repo) {
@@ -518,16 +525,17 @@ func editURLBaseFor(platformName, repoURL, branch, contentRoot string) string {
 
 // loadBranch loads branch info from disk (no cache).
 func (c *ContentService) loadBranch(owner, repo, branchKey string) (*branchInfo, error) {
-	if err := ValidateBranchParams(owner, repo, branchKey); err != nil {
+	canonicalKey, branch, ok := model.NormalizeBranchKey(branchKey)
+	if !ok {
+		return nil, model.ValidationField("branch", "非法的分支标识")
+	}
+	if err := ValidateBranchParams(owner, repo, canonicalKey); err != nil {
 		return nil, err
 	}
+	branchKey = canonicalKey
 	dir := c.BranchDir(owner, repo, branchKey)
 	st, err := os.Stat(dir)
 	if err != nil || !st.IsDir() {
-		return nil, model.ErrNotFound("项目分支不存在")
-	}
-	branch, ok := model.DecodeBranchKey(branchKey)
-	if !ok {
 		return nil, model.ErrNotFound("项目分支不存在")
 	}
 	push, err := readPushPayload(dir)
@@ -669,8 +677,11 @@ func (c *ContentService) buildSnapshot() *listingSnapshot {
 		if !oe.IsDir() || isInternalName(oe.Name()) {
 			continue
 		}
-		owner := oe.Name()
-		ownerDir := filepath.Join(root, owner)
+		owner, ok := model.DecodePathSegment(oe.Name())
+		if !ok || !model.IsValidOwnerPath(owner) || model.OwnerDirName(owner) != oe.Name() {
+			continue
+		}
+		ownerDir := filepath.Join(root, oe.Name())
 		repos, err := os.ReadDir(ownerDir)
 		if err != nil {
 			continue
@@ -690,15 +701,11 @@ func (c *ContentService) buildSnapshot() *listingSnapshot {
 				if !be.IsDir() || isInternalName(be.Name()) {
 					continue
 				}
-				branchKey := be.Name()
-				if err := model.ValidateBranchKey(branchKey); err != nil {
+				branchKey, branch, ok := model.NormalizeBranchKey(be.Name())
+				if !ok || be.Name() != branchKey {
 					continue
 				}
-				branch, ok := model.DecodeBranchKey(branchKey)
-				if !ok {
-					continue
-				}
-				dir := filepath.Join(repoDir, branchKey)
+				dir := filepath.Join(repoDir, be.Name())
 				push, err := readPushPayload(dir)
 				if err != nil {
 					if c.Log != nil {
@@ -1368,7 +1375,7 @@ func (c *ContentService) ReadFile(owner, repo, branchKey, relPath string) (*File
 		resp.Meta = c.resolveMeta(bi, []string{rel})[rel]
 		return resp, nil
 	}
-	resp.RawURL = "/raw/" + url.PathEscape(bi.Owner) + "/" + url.PathEscape(bi.Repo) + "/" + url.PathEscape(bi.BranchKey) + "/" + encodeURIPath(rel)
+	resp.RawURL = "/raw/" + model.EncodePathSegment(bi.Owner) + "/" + model.EncodePathSegment(bi.Repo) + "/" + bi.BranchKey + "/" + encodeURIPath(rel)
 	resp.Meta = c.resolveMeta(bi, []string{rel})[rel]
 	return resp, nil
 }
@@ -1380,6 +1387,11 @@ func (c *ContentService) DeployStatus(owner, repo, branchKey string) model.Deplo
 	if err := ValidateBranchParams(owner, repo, branchKey); err != nil {
 		return model.DeployStatus{State: "idle"}
 	}
+	canonical, _, ok := model.NormalizeBranchKey(branchKey)
+	if !ok {
+		return model.DeployStatus{State: "idle"}
+	}
+	branchKey = canonical
 	task, err := c.Store.GetActiveTask(owner, repo, branchKey)
 	if err != nil || task == nil {
 		st := model.DeployStatus{State: "idle"}
@@ -1411,7 +1423,11 @@ func (c *ContentService) BranchExists(owner, repo, branchKey string) bool {
 	if ValidateBranchParams(owner, repo, branchKey) != nil {
 		return false
 	}
-	return platform.DirExists(c.BranchDir(owner, repo, branchKey))
+	canonical, _, ok := model.NormalizeBranchKey(branchKey)
+	if !ok {
+		return false
+	}
+	return platform.DirExists(c.BranchDir(owner, repo, canonical))
 }
 
 // ReadLock acquires the publish read lock for a branch and returns unlock.

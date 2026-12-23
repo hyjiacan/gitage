@@ -265,7 +265,7 @@ func (h *Handler) credentialDelete(c *gin.Context) {
 
 func (h *Handler) credentialTest(c *gin.Context) {
 	u := currentUser(c)
-	res, err := h.Platform.TestCredential(u, clientIP(c), c.Param("id"))
+	res, err := h.Platform.TestCredentialCtx(c.Request.Context(), u, clientIP(c), c.Param("id"))
 	if err != nil {
 		respondError(c, err)
 		return
@@ -273,47 +273,31 @@ func (h *Handler) credentialTest(c *gin.Context) {
 	c.JSON(http.StatusOK, res)
 }
 
-// credentialRepos lists repositories available to a credential (shared by /me and /admin).
+// credentialRepos searches repositories available to a credential (shared by /me and /admin).
+// Results are capped at 20 entries; q is trimmed and length-bounded by the service.
 func (h *Handler) credentialRepos(c *gin.Context) {
 	u := currentUser(c)
-	allItems, truncated, err := h.Platform.ListCredentialRepos(u, c.Param("id"))
+	q := platform.NormalizeRepoSearchQuery(c.Query("q"))
+	items, truncated, err := h.Platform.ListCredentialReposCtx(c.Request.Context(), u, c.Param("id"), q)
 	if err != nil {
 		respondError(c, err)
 		return
 	}
-	items := make([]model.CredentialRepo, 0, len(allItems))
-	skipped := make([]model.CredentialRepo, 0)
-	warnings := make([]string, 0)
-	warnSeen := map[string]bool{}
-	for _, item := range allItems {
-		if item.Unsupported {
-			skipped = append(skipped, item)
-			reason := item.SkipReason
-			if reason == "" {
-				reason = "该仓库暂不支持绑定"
-			}
-			msg := item.FullName + "：" + reason
-			if !warnSeen[msg] {
-				warnSeen[msg] = true
-				warnings = append(warnings, msg)
-			}
-			continue
-		}
-		items = append(items, item)
+	if items == nil {
+		items = []model.CredentialRepo{}
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"items":     items,
 		"total":     len(items),
 		"truncated": truncated,
-		"skipped":   skipped,
-		"warnings":  warnings,
+		"warnings":  []string{},
 	})
 }
 
 // credentialBranches lists branches of a repository available to a credential (shared by /me and /admin).
 func (h *Handler) credentialBranches(c *gin.Context) {
 	u := currentUser(c)
-	items, truncated, err := h.Platform.ListCredentialBranches(u, c.Param("id"), strings.TrimSpace(c.Query("owner")), strings.TrimSpace(c.Query("repo")))
+	items, truncated, err := h.Platform.ListCredentialBranchesCtx(c.Request.Context(), u, c.Param("id"), strings.TrimSpace(c.Query("owner")), strings.TrimSpace(c.Query("repo")))
 	if err != nil {
 		respondError(c, err)
 		return

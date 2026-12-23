@@ -51,6 +51,11 @@ func (h *Handler) Router() *gin.Engine {
 	r.RedirectTrailingSlash = false
 	r.RemoveExtraSlash = false
 	r.HandleMethodNotAllowed = false
+	// Match against the escaped request path so percent-encoded slashes (%2F)
+	// stay inside a single path segment (subgroup owner group%2Fsub, nested
+	// branch feature%2Fx). Handlers decode params explicitly once.
+	r.UseEscapedPath = true
+	r.UnescapePathValues = false
 	_ = r.SetTrustedProxies(nil)
 
 	r.Use(h.requestIDMiddleware())

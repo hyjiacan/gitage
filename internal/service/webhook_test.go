@@ -258,7 +258,7 @@ func TestWebhookMultiLevelBranchBinding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create multi-level binding: %v", err)
 	}
-	if b2.BranchKey != "feature~x" {
+	if b2.BranchKey != "feature%2Fx" {
 		t.Fatalf("branchKey = %s", b2.BranchKey)
 	}
 	// Empty config branch means binding branch is used.
@@ -278,7 +278,7 @@ func TestWebhookMultiLevelBranchBinding(t *testing.T) {
 		t.Fatalf("multi-level branch push failed: %+v", res)
 	}
 	tasks, total, _ := env.st.ListDeployTasks(store.TaskFilter{Page: 1, PageSize: 10})
-	if total != 1 || tasks[0].RepositoryBindingID != b2.ID || tasks[0].Branch != "feature/x" || tasks[0].BranchKey != "feature~x" {
+	if total != 1 || tasks[0].RepositoryBindingID != b2.ID || tasks[0].Branch != "feature/x" || tasks[0].BranchKey != "feature%2Fx" {
 		t.Fatalf("multi-level task wrong: %+v", tasks)
 	}
 }
@@ -510,5 +510,68 @@ func TestWebhookMissingConfigDoesNotForceMasterBranch(t *testing.T) {
 	tasks, total, err := env.st.ListDeployTasks(store.TaskFilter{Page: 1, PageSize: 10})
 	if err != nil || total != 1 || tasks[0].Branch != "main" {
 		t.Fatalf("task not enqueued on binding branch: %+v total=%d err=%v", tasks, total, err)
+	}
+}
+
+func TestWebhookGitLabNestedSubgroup(t *testing.T) {
+	env := setupWebhookEnv(t, model.PlatformGitLab, `{}`)
+	// Bind a nested subgroup repository using the same credential.
+	sub, _, err := env.ps.CreateBinding(env.actor, "127.0.0.1", BindingInput{
+		CredentialID: env.binding.CredentialID, Owner: "group/sub", Repo: "docs", Branch: "main",
+	}, "http://gitage.local")
+	if err != nil {
+		t.Fatalf("create subgroup binding: %v", err)
+	}
+	if sub.BranchKey != "main" {
+		t.Fatalf("branchKey = %q", sub.BranchKey)
+	}
+	stored, _ := env.st.GetBinding(sub.ID)
+	sec, err := env.ps.BindingSecret(stored)
+	if err != nil {
+		t.Fatalf("binding secret: %v", err)
+	}
+	body, _ := json.Marshal(map[string]any{
+		"object_kind":   "push",
+		"ref":           "refs/heads/main",
+		"before":        "b1",
+		"after":         "a1",
+		"user_username": "gluser",
+		"project": map[string]any{
+			"id": 7, "name": "docs", "path_with_namespace": "group/sub/docs",
+			"web_url":        "https://gitlab.local/group/sub/docs",
+			"git_http_url":   "https://gitlab.local/group/sub/docs.git",
+			"default_branch": "main",
+			"namespace":      map[string]any{"full_path": "group/sub"},
+		},
+	})
+	h := http.Header{}
+	h.Set("X-Gitlab-Event", "Push Hook")
+	h.Set("X-Gitlab-Event-UUID", "sub-delivery-1")
+	h.Set("X-Gitlab-Token", sec)
+	res := env.wh.Handle(context.Background(), h, "", body, "1.2.3.4")
+	if res.Status != 200 || res.Message != "" {
+		t.Fatalf("subgroup webhook failed: %+v", res)
+	}
+	tasks, total, err := env.st.ListDeployTasks(store.TaskFilter{Page: 1, PageSize: 10})
+	if err != nil || total != 1 {
+		t.Fatalf("tasks total=%d err=%v", total, err)
+	}
+	if tasks[0].Owner != "group/sub" || tasks[0].Repo != "docs" || tasks[0].BranchKey != "main" || tasks[0].RepositoryBindingID != sub.ID {
+		t.Fatalf("subgroup task wrong: %+v", tasks[0])
+	}
+}
+
+func TestExtractRepoNestedNamespaceFullName(t *testing.T) {
+	owner, repo := extractRepo(map[string]any{
+		"repository": map[string]any{"full_name": "group/sub/docs"},
+	})
+	if owner != "group/sub" || repo != "docs" {
+		t.Fatalf("full_name nested owner/repo = %q/%q", owner, repo)
+	}
+	owner, repo = extractRepo(map[string]any{
+		"project": map[string]any{"path_with_namespace": "group/sub/docs"},
+	})
+	if owner != "group/sub" || repo != "docs" {
+		t.Fatalf("path_with_namespace nested owner/repo = %q/%q", owner, repo)
 	}
 }

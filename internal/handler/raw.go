@@ -21,12 +21,25 @@ import (
 const rawBodyLimit = 5 << 20
 
 func (h *Handler) rawHandle(c *gin.Context) {
-	owner := c.Param("user")
-	repo := c.Param("project")
-	branchKey := c.Param("branch")
-	rawPath := c.Param("filepath")
-	if rawPath == "" {
-		rawPath = "/"
+	owner, ok := model.DecodePathSegment(c.Param("user"))
+	if !ok {
+		c.String(http.StatusNotFound, "404 not found")
+		return
+	}
+	repo, ok := model.DecodePathSegment(c.Param("project"))
+	if !ok {
+		c.String(http.StatusNotFound, "404 not found")
+		return
+	}
+	branchKey, _, ok := model.NormalizeBranchKey(c.Param("branch"))
+	if !ok {
+		c.String(http.StatusNotFound, "404 not found")
+		return
+	}
+	rawPath, ok := decodeRawRoutePath(c.Param("filepath"))
+	if !ok {
+		c.String(http.StatusNotFound, "404 not found")
+		return
 	}
 	if err := serviceValidate(owner, repo, branchKey); err != nil {
 		c.String(http.StatusNotFound, "404 not found")
@@ -62,7 +75,7 @@ func (h *Handler) rawHandle(c *gin.Context) {
 			h.serveRawFile(c, indexFile, "index.html", false)
 			return
 		}
-		target := "/projects/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/" + url.PathEscape(branchKey) + "/"
+		target := "/projects/" + model.EncodePathSegment(owner) + "/" + model.EncodePathSegment(repo) + "/" + branchKey + "/"
 		query := c.Request.URL.RawQuery
 		if res.Rel != "" {
 			target += strings.TrimPrefix(uriEncodePath(res.Rel), "/")
@@ -86,10 +99,35 @@ func (h *Handler) rawHandle(c *gin.Context) {
 }
 
 func serviceValidate(owner, repo, branchKey string) error {
-	if !model.IsValidOwnerOrRepo(owner) || !model.IsValidOwnerOrRepo(repo) {
+	if !model.IsValidOwnerPath(owner) || !model.IsValidOwnerOrRepo(repo) {
 		return model.ErrNotFound("")
 	}
 	return model.ValidateBranchKey(branchKey)
+}
+
+const maxRawRoutePathLen = 4096
+
+// decodeRawRoutePath decodes the raw *filepath wildcard once per segment.
+func decodeRawRoutePath(raw string) (string, bool) {
+	if raw == "" {
+		return "/", true
+	}
+	if len(raw) > maxRawRoutePathLen {
+		return "", false
+	}
+	trimmed := strings.TrimPrefix(raw, "/")
+	if trimmed == "" {
+		return "/", true
+	}
+	parts := strings.Split(trimmed, "/")
+	for i, part := range parts {
+		decoded, ok := model.DecodePathSegment(part)
+		if !ok {
+			return "", false
+		}
+		parts[i] = decoded
+	}
+	return "/" + strings.Join(parts, "/"), true
 }
 
 func uriEncodePath(p string) string {

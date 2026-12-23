@@ -1598,13 +1598,36 @@ func TestPlatformAccessRestrictionsAndNestedNamespace(t *testing.T) {
 		t.Fatalf("non-admin LAN baseUrl should still be allowed: %v", err)
 	}
 
-	// Nested GitLab namespaces get an explicit unsupported error instead of a generic invalid-format one.
-	_, _, err = ps.ListCredentialBranches(admin, cred.ID, "group/sub", "docs")
-	if err == nil || model.AsAPIError(err).HTTPStatus != 400 || !strings.Contains(model.AsAPIError(err).Message, "子组") {
-		t.Fatalf("nested owner branch listing should return explicit unsupported error: %v", err)
+	// Nested GitLab namespaces (subgroups) are supported end-to-end.
+	var branchRequestPath string
+	glSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		branchRequestPath = r.URL.EscapedPath()
+		switch r.URL.EscapedPath() {
+		case "/api/v4/projects/group%2Fsub%2Fdocs/repository/branches":
+			_ = json.NewEncoder(w).Encode([]map[string]any{{"name": "main", "default": true}, {"name": "dev"}})
+		case "/api/v4/projects/group%2Fsub%2Fdocs":
+			_ = json.NewEncoder(w).Encode(map[string]any{"default_branch": "main"})
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer glSrv.Close()
+	nestedCred, err := ps.CreateCredential(admin, "1.1.1.1", CredentialInput{Platform: "gitlab", BaseURL: glSrv.URL, Name: "gl-nested", Secret: "s"})
+	if err != nil {
+		t.Fatalf("create nested gitlab credential: %v", err)
 	}
-	_, _, err = ps.CreateBinding(admin, "1.1.1.1", BindingInput{CredentialID: cred.ID, Owner: "group/sub", Repo: "docs", Branch: "main"}, "")
-	if err == nil || model.AsAPIError(err).HTTPStatus != 400 || !strings.Contains(model.AsAPIError(err).Message, "子组") {
-		t.Fatalf("nested owner binding should return explicit unsupported error: %v", err)
+	branches, _, err := ps.ListCredentialBranches(admin, nestedCred.ID, "group/sub", "docs")
+	if err != nil || len(branches) != 2 || branches[0].Name != "main" {
+		t.Fatalf("nested owner branch listing should succeed: %+v %v", branches, err)
+	}
+	if branchRequestPath != "/api/v4/projects/group%2Fsub%2Fdocs/repository/branches" {
+		t.Fatalf("GitLab project path encoding = %q", branchRequestPath)
+	}
+	binding, _, err := ps.CreateBinding(admin, "1.1.1.1", BindingInput{CredentialID: nestedCred.ID, Owner: "group/sub", Repo: "docs", Branch: "feature/x"}, "")
+	if err != nil {
+		t.Fatalf("nested owner binding should succeed: %v", err)
+	}
+	if binding.Owner != "group/sub" || binding.BranchKey != "feature%2Fx" {
+		t.Fatalf("nested binding fields wrong: %+v", binding)
 	}
 }

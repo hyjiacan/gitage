@@ -110,8 +110,9 @@ func (c *ContentService) BranchManageable(viewer *model.User, owner, repo, branc
 	if err != nil {
 		return false
 	}
+	wantKey := model.CanonicalBranchKey(branchKey)
 	for _, b := range bindings {
-		if b.BranchKey == branchKey && b.OwnerUserID != "" && b.OwnerUserID == viewer.ID {
+		if model.CanonicalBranchKey(b.BranchKey) == wantKey && b.OwnerUserID != "" && b.OwnerUserID == viewer.ID {
 			return true
 		}
 	}

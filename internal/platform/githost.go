@@ -33,10 +33,6 @@ type HostRepo struct {
 	Description   string
 	Private       bool
 	WebURL        string
-	// Unsupported marks discoverable repositories that cannot be bound yet
-	// (currently GitLab nested subgroup namespaces); SkipReason explains why.
-	Unsupported bool
-	SkipReason  string
 }
 
 // HostBranch is one branch of a repository.
@@ -55,8 +51,15 @@ const (
 	// hostListMaxEntries caps listing pagination at 500 entries total, regardless
 	// of the per-platform page size (5 pages for 100-item platforms, 10 for 50).
 	hostListMaxEntries = 500
-	// hostListMaxPages is the 100-item-platform page equivalent (kept for clarity).
-	hostListMaxPages = hostListMaxEntries / hostListPageSize
+	// hostRepoSearchLimit is the fixed maximum number of repositories returned
+	// by repository discovery, with or without a search keyword. Repository
+	// listing is a single request per query; no pagination is performed.
+	hostRepoSearchLimit = 20
+	// hostRepoKeywordMaxLen bounds repository search keywords (in runes).
+	hostRepoKeywordMaxLen = 100
+	// hostRepoFallbackPageSize is the single page size used when a platform
+	// search endpoint is unavailable and repositories are matched client-side.
+	hostRepoFallbackPageSize = hostGiteaPageSize
 )
 
 func (c *HostClient) listPageSize() int {
@@ -83,6 +86,20 @@ type HostClient struct {
 	RestrictRedirects bool
 	// Logger optionally receives redacted platform API failure logs.
 	Logger *slog.Logger
+	// CredentialID is included in failure logs when set (not a secret).
+	CredentialID string
+}
+
+// logAttrs enriches platform failure attributes with correlation identifiers
+// without overriding attributes supplied by callers.
+func (c *HostClient) logAttrs(ctx context.Context, attrs []any) []any {
+	if c.CredentialID != "" {
+		attrs = append(attrs, "credentialId", c.CredentialID)
+	}
+	if id := RequestIDFromContext(ctx); id != "" {
+		attrs = append(attrs, "requestId", id)
+	}
+	return attrs
 }
 
 // NewHostClient creates a HostClient with a bounded HTTP timeout.
@@ -217,6 +234,17 @@ func (e *hostError) Error() string {
 	return fmt.Sprintf("平台返回 HTTP %d: %s", e.status, e.body)
 }
 
+// redactedTransportError exposes a redacted message while keeping the original
+// error in the unwrap chain. Its single-line message avoids duplicating the
+// underlying error text when callers wrap it again.
+type redactedTransportError struct {
+	msg string
+	err error
+}
+
+func (e *redactedTransportError) Error() string { return e.msg }
+func (e *redactedTransportError) Unwrap() error { return e.err }
+
 // StatusCode returns the HTTP status carried by a host error (0 if unknown).
 func StatusCode(err error) int {
 	if he, ok := err.(*hostError); ok {
@@ -254,33 +282,31 @@ func (c *HostClient) doWithHeaders(ctx context.Context, method, path string, bod
 	if err != nil {
 		redacted := RedactString(err.Error(), c.Secret)
 		if c.Logger != nil {
-			c.Logger.Warn("平台 API 请求失败",
+			c.Logger.Warn("平台 API 请求失败", c.logAttrs(ctx, []any{
 				"event", "platform.api.failed",
-				"component", "platform",
 				"method", method,
 				"host", host,
 				"path", RedactString(path),
 				"status", 0,
 				"durationMs", durationMs,
 				"error", ErrorString(err, c.Secret),
-			)
+			})...)
 		}
-		return nil, 0, nil, fmt.Errorf("请求平台失败: %s: %w", redacted, err)
+		return nil, 0, nil, &redactedTransportError{msg: "请求平台失败: " + redacted, err: err}
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
 		if c.Logger != nil {
-			c.Logger.Warn("平台 API 响应读取失败",
+			c.Logger.Warn("平台 API 响应读取失败", c.logAttrs(ctx, []any{
 				"event", "platform.api.failed",
-				"component", "platform",
 				"method", method,
 				"host", host,
 				"path", RedactString(path),
 				"status", resp.StatusCode,
 				"durationMs", time.Since(start).Milliseconds(),
 				"error", ErrorString(err, c.Secret),
-			)
+			})...)
 		}
 		return nil, resp.StatusCode, resp.Header, err
 	}
@@ -297,9 +323,8 @@ func (c *HostClient) doWithHeaders(ctx context.Context, method, path string, bod
 		if resp.StatusCode >= 500 {
 			level = slog.LevelError
 		}
-		c.Logger.Log(ctx, level, "平台 API 返回非成功状态",
+		c.Logger.Log(ctx, level, "平台 API 返回非成功状态", c.logAttrs(ctx, []any{
 			"event", "platform.api.failed",
-			"component", "platform",
 			"method", method,
 			"host", host,
 			"path", RedactString(path),
@@ -307,7 +332,7 @@ func (c *HostClient) doWithHeaders(ctx context.Context, method, path string, bod
 			"durationMs", time.Since(start).Milliseconds(),
 			"error", RedactString(fmt.Sprintf("HTTP %d: %s", resp.StatusCode, msg), c.Secret),
 			"response", msg,
-		)
+		})...)
 	}
 	return data, resp.StatusCode, resp.Header, &hostError{status: resp.StatusCode, body: msg}
 }
@@ -421,16 +446,53 @@ func firstNonEmptyString(vals ...string) string {
 	return ""
 }
 
-func (c *HostClient) reposListPath(page int) string {
-	pageSize := c.listPageSize()
-	switch c.Platform {
-	case model.PlatformGitLab:
-		return fmt.Sprintf("/projects?membership=true&simple=true&per_page=%d&page=%d", pageSize, page)
-	case model.PlatformGitHub:
-		return fmt.Sprintf("/user/repos?per_page=%d&page=%d&affiliation=owner,collaborator,organization_member&sort=updated", pageSize, page)
-	default: // gitea, gogs
-		return fmt.Sprintf("/user/repos?limit=%d&page=%d", pageSize, page)
+// NormalizeRepoSearchQuery trims a repository search keyword and bounds its
+// length. An empty result means "list the first page without a keyword".
+func NormalizeRepoSearchQuery(q string) string {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return ""
 	}
+	runes := []rune(q)
+	if len(runes) > hostRepoKeywordMaxLen {
+		q = strings.TrimSpace(string(runes[:hostRepoKeywordMaxLen]))
+	}
+	return q
+}
+
+func gitLabReposSearchPath(keyword string) string {
+	path := fmt.Sprintf("/projects?membership=true&simple=true&per_page=%d&page=1", hostRepoSearchLimit)
+	if keyword != "" {
+		path += "&search=" + url.QueryEscape(keyword)
+	}
+	return path
+}
+
+func gitLabReposFallbackPath(keyword string) string {
+	if keyword == "" {
+		return "/projects"
+	}
+	return "/projects?search=" + url.QueryEscape(keyword)
+}
+
+func gitHubReposListPath() string {
+	return fmt.Sprintf("/user/repos?per_page=%d&page=1&affiliation=owner,collaborator,organization_member&sort=updated", hostRepoSearchLimit)
+}
+
+func gitHubReposSearchPath(keyword string) string {
+	return fmt.Sprintf("/search/repositories?q=%s&per_page=%d&page=1", url.QueryEscape(keyword), hostRepoSearchLimit)
+}
+
+func gitHubReposFallbackPath() string {
+	return fmt.Sprintf("/user/repos?per_page=%d&page=1&affiliation=owner,collaborator,organization_member&sort=updated", hostListPageSize)
+}
+
+func giteaReposListPath(limit int) string {
+	return fmt.Sprintf("/user/repos?limit=%d&page=1", limit)
+}
+
+func giteaReposSearchPath(keyword string) string {
+	return fmt.Sprintf("/repos/search?q=%s&limit=%d&page=1", url.QueryEscape(keyword), hostRepoSearchLimit)
 }
 
 func (c *HostClient) branchesListPath(owner, repo string, page int) string {
@@ -550,18 +612,8 @@ func parseHostRepos(platformName string, raw []map[string]any) []HostRepo {
 		if owner == "" || repo == "" {
 			continue
 		}
-		unsupported := false
-		skipReason := ""
-		if !model.IsValidOwnerOrRepo(owner) || !model.IsValidOwnerOrRepo(repo) {
-			// GitLab nested subgroup repositories (group/sub/repo) are discoverable
-			// but cannot be bound yet; surface an explicit unsupported entry rather
-			// than silently dropping them.
-			if platformName == model.PlatformGitLab && model.IsValidOwnerPath(owner) && model.IsValidOwnerOrRepo(repo) {
-				unsupported = true
-				skipReason = "暂不支持 GitLab 子组（嵌套命名空间）仓库，请选择单级群组仓库"
-			} else {
-				continue
-			}
+		if !model.IsValidOwnerPath(owner) || !model.IsValidOwnerOrRepo(repo) {
+			continue
 		}
 		priv, hasPriv := mapBool(item, "private")
 		if !hasPriv {
@@ -580,8 +632,6 @@ func parseHostRepos(platformName string, raw []map[string]any) []HostRepo {
 			Description:   mapString(item, "description"),
 			Private:       priv,
 			WebURL:        strings.TrimRight(webURL, "/"),
-			Unsupported:   unsupported,
-			SkipReason:    skipReason,
 		})
 	}
 	return out
@@ -600,12 +650,198 @@ func parseHostBranches(raw []map[string]any) []HostBranch {
 	return out
 }
 
-// ListRepos lists repositories visible to the credential (bounded pagination).
-// The bool result reports that the page cap was reached and the list was truncated.
-func (c *HostClient) ListRepos(ctx context.Context) ([]HostRepo, bool, error) {
-	return fetchHostPages(ctx, c, c.listPageSize(), c.reposListPath, func(raw []map[string]any) []HostRepo {
-		return parseHostRepos(c.Platform, raw)
-	})
+// ListRepos searches repositories visible to the credential. Results are
+// limited to a single page of at most hostRepoSearchLimit entries: keyword is
+// trimmed and bounded, an empty keyword returns the first page, and a
+// non-empty keyword uses the platform search endpoint (or a filtered fallback).
+// The bool result reports that more matches may exist beyond the returned page.
+func (c *HostClient) ListRepos(ctx context.Context, keyword string) ([]HostRepo, bool, error) {
+	keyword = NormalizeRepoSearchQuery(keyword)
+	switch c.Platform {
+	case model.PlatformGitLab:
+		repos, truncated, err := c.listReposPage(ctx, gitLabReposSearchPath(keyword))
+		if err == nil {
+			return repos, truncated, nil
+		}
+		if ctx.Err() != nil {
+			return nil, false, err
+		}
+		if c.Logger != nil {
+			c.Logger.Warn("GitLab 仓库列表查询回退", c.logAttrs(ctx, []any{
+				"event", "platform.list_repos.fallback",
+				"from", "membership",
+				"to", "minimal",
+				"error", ErrorString(err, c.Secret),
+			})...)
+		}
+		// Some GitLab instances/proxies time out on expensive filter combos
+		// (membership/simple/per_page). Retry once with the bare endpoint,
+		// keeping the search keyword when one was supplied.
+		return c.listReposPage(ctx, gitLabReposFallbackPath(keyword))
+	case model.PlatformGitHub:
+		if keyword == "" {
+			return c.listReposPage(ctx, gitHubReposListPath())
+		}
+		repos, truncated, err := c.listReposPage(ctx, gitHubReposSearchPath(keyword))
+		if err == nil {
+			return repos, truncated, nil
+		}
+		if ctx.Err() != nil {
+			return nil, false, err
+		}
+		c.logRepoFallback(ctx, "github", "search", "filtered_list", err)
+		return c.listReposFilteredFallback(ctx, gitHubReposFallbackPath(), keyword, hostListPageSize)
+	default: // gitea, gogs
+		if keyword == "" {
+			return c.listReposPage(ctx, giteaReposListPath(hostRepoSearchLimit))
+		}
+		repos, truncated, err := c.listReposPage(ctx, giteaReposSearchPath(keyword))
+		if err == nil {
+			return repos, truncated, nil
+		}
+		if ctx.Err() != nil {
+			return nil, false, err
+		}
+		c.logRepoFallback(ctx, c.Platform, "search", "filtered_list", err)
+		return c.listReposFilteredFallback(ctx, giteaReposListPath(hostRepoFallbackPageSize), keyword, hostRepoFallbackPageSize)
+	}
+}
+
+func (c *HostClient) logRepoFallback(ctx context.Context, platformName, from, to string, err error) {
+	if c.Logger == nil {
+		return
+	}
+	c.Logger.Warn("平台仓库搜索回退", c.logAttrs(ctx, []any{
+		"event", "platform.list_repos.fallback",
+		"platform", platformName,
+		"from", from,
+		"to", to,
+		"error", ErrorString(err, c.Secret),
+	})...)
+}
+
+// parseRepoListPayload accepts the payload shapes returned by repository list
+// and search endpoints: a bare JSON array, GitHub's {"items": [...],
+// "total_count": N}, or Gitea/Gogs' {"ok": true, "data": [...]}.
+func parseRepoListPayload(data []byte) ([]map[string]any, int, error) {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return nil, 0, fmt.Errorf("解析平台列表响应失败: 空响应")
+	}
+	if trimmed[0] == '[' {
+		var raw []map[string]any
+		if err := json.Unmarshal(trimmed, &raw); err != nil {
+			return nil, 0, fmt.Errorf("解析平台列表响应失败: %w", err)
+		}
+		return raw, 0, nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &obj); err != nil {
+		return nil, 0, fmt.Errorf("解析平台列表响应失败: %w", err)
+	}
+	if okRaw, ok := obj["ok"]; ok {
+		var okVal bool
+		if err := json.Unmarshal(okRaw, &okVal); err == nil && !okVal {
+			msg := ""
+			for _, key := range []string{"message", "error"} {
+				if raw, ok := obj[key]; ok && msg == "" {
+					_ = json.Unmarshal(raw, &msg)
+				}
+			}
+			if msg == "" {
+				msg = "平台返回 ok=false"
+			}
+			return nil, 0, fmt.Errorf("平台搜索失败: %s", msg)
+		}
+	}
+	for _, key := range []string{"items", "data"} {
+		rawMsg, ok := obj[key]
+		if !ok {
+			continue
+		}
+		var raw []map[string]any
+		if err := json.Unmarshal(rawMsg, &raw); err != nil {
+			return nil, 0, fmt.Errorf("解析平台列表响应失败: %w", err)
+		}
+		total := 0
+		for _, totalKey := range []string{"total_count", "total"} {
+			if tv, ok := obj[totalKey]; ok {
+				if err := json.Unmarshal(tv, &total); err == nil {
+					break
+				}
+			}
+		}
+		return raw, total, nil
+	}
+	return nil, 0, fmt.Errorf("解析平台列表响应失败: 未包含仓库列表")
+}
+
+// listReposPage performs exactly one platform request and maps the response to
+// at most hostRepoSearchLimit repositories.
+func (c *HostClient) listReposPage(ctx context.Context, path string) ([]HostRepo, bool, error) {
+	data, _, header, err := c.doWithHeaders(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	raw, total, err := parseRepoListPayload(data)
+	if err != nil {
+		return nil, false, err
+	}
+	repos := parseHostRepos(c.Platform, raw)
+	truncated := len(raw) >= hostRepoSearchLimit || total > len(raw)
+	if next, present := nextPageHeaderHasNext(header); present && next {
+		truncated = true
+	}
+	if next, present := linkHeaderHasNext(header); present && next {
+		truncated = true
+	}
+	if totalCount, ok := parseTotalCountHeader(header); ok && totalCount > len(raw) {
+		truncated = true
+	}
+	if len(repos) > hostRepoSearchLimit {
+		repos = repos[:hostRepoSearchLimit]
+		truncated = true
+	}
+	return repos, truncated, nil
+}
+
+// listReposFilteredFallback uses a single unfiltered listing page and matches
+// the keyword locally when the platform search endpoint is unavailable. It
+// never returns non-matching repositories.
+func (c *HostClient) listReposFilteredFallback(ctx context.Context, path, keyword string, pageSize int) ([]HostRepo, bool, error) {
+	data, _, _, err := c.doWithHeaders(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	raw, total, err := parseRepoListPayload(data)
+	if err != nil {
+		return nil, false, err
+	}
+	matches := make([]HostRepo, 0, hostRepoSearchLimit)
+	for _, r := range parseHostRepos(c.Platform, raw) {
+		if hostRepoMatchesKeyword(r, keyword) {
+			matches = append(matches, r)
+		}
+	}
+	truncated := len(matches) >= hostRepoSearchLimit || len(raw) >= pageSize || total > len(raw)
+	if len(matches) > hostRepoSearchLimit {
+		matches = matches[:hostRepoSearchLimit]
+		truncated = true
+	}
+	return matches, truncated, nil
+}
+
+func hostRepoMatchesKeyword(r HostRepo, keyword string) bool {
+	q := strings.ToLower(NormalizeRepoSearchQuery(keyword))
+	if q == "" {
+		return true
+	}
+	for _, field := range []string{r.FullName, r.Owner, r.Repo, r.Description} {
+		if strings.Contains(strings.ToLower(field), q) {
+			return true
+		}
+	}
+	return false
 }
 
 // defaultBranch fetches the repository's default branch as a best-effort fallback.

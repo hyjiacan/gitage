@@ -300,10 +300,6 @@ type CredentialRepo struct {
 	Description   string `json:"description"`
 	Private       bool   `json:"private"`
 	WebURL        string `json:"webUrl"`
-	// Unsupported marks repositories that are discoverable but cannot currently
-	// be bound (e.g. GitLab nested subgroup namespaces), with SkipReason explaining why.
-	Unsupported bool   `json:"unsupported,omitempty"`
-	SkipReason  string `json:"skipReason,omitempty"`
 }
 
 // CredentialBranch is one branch selectable when binding a credential repository.
@@ -525,7 +521,7 @@ func FormatError(format string, args ...any) string {
 	return fmt.Sprintf(format, args...)
 }
 
-// NormalizeOwnerRepo checks the allowed segment pattern used by bindings and URLs.
+// IsValidOwnerOrRepo checks the allowed segment pattern used by bindings and URLs.
 func IsValidOwnerOrRepo(s string) bool {
 	if s == "" || len(s) > 100 {
 		return false
@@ -544,8 +540,9 @@ func IsValidOwnerOrRepo(s string) bool {
 	return true
 }
 
-// IsValidOwnerPath validates a multi-segment owner path (used to recognise
-// GitLab nested subgroup namespaces such as "group/sub").
+// IsValidOwnerPath validates a multi-segment owner path used by GitLab nested
+// subgroup namespaces such as "group/sub". Each segment must be a valid
+// owner/repo segment (no empty, "." or ".." segments).
 func IsValidOwnerPath(s string) bool {
 	if s == "" || len(s) > 255 {
 		return false

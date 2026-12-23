@@ -358,7 +358,9 @@ func extractRepo(payload map[string]any) (owner, repo string) {
 		return "", ""
 	}
 	if full := strField(repoObj, "full_name"); full != "" {
-		if idx := strings.Index(full, "/"); idx > 0 {
+		// Use the last slash so nested GitLab namespaces (group/sub/repo) keep
+		// the full subgroup path as owner.
+		if idx := strings.LastIndex(full, "/"); idx > 0 {
 			return full[:idx], full[idx+1:]
 		}
 	}
@@ -381,7 +383,7 @@ func extractRepo(payload map[string]any) (owner, repo string) {
 		}
 	}
 	if o == "" && strings.Contains(name, "/") {
-		idx := strings.Index(name, "/")
+		idx := strings.LastIndex(name, "/")
 		return name[:idx], name[idx+1:]
 	}
 	return o, name
@@ -519,7 +521,7 @@ func (w *WebhookService) fetchConfig(ctx context.Context, b *model.RepositoryBin
 		}
 	}
 	// Fallback: deployed config on disk.
-	p := filepath.Join(w.Cfg.Paths.ProjectRoot, b.Owner, b.Repo, b.BranchKey, "gitage.config.json")
+	p := filepath.Join(BranchDirPath(w.Cfg.Paths.ProjectRoot, b.Owner, b.Repo, b.BranchKey), "gitage.config.json")
 	if data, err := os.ReadFile(p); err == nil {
 		if cfg, perr := ParseBranchConfig(data); perr == nil {
 			return &cfg

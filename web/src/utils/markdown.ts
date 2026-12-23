@@ -1,6 +1,6 @@
 import MarkdownIt from 'markdown-it'
 import hljs from 'highlight.js/lib/common'
-import { dirname, encodePath, normalizePosix } from './path'
+import { dirname, encodePath, encodeSegment, normalizePosix } from './path'
 
 export interface TocItem {
   id: string
@@ -137,15 +137,15 @@ function rewriteResource(href: string, env: MarkdownEnv, kind: 'image' | 'link')
   const resolved = normalizePosix(dirname(env.currentPath) + '/' + pathPart)
   if (resolved.startsWith('../')) return href
   if (kind === 'image') {
-    return `/raw/${encodeURIComponent(env.owner)}/${encodeURIComponent(env.repo)}/${encodeURIComponent(env.branchKey)}/${encodePath(resolved)}${query}${hash}`
+    return `/raw/${encodeSegment(env.owner)}/${encodeSegment(env.repo)}/${env.branchKey}/${encodePath(resolved)}${query}${hash}`
   }
   // links
   const lower = resolved.toLowerCase()
   if (lower.endsWith('.md') || lower.endsWith('.markdown')) {
-    const base = `/projects/${encodeURIComponent(env.owner)}/${encodeURIComponent(env.repo)}/${encodeURIComponent(env.branchKey)}/`
+    const base = `/projects/${encodeSegment(env.owner)}/${encodeSegment(env.repo)}/${env.branchKey}/`
     return `${base}${encodePath(resolved)}${query}${hash}`
   }
-  return `/raw/${encodeURIComponent(env.owner)}/${encodeURIComponent(env.repo)}/${encodeURIComponent(env.branchKey)}/${encodePath(resolved)}${query}${hash}`
+  return `/raw/${encodeSegment(env.owner)}/${encodeSegment(env.repo)}/${env.branchKey}/${encodePath(resolved)}${query}${hash}`
 }
 
 function createMd(): any {

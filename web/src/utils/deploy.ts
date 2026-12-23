@@ -11,9 +11,13 @@ const STAGE_LABELS: Record<string, string> = {
 }
 
 export function deployStageLabel(stage?: string, status?: string): string {
-  if (stage && STAGE_LABELS[stage]) return STAGE_LABELS[stage]
+  // Terminal task status is authoritative: historical rows could carry a stale
+  // progress stage (for example 'queued' after the progress columns were added).
   if (status === 'success') return '已完成'
   if (status === 'failed') return '失败'
+  if (stage && STAGE_LABELS[stage] && !(stage === 'queued' && status && status !== 'queued')) {
+    return STAGE_LABELS[stage]
+  }
   if (status === 'running') return '执行中'
   if (status === 'queued') return '排队中'
   return ''

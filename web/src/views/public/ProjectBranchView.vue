@@ -33,7 +33,7 @@
       <div ref="branchBarEl" class="branch-bar">
         <div class="branch-bar-inner">
           <div class="branch-ident">
-            <router-link class="repo-name" :to="`/projects/${encodeURIComponent(owner)}`" :title="owner">{{ owner }}</router-link>
+            <router-link class="repo-name" :to="publicUserPath(owner)" :title="owner">{{ owner }}</router-link>
             <span class="sep">/</span>
             <span class="repo-name strong" :title="repo">{{ repo }}</span>
             <span class="branch-tag mono-text" :title="overview.branch">{{ overview.branch }}</span>
@@ -272,7 +272,7 @@ import type {
 } from '@/types'
 import { ApiClientError, errorMessage } from '@/api/client'
 import { getCatalog, getDeployStatus, getFileMeta, getMeta, getOverview, getRecentUpdates, getTree, listBindings, readFile } from '@/api'
-import { buildRawUrl, encodePath, extname, publicProjectPath } from '@/utils/path'
+import { branchKeyFromRouteParam, buildRawUrl, encodePath, extname, publicProjectPath, publicUserPath } from '@/utils/path'
 import { scrollBehaviorSmooth } from '@/utils/time'
 import { hasSessionHint, useAuthStore } from '@/stores/auth'
 import type { Binding } from '@/types'
@@ -294,7 +294,7 @@ const auth = useAuthStore()
 
 const owner = computed(() => String(route.params.user || ''))
 const repo = computed(() => String(route.params.project || ''))
-const branchKey = computed(() => String(route.params.branch || ''))
+const branchKey = computed(() => branchKeyFromRouteParam(String(route.params.branch || '')))
 
 const metaInfo = ref<MetaInfo | null>(null)
 const defaultMeta: MetaInfo = {

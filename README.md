@@ -20,8 +20,10 @@ Gitage 是基于 Git 的内网静态站点与文档站点服务：通过 Webhook
 ## 功能特性
 
 - **URL 兼容**：保留 `/projects/<owner>/<repo>/<branchKey>/...` 页面路径、`/raw/<owner>/<repo>/<branchKey>/*` 文件端点、`/hook/` Webhook 入口；新 API 位于 `/api/v1`；旧 `/api/tokens/*` 返回 JSON 404
-- **内容格式兼容**：`projects/<owner>/<repo>/<branchKey>/` + `gitage.push.json`（Gitea 兼容结构）+ `gitage.config.json`（`type/path/index/branch/tag/ignore`）
-- **多级分支**：`branchKey` 可逆转义（`~`→`~~`、`/`→`~`，如 `feature/x` → `feature~x`）；API 同时返回 `branch` 与 `branchKey`
+- **路径段编码**：`owner`/`repo`/`branchKey` 统一采用 RFC 3986 percent-encoding（UTF-8、十六进制大写）作为 URL 路径段的规范形式：`branchKey` 即编码后的分支名（`feature/x` → `feature%2Fx`），GitLab 子组 owner 编码为单段（`group/sub` → `group%2Fsub`）；服务端按转义路径匹配并只解码一次，前端不重复编码
+- **GitLab 子组**：支持嵌套命名空间 owner（如 `group/sub`），凭据仓库/分支列表、仓库绑定、Webhook 验签与部署、公开内容页、`/raw`、索引/搜索/文件元信息与平台 API 全链路可用
+- **内容格式兼容**：`projects/<owner>/<repo>/<branchKey>/` + `gitage.push.json`（Gitea 兼容结构）+ `gitage.config.json`（`type/path/index/branch/tag/ignore`）；磁盘 owner 目录为编码后的单段名（子组 `group%2Fsub`）
+- **多级分支**：`branchKey` 为分支名的 percent-encoding（如 `feature/x` → `feature%2Fx`）；API 同时返回解码后的 `branch` 与编码后的 `branchKey`
 - **部署流水线**：Webhook 强验签（每仓库自动生成 Secret，支持 Gitea/Gogs/GitLab/GitHub）→ SQLite 持久化队列（同 `owner/repo` 串行、跨仓并发、重启恢复）→ staging 构建 + per-fullName 读写锁原子发布（失败保留旧版）
 - **认证与权限**：本地账密（argon2id 哈希，首次管理员通过初始化页面创建，无默认密码）+ 可插拔 OIDC/OAuth2/LDAP；角色 `admin`/`user`/`auditor`（只读审计员），并与角色独立的「可信用户」平台功能授权（管理员创建用户默认可信、自助注册默认不可信）；自助注册可配置审批；可配置密码策略、会话有效期、登录/注册限流与每用户凭据/绑定配额；HttpOnly Session Cookie + CSRF（`X-Requested-With` + `Origin/Referer`）；无管理员 Bearer Token；全部管理写操作写入审计日志
 - **Git 平台凭据**：多平台/多实例 PAT（`token`，默认）或显式 `basic`；AES-256-GCM（`v1:<key_id>:<nonce>:<ciphertext>` + AAD）加密存储，接口脱敏，日志脱敏；凭据仅经 `GIT_ASKPASS` 环境变量注入 git，不出现在 argv/URL/`.git/config`/日志；克隆地址由凭据 `base_url` 推导，不信任载荷 `clone_url`
@@ -165,6 +167,12 @@ cd e2e && yarn install && yarn test
 - 系统管理（需 admin）：`/api/v1/admin/users`、`/admin/credentials`、`/admin/repositories`、`/admin/deploy-tasks`、`/admin/config`、`/admin/audit-logs`、`/admin/health`、`/admin/cache/rebuild`
 - 兼容端点：`POST /hook/`、`GET|HEAD /raw/:user/:project/:branchKey/*`（`?download` 需开启 `content.allow_download`，否则 403；`Range`、`ETag`、目录 302）
 - 配置项说明见 `config.example.yaml`；所有运行期配置项（设置键与默认值）亦可在管理后台「系统设置」查看与修改
+
+### 路径参数编码约定
+
+- `:user`（owner）与 `:branch`（branchKey）在 URL 中均使用 RFC 3986 percent-encoding（十六进制大写）：`owner=group/sub` → `group%2Fsub`，分支 `feature/x` → `feature%2Fx`；`repo` 同样按段编码。示例：`GET /api/v1/projects/group%2Fsub/docs/feature%2Fx/tree`。
+- 每个路径段只编码一次；服务端对 `%2F` 按单段处理并严格解码一次，非法 `%` 序列、双重编码、`..`/`\`/NUL 等输入会被拒绝。
+- 反向代理需透传原始转义路径（例如 nginx 不重写 `%2F`），否则子组 owner/多级分支会丢失层级。
 
 完整契约与错误码见 `_bmad-output/planning-artifacts/design/api-contract.md`。
 

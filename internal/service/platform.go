@@ -146,9 +146,9 @@ func (s *PlatformService) ensurePlatformAccess(actor *model.User) error {
 
 func ownerValidationError(owner string) error {
 	if strings.Contains(owner, "/") && model.IsValidOwnerPath(owner) {
-		return model.ValidationField("owner", "暂不支持 GitLab 子组（嵌套命名空间）仓库；请选择单级群组仓库，或使用支持子组的接入方式")
+		return model.ValidationField("owner", "owner 格式非法（字母数字开头，仅含字母数字 . _ -，多级子组以 / 分隔）")
 	}
-	return model.ValidationField("owner", "owner 格式非法（字母数字开头，仅含字母数字 . _ -）")
+	return model.ValidationField("owner", "owner 格式非法（字母数字开头，仅含字母数字 . _ -，支持 GitLab 多级子组 group/sub）")
 }
 
 func (s *PlatformService) credentialView(c *model.PlatformCredential, ownerName string) *model.CredentialView {
@@ -363,6 +363,7 @@ func (s *PlatformService) credClient(c *model.PlatformCredential) (*platform.Hos
 	}
 	client := platform.NewHostClient(c.Platform, c.BaseURL, c.AuthType, c.Username, secret)
 	client.Logger = s.Log.ForComponent(componentPlatform)
+	client.CredentialID = c.ID
 	if !s.credentialOwnerIsAdmin(c) {
 		client.RestrictRedirects = true
 	}
@@ -384,6 +385,12 @@ func (s *PlatformService) credentialOwnerIsAdmin(c *model.PlatformCredential) bo
 
 // TestCredential validates a stored credential against the platform API.
 func (s *PlatformService) TestCredential(actor *model.User, ip, id string) (map[string]any, error) {
+	return s.TestCredentialCtx(context.Background(), actor, ip, id)
+}
+
+// TestCredentialCtx is TestCredential with a caller-supplied context so request
+// correlation identifiers reach platform API failure logs.
+func (s *PlatformService) TestCredentialCtx(ctx context.Context, actor *model.User, ip, id string) (map[string]any, error) {
 	if err := s.ensurePlatformAccess(actor); err != nil {
 		return nil, err
 	}
@@ -404,7 +411,7 @@ func (s *PlatformService) TestCredential(actor *model.User, ip, id string) (map[
 	if err != nil {
 		return map[string]any{"ok": false, "message": err.Error()}, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	username, err := client.TestConnection(ctx)
 	if err != nil {
@@ -415,9 +422,17 @@ func (s *PlatformService) TestCredential(actor *model.User, ip, id string) (map[
 	return map[string]any{"ok": true, "message": "连接成功", "username": username}, nil
 }
 
-// ListCredentialRepos lists repositories visible to the credential's account.
-// The bool result reports that the platform page cap truncated the list.
+// ListCredentialRepos lists the first page of repositories visible to the
+// credential's account (without a search keyword).
 func (s *PlatformService) ListCredentialRepos(actor *model.User, credentialID string) ([]model.CredentialRepo, bool, error) {
+	return s.ListCredentialReposCtx(context.Background(), actor, credentialID, "")
+}
+
+// ListCredentialReposCtx searches repositories visible to the credential's
+// account. query is trimmed and length-bounded; empty returns the first page.
+// At most 20 repositories are returned; the bool result reports that more
+// matches may exist beyond the returned page.
+func (s *PlatformService) ListCredentialReposCtx(ctx context.Context, actor *model.User, credentialID, query string) ([]model.CredentialRepo, bool, error) {
 	cred, err := s.GetCredentialForActor(actor, credentialID)
 	if err != nil {
 		return nil, false, err
@@ -429,9 +444,9 @@ func (s *PlatformService) ListCredentialRepos(actor *model.User, credentialID st
 		}
 		return nil, false, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	repos, truncated, err := client.ListRepos(ctx)
+	repos, truncated, err := client.ListRepos(ctx, platform.NormalizeRepoSearchQuery(query))
 	if err != nil {
 		return nil, false, model.NewError(502, model.CodeInternal, "获取平台仓库列表失败: "+platform.RedactString(err.Error(), secret))
 	}
@@ -445,8 +460,6 @@ func (s *PlatformService) ListCredentialRepos(actor *model.User, credentialID st
 			Description:   r.Description,
 			Private:       r.Private,
 			WebURL:        r.WebURL,
-			Unsupported:   r.Unsupported,
-			SkipReason:    r.SkipReason,
 		})
 	}
 	return items, truncated, nil
@@ -454,13 +467,18 @@ func (s *PlatformService) ListCredentialRepos(actor *model.User, credentialID st
 
 // ListCredentialBranches lists branches for a repository accessible via the credential.
 func (s *PlatformService) ListCredentialBranches(actor *model.User, credentialID, owner, repo string) ([]model.CredentialBranch, bool, error) {
+	return s.ListCredentialBranchesCtx(context.Background(), actor, credentialID, owner, repo)
+}
+
+// ListCredentialBranchesCtx is ListCredentialBranches with a caller-supplied context.
+func (s *PlatformService) ListCredentialBranchesCtx(ctx context.Context, actor *model.User, credentialID, owner, repo string) ([]model.CredentialBranch, bool, error) {
 	cred, err := s.GetCredentialForActor(actor, credentialID)
 	if err != nil {
 		return nil, false, err
 	}
 	owner = strings.TrimSpace(owner)
 	repo = strings.TrimSpace(repo)
-	if owner == "" || !model.IsValidOwnerOrRepo(owner) {
+	if owner == "" || !model.IsValidOwnerPath(owner) {
 		return nil, false, ownerValidationError(owner)
 	}
 	if repo == "" || !model.IsValidOwnerOrRepo(repo) {
@@ -473,7 +491,7 @@ func (s *PlatformService) ListCredentialBranches(actor *model.User, credentialID
 		}
 		return nil, false, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	branches, truncated, err := client.ListBranches(ctx, owner, repo)
 	if err != nil {
@@ -527,7 +545,7 @@ func (s *PlatformService) CreateBinding(actor *model.User, ip string, in Binding
 	if err != nil {
 		return nil, "", err
 	}
-	if !model.IsValidOwnerOrRepo(in.Owner) {
+	if !model.IsValidOwnerPath(in.Owner) {
 		return nil, "", ownerValidationError(in.Owner)
 	}
 	if !model.IsValidOwnerOrRepo(in.Repo) {
@@ -636,8 +654,8 @@ func (s *PlatformService) ListBindings(actor *model.User, all bool, owner, repo 
 	if s.Cfg != nil {
 		for i := range list {
 			b := &list[i]
-			b.ContentSizeBytes = platform.DirSize(filepath.Join(s.Cfg.Paths.ProjectRoot, b.Owner, b.Repo, b.BranchKey))
-			b.CheckoutSizeBytes = platform.DirSize(filepath.Join(s.Cfg.Paths.CheckoutRoot, b.Owner, b.Repo, b.BranchKey))
+			b.ContentSizeBytes = platform.DirSize(BranchDirPath(s.Cfg.Paths.ProjectRoot, b.Owner, b.Repo, b.BranchKey))
+			b.CheckoutSizeBytes = platform.DirSize(BranchDirPath(s.Cfg.Paths.CheckoutRoot, b.Owner, b.Repo, b.BranchKey))
 			b.SizeBytes = b.ContentSizeBytes + b.CheckoutSizeBytes
 		}
 	}
@@ -914,7 +932,7 @@ func (s *PlatformService) ReadBindingConfig(actor *model.User, id string) (map[s
 }
 
 func (s *PlatformService) readConfigFromDisk(b *model.RepositoryBinding) ([]byte, string, error) {
-	p := filepath.Join(s.Cfg.Paths.ProjectRoot, b.Owner, b.Repo, b.BranchKey, "gitage.config.json")
+	p := filepath.Join(BranchDirPath(s.Cfg.Paths.ProjectRoot, b.Owner, b.Repo, b.BranchKey), "gitage.config.json")
 	data, err := os.ReadFile(p)
 	if err != nil {
 		if os.IsNotExist(err) {

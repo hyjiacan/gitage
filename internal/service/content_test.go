@@ -49,8 +49,8 @@ func setupContentFixture(t *testing.T) *contentFixture {
 	writeFile(t, filepath.Join(master, "docs", "中文 文件.md"), "# 中文")
 	_ = os.WriteFile(filepath.Join(master, "docs", "gbk.txt"), []byte{0xD6, 0xD0, 0xCE, 0xC4}, 0o644)
 
-	// Branch alice/docs/feature~x (feature/x)
-	feat := filepath.Join(root, "alice", "docs", "feature~x")
+	// Branch alice/docs/feature%2Fx (feature/x)
+	feat := filepath.Join(root, "alice", "docs", "feature%2Fx")
 	writeFile(t, filepath.Join(feat, "gitage.config.json"), `{"path":"docs"}`)
 	writeFile(t, filepath.Join(feat, "gitage.push.json"), pushJSON("2026-12-16T08:00:00Z", "feature branch"))
 	writeFile(t, filepath.Join(feat, "docs", "index.md"), "# Feature")
@@ -82,7 +82,7 @@ func TestContentListingAndOverview(t *testing.T) {
 	if total != 2 || len(items) != 2 {
 		t.Fatalf("expected 2 branches (broken/hidden skipped), got total=%d", total)
 	}
-	if items[0].Branch != "master" || items[1].Branch != "feature/x" || items[1].BranchKey != "feature~x" {
+	if items[0].Branch != "master" || items[1].Branch != "feature/x" || items[1].BranchKey != "feature%2Fx" {
 		t.Fatalf("ordering/branch decode wrong: %+v", items)
 	}
 	if items[0].Readme != "README.md" {
@@ -110,11 +110,11 @@ func TestContentListingAndOverview(t *testing.T) {
 		t.Errorf("unknown user should 404: %v", err)
 	}
 	// Overview.
-	ov, err := f.content.Overview("alice", "docs", "feature~x")
+	ov, err := f.content.Overview("alice", "docs", "feature%2Fx")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ov.Branch != "feature/x" || ov.BranchKey != "feature~x" {
+	if ov.Branch != "feature/x" || ov.BranchKey != "feature%2Fx" {
 		t.Errorf("branch fields: %+v", ov)
 	}
 	if ov.PageConfig.ContentRoot != "docs" || ov.PageConfig.Type != "" || ov.PageConfig.Index != "index.html" || !ov.PageConfig.HasIndex {
@@ -181,7 +181,7 @@ func TestContentBranchAndEditURLsByPlatform(t *testing.T) {
 	}
 	for _, tc := range cases {
 		repo := "urls" + tc.platform
-		dir := filepath.Join(root, "alice", repo, "feature~x")
+		dir := filepath.Join(root, "alice", repo, "feature%2Fx")
 		push := map[string]any{
 			"gitage_platform": tc.platform,
 			"ref":             "refs/heads/feature/x",
@@ -196,7 +196,7 @@ func TestContentBranchAndEditURLsByPlatform(t *testing.T) {
 		writeFile(t, filepath.Join(dir, "gitage.config.json"), `{"path":"docs"}`)
 		writeFile(t, filepath.Join(dir, "gitage.push.json"), string(raw))
 		writeFile(t, filepath.Join(dir, "docs", "index.md"), "# hi")
-		ov, err := f.content.Overview("alice", repo, "feature~x")
+		ov, err := f.content.Overview("alice", repo, "feature%2Fx")
 		if err != nil {
 			t.Fatalf("%s overview: %v", tc.platform, err)
 		}
@@ -569,7 +569,7 @@ func TestPublishLocksReleaseIdleEntries(t *testing.T) {
 	if len(p.locks) != 1 {
 		t.Fatalf("entry evicted while another reader active: %d", len(p.locks))
 	}
-	unlock2 := p.Lock("alice/docs/feature~x") // distinct key shares the map while active
+	unlock2 := p.Lock("alice/docs/feature%2Fx") // distinct key shares the map while active
 	if len(p.locks) != 2 {
 		t.Fatalf("expected 2 lock entries, got %d", len(p.locks))
 	}
@@ -640,13 +640,13 @@ func TestContentFileReadAndRawResolve(t *testing.T) {
 	if bin.Content != "" || bin.RawURL != "/raw/alice/docs/master/image.png" || bin.PreviewType != model.PreviewImage {
 		t.Errorf("binary read wrong: %+v", bin)
 	}
-	// BranchKey '~' is preserved and path segments are escaped.
-	writeFile(t, filepath.Join(f.cfg.Paths.ProjectRoot, "alice", "docs", "feature~x", "docs", "pic one#.png"), "fake")
-	esc, err := f.content.ReadFile("alice", "docs", "feature~x", "pic one#.png")
+	// Canonical branchKey is preserved and path segments are escaped.
+	writeFile(t, filepath.Join(f.cfg.Paths.ProjectRoot, "alice", "docs", "feature%2Fx", "docs", "pic one#.png"), "fake")
+	esc, err := f.content.ReadFile("alice", "docs", "feature%2Fx", "pic one#.png")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if esc.RawURL != "/raw/alice/docs/feature~x/pic%20one%23.png" {
+	if esc.RawURL != "/raw/alice/docs/feature%2Fx/pic%20one%23.png" {
 		t.Errorf("escaped rawUrl wrong: %q", esc.RawURL)
 	}
 	// Rejections.

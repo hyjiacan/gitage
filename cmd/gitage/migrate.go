@@ -267,7 +267,7 @@ func validateLegacyProjects(root string) projectsReport {
 					rep.SampleBranches = append(rep.SampleBranches, name+"/"+re.Name()+"/"+bname)
 				}
 				if strings.Contains(bname, "~") {
-					rep.Anomalies = append(rep.Anomalies, fmt.Sprintf("多级分支（branchKey 含 ~）: %s/%s/%s（新版本支持 branchKey 编码）", name, re.Name(), bname))
+					rep.Anomalies = append(rep.Anomalies, fmt.Sprintf("多级分支（旧 branchKey 含 ~）: %s/%s/%s（新版本不再支持旧 ~ 编码，请重新部署该分支）", name, re.Name(), bname))
 				}
 				branchDir := filepath.Join(root, name, re.Name(), bname)
 				if platform.DirExists(filepath.Join(branchDir, ".git")) {
