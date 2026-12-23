@@ -1894,7 +1894,7 @@ func normalizeTemplatePath(p string) (string, bool) {
 		if strings.HasPrefix(seg, ".") {
 			return "", false
 		}
-		if seg == "gitage.config.json" || seg == "gitage.push.json" {
+		if model.IsBranchConfigFileName(seg) || seg == "gitage.push.json" {
 			return "", false
 		}
 	}

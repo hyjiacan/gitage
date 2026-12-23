@@ -10,8 +10,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -500,7 +498,9 @@ func extractCommits(payload map[string]any) (after, before string) {
 	return after, before
 }
 
-// fetchConfig loads gitage.config.json via platform API at the pushed ref, falling back to deployed config, then nil.
+// fetchConfig loads gitage.config.* via platform API at the pushed ref (trying
+// candidates in priority order), falling back to deployed config on disk, then
+// the default template.
 func (w *WebhookService) fetchConfig(ctx context.Context, b *model.RepositoryBinding, platformName, kind string, payload map[string]any, branch, tag, after string) *model.BranchConfig {
 	ref := after
 	if kind == "tag" {
@@ -511,21 +511,42 @@ func (w *WebhookService) fetchConfig(ctx context.Context, b *model.RepositoryBin
 	}
 	client, err := w.Platform.HostClientForBinding(b)
 	if err == nil && client != nil && ref != "" {
-		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		data, ferr := client.GetFile(ctx, b.Owner, b.Repo, ref, "gitage.config.json")
+		apiCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		data, fileName, found, ferr := fetchBranchConfigFromHost(apiCtx, client, b.Owner, b.Repo, ref)
 		cancel()
-		if ferr == nil && len(data) > 0 {
-			if cfg, perr := ParseBranchConfig(data); perr == nil {
+		if ferr != nil {
+			if w.Log != nil {
+				w.Log.ForComponent(componentWebhook).Warn("从平台 API 读取分支内容配置失败，回退到已部署配置",
+					"event", "webhook.config_fetch_failed",
+					"branch", b.Owner+"/"+b.Repo+"/"+b.BranchKey,
+					"ref", ref,
+					"error", platform.ErrorString(ferr),
+				)
+			}
+		} else if found {
+			if cfg, perr := ParseBranchConfigNamed(fileName, data); perr == nil {
 				return &cfg
+			} else if w.Log != nil {
+				w.Log.ForComponent(componentWebhook).Warn("平台 API 返回的分支内容配置解析失败，回退到已部署配置",
+					"event", "webhook.config_parse_failed",
+					"branch", b.Owner+"/"+b.Repo+"/"+b.BranchKey,
+					"ref", ref,
+					"file", fileName,
+					"error", platform.ErrorString(perr),
+				)
 			}
 		}
 	}
 	// Fallback: deployed config on disk.
-	p := filepath.Join(BranchDirPath(w.Cfg.Paths.ProjectRoot, b.Owner, b.Repo, b.BranchKey), "gitage.config.json")
-	if data, err := os.ReadFile(p); err == nil {
-		if cfg, perr := ParseBranchConfig(data); perr == nil {
-			return &cfg
-		}
+	if cfg, fileName, found, derr := ReadBranchConfigDir(BranchDirPath(w.Cfg.Paths.ProjectRoot, b.Owner, b.Repo, b.BranchKey)); derr == nil && found {
+		return &cfg
+	} else if derr != nil && w.Log != nil {
+		w.Log.ForComponent(componentWebhook).Warn("已部署分支内容配置解析失败，使用默认配置模板",
+			"event", "webhook.config_parse_failed",
+			"branch", b.Owner+"/"+b.Repo+"/"+b.BranchKey,
+			"file", fileName,
+			"error", platform.ErrorString(derr),
+		)
 	}
 	// Default config template from runtime settings: leave Branch empty so the
 	// binding's branch governs deployment.

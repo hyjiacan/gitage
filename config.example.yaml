@@ -115,7 +115,8 @@ content:
   allow_anonymous: true
   # 新建仓库绑定默认可见性：public | logged_in | restricted | admin_only
   default_visibility: public
-  # 仓库缺少 gitage.config.json 时使用的默认内容配置模板（与内置默认一致）
+  # 仓库分支缺少内容配置（gitage.config.json / .yml / .yaml / .toml，按此优先级取最高者；
+  # 解析失败同样回退到本模板）时使用的默认内容配置模板（与内置默认一致）
   # type 可选值：
   #   "" / static —— 静态站点模式（默认）：适合普通 HTML/CSS/JS 站点或前端构建产物，默认首页 index.html
   #   markdown    —— Markdown 文档站模式：适合 docs/ 下的 Markdown 文档仓库，默认首页 index.md（回退 readme.md）

@@ -439,15 +439,18 @@ func (d *DeployService) buildStaging(ctx context.Context, run *deployRun, bindin
 	if err := platform.WriteFileAtomic(filepath.Join(worktree, "gitage.push.json"), []byte(pushJSON), 0o644); err != nil {
 		return "", fmt.Errorf("写入 gitage.push.json 失败: %w", err)
 	}
-	var cfg model.BranchConfig
-	if raw, err := os.ReadFile(filepath.Join(worktree, "gitage.config.json")); err == nil {
-		if parsed, perr := ParseBranchConfig(raw); perr == nil {
-			cfg = parsed
-		} else {
-			cfg = d.Cfg.DefaultBranchConfig()
+	cfg := d.Cfg.DefaultBranchConfig()
+	if parsed, fileName, found, cerr := ReadBranchConfigDir(worktree); cerr != nil {
+		if d.Log != nil {
+			d.Log.ForComponent(componentContent).Warn("分支内容配置解析失败，部署使用默认配置模板",
+				"event", "deploy.config_parse_failed",
+				"branch", binding.Owner+"/"+binding.Repo+"/"+binding.BranchKey,
+				"file", fileName,
+				"error", platform.ErrorString(cerr),
+			)
 		}
-	} else {
-		cfg = d.Cfg.DefaultBranchConfig()
+	} else if found {
+		cfg = parsed
 	}
 	if err := os.RemoveAll(staging); err != nil {
 		return "", err

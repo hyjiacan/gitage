@@ -282,8 +282,15 @@ func validateLegacyProjects(root string) projectsReport {
 						rep.Anomalies = append(rep.Anomalies, fmt.Sprintf("gitage.push.json 非法 JSON: %s/%s/%s", name, re.Name(), bname))
 					}
 				}
-				if _, err := os.Stat(filepath.Join(branchDir, "gitage.config.json")); err != nil {
-					rep.Anomalies = append(rep.Anomalies, fmt.Sprintf("缺少 gitage.config.json（将使用默认配置）: %s/%s/%s", name, re.Name(), bname))
+				hasConfig := false
+				for _, cfgName := range model.BranchConfigFileNames {
+					if _, err := os.Stat(filepath.Join(branchDir, cfgName)); err == nil {
+						hasConfig = true
+						break
+					}
+				}
+				if !hasConfig {
+					rep.Anomalies = append(rep.Anomalies, fmt.Sprintf("缺少分支内容配置（%s，将使用默认配置）: %s/%s/%s", strings.Join(model.BranchConfigFileNames, "/"), name, re.Name(), bname))
 				}
 			}
 		}

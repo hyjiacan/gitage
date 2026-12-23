@@ -22,7 +22,7 @@ Gitage 是基于 Git 的内网静态站点与文档站点服务：通过 Webhook
 - **URL 兼容**：保留 `/projects/<owner>/<repo>/<branchKey>/...` 页面路径、`/raw/<owner>/<repo>/<branchKey>/*` 文件端点、`/hook/` Webhook 入口；新 API 位于 `/api/v1`；旧 `/api/tokens/*` 返回 JSON 404
 - **路径段编码**：`owner`/`repo`/`branchKey` 统一采用 RFC 3986 percent-encoding（UTF-8、十六进制大写）作为 URL 路径段的规范形式：`branchKey` 即编码后的分支名（`feature/x` → `feature%2Fx`），GitLab 子组 owner 编码为单段（`group/sub` → `group%2Fsub`）；服务端按转义路径匹配并只解码一次，前端不重复编码
 - **GitLab 子组**：支持嵌套命名空间 owner（如 `group/sub`），凭据仓库/分支列表、仓库绑定、Webhook 验签与部署、公开内容页、`/raw`、索引/搜索/文件元信息与平台 API 全链路可用
-- **内容格式兼容**：`projects/<owner>/<repo>/<branchKey>/` + `gitage.push.json`（Gitea 兼容结构）+ `gitage.config.json`（`type/path/index/branch/tag/ignore`）；磁盘 owner 目录为编码后的单段名（子组 `group%2Fsub`）
+- **内容格式兼容**：`projects/<owner>/<repo>/<branchKey>/` + `gitage.push.json`（Gitea 兼容结构）+ 分支内容配置 `gitage.config.{json,yml,yaml,toml}`（`type/path/index/branch/tag/ignore`，按 json → yml → yaml → toml 优先级取最高者）；磁盘 owner 目录为编码后的单段名（子组 `group%2Fsub`）
 - **多级分支**：`branchKey` 为分支名的 percent-encoding（如 `feature/x` → `feature%2Fx`）；API 同时返回解码后的 `branch` 与编码后的 `branchKey`
 - **部署流水线**：Webhook 强验签（每仓库自动生成 Secret，支持 Gitea/Gogs/GitLab/GitHub）→ SQLite 持久化队列（同 `owner/repo` 串行、跨仓并发、重启恢复）→ staging 构建 + per-fullName 读写锁原子发布（失败保留旧版）
 - **认证与权限**：本地账密（argon2id 哈希，首次管理员通过初始化页面创建，无默认密码）+ 可插拔 OIDC/OAuth2/LDAP；角色 `admin`/`user`/`auditor`（只读审计员），并与角色独立的「可信用户」平台功能授权（管理员创建用户默认可信、自助注册默认不可信）；自助注册可配置审批；可配置密码策略、会话有效期、登录/注册限流与每用户凭据/绑定配额；HttpOnly Session Cookie + CSRF（`X-Requested-With` + `Origin/Referer`）；无管理员 Bearer Token；全部管理写操作写入审计日志
@@ -100,6 +100,49 @@ cp config.example.yaml config.yaml
 健康检查：`GET /healthz`。
 
 > 配置只来自 `config.yaml`，不再通过环境变量覆盖；运行期配置可在管理后台「系统设置」修改并持久化到 SQLite。
+
+### 仓库分支内容配置（`gitage.config.*`）
+
+每个仓库分支（部署 worktree / 已部署目录）根目录可放置一份内容配置，支持 JSON / YAML / TOML 三种格式，字段语义一致。同时存在多个候选文件时按以下固定优先级取最高者：
+
+1. `gitage.config.json`
+2. `gitage.config.yml`
+3. `gitage.config.yaml`
+4. `gitage.config.toml`
+
+字段：`type`（`""`/`static` 或 `markdown`）、`path`（内容根目录，默认 `docs`）、`index`（首页文件）、`branch`（部署分支约束）、`tag`（`true` 时仅标签部署）、`ignore`（部署构建时排除的 glob 列表）。`path`/`index` 必须为分支内相对路径（禁止绝对路径、`..`、隐藏段）。配置文件上限 1 MiB；解析失败（含字段类型不匹配）时回退到 `content.default_*` 默认模板并记录日志，不阻断部署或浏览；未知字段会被忽略。
+
+YAML 示例（`gitage.config.yaml`）：
+
+```yaml
+type: markdown
+path: docs
+index: index.md
+branch: master
+tag: false
+ignore:
+  - "*.tmp"
+  - drafts
+```
+
+TOML 示例（`gitage.config.toml`）：
+
+```toml
+type = "markdown"
+path = "docs"
+index = "index.md"
+branch = "master"
+tag = false
+ignore = ["*.tmp", "drafts"]
+```
+
+JSON 示例（旧格式，完全兼容）：
+
+```json
+{ "type": "markdown", "path": "docs", "index": "index.html", "tag": true, "branch": "master", "ignore": ["*.tmp"] }
+```
+
+> 仅内容配置支持多格式；部署元数据 `gitage.push.json`、主配置 `config.yaml` 与旧版迁移输入仍分别保持 JSON / YAML / JSON 不变。
 
 ### Docker
 
@@ -201,7 +244,7 @@ cd e2e && yarn install && yarn test
 - 旧 `#pending#` 标记文件不再创建，改用 `deploy_task` 队列与部署状态 API；部署中 `/raw` 返回 503
 - `/raw` 不再对文本转码或包装代码围栏，直接输出磁盘原始字节（仅 `Content-Type` charset 反映探测编码）；Office 等文档不再由后端转换（mammoth/xlsx/emf2png 移除），统一走 kkFileView 或下载
 - 文件元信息由 `ENABLE_FILE_INFO` 布尔项升级为 `file_info.mode: off | lazy | indexed`（SQLite 派生索引）
-- 目录树/目录浏览/文件路径相对**内容根**（`gitage.config.json` 的 `path`，默认 `docs`）；`/raw` 路径同理（`/readme.*` 特例仍从分支根解析）
+- 目录树/目录浏览/文件路径相对**内容根**（`gitage.config.*` 的 `path`，默认 `docs`）；`/raw` 路径同理（`/readme.*` 特例仍从分支根解析）
 - `/projects/...` 旧式无尾斜杠 301 规则仅对 `/projects` 路径保留，并保留查询串；`/manage/**`、`/about` 等新路径直接渲染
 - 缓存不再读写 `.cache/`，改为带 generation 的内存缓存 + SQLite 派生索引
 

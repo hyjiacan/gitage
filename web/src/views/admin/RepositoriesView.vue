@@ -396,13 +396,16 @@
     </el-dialog>
 
     <!-- Config dialog -->
-    <el-dialog v-model="configOpen" title="gitage.config.json（只读）" width="min(640px, 94vw)">
+    <el-dialog v-model="configOpen" :title="`${configFileName}（只读）`" width="min(640px, 94vw)">
       <div v-if="configLoading" class="loading-block">加载中…</div>
       <template v-else>
         <div v-if="configParseError" class="warning-alert" role="alert">
           <span>配置文件解析失败，已回退到默认规则：{{ configParseError }}</span>
         </div>
-        <p class="hint">来源：{{ configSourceLabel }}。该文件在仓库根目录维护，控制台不提供在线编辑。</p>
+        <p class="hint">
+          来源：{{ configSourceLabel }}<template v-if="configFile">（{{ configFile }}）</template>。内容配置文件在仓库根目录维护，支持
+          gitage.config.json / .yml / .yaml / .toml（按此顺序优先），控制台不提供在线编辑。
+        </p>
         <pre class="config-pre">{{ configRaw || '（未找到配置文件，将使用默认配置）' }}</pre>
       </template>
       <template #footer>
@@ -739,7 +742,9 @@ const configOpen = ref(false)
 const configLoading = ref(false)
 const configRaw = ref('')
 const configSource = ref('')
+const configFile = ref('')
 const configParseError = ref('')
+const configFileName = computed(() => configFile.value || 'gitage.config.*')
 
 const secretOpen = ref(false)
 const secretValue = ref('')
@@ -1138,10 +1143,12 @@ async function onViewConfig(row: Binding) {
   configLoading.value = true
   configRaw.value = ''
   configSource.value = ''
+  configFile.value = ''
   configParseError.value = ''
   try {
     const res = await getBindingConfig(props.scope, row.id)
     configSource.value = res.source
+    configFile.value = res.file || ''
     configParseError.value = res.parseError || ''
     if (res.raw) {
       try {

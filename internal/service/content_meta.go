@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -346,10 +345,8 @@ func (c *ContentService) IndexBranch(ctx context.Context, owner, repo, branchKey
 	contentRoot := ""
 	if bi, err := c.loadBranch(owner, repo, branchKey); err == nil {
 		contentRoot = bi.ContentRoot
-	} else if raw, err := os.ReadFile(filepath.Join(worktree, "gitage.config.json")); err == nil {
-		if cfg, perr := ParseBranchConfig(raw); perr == nil {
-			contentRoot = buildPageConfig(worktree, cfg).ContentRoot
-		}
+	} else if cfg, _, found, perr := ReadBranchConfigDir(worktree); perr == nil && found {
+		contentRoot = buildPageConfig(worktree, cfg).ContentRoot
 	} else {
 		contentRoot = "docs"
 	}

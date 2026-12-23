@@ -218,7 +218,7 @@
       </div>
 
       <div v-else-if="mode === 'empty'" class="page-container">
-        <EmptyState title="内容为空" description="该分支没有可显示的内容，请检查 gitage.config.json 的 path/index 配置。">
+        <EmptyState title="内容为空" description="该分支没有可显示的内容，请检查 gitage.config.* 的 path/index 配置。">
           <router-link :to="publicProjectPath(owner, repo, branchKey)">返回根目录</router-link>
         </EmptyState>
       </div>

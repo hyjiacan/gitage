@@ -80,7 +80,7 @@
 
       <div class="admin-section">
         <h2>运行期配置 · 内容默认模板</h2>
-        <p class="hint">当仓库分支缺少 gitage.config.json 时使用以下默认内容配置（与现有内置默认一致）。</p>
+        <p class="hint">当仓库分支缺少内容配置文件（gitage.config.json / .yml / .yaml / .toml）时使用以下默认内容配置（与现有内置默认一致）。</p>
         <el-form :disabled="readonly" :label-position="formLabelPosition" :label-width="isNarrow ? 'auto' : '180px'" style="max-width: 760px" @submit.prevent>
           <el-form-item label="默认 type">
             <el-radio-group v-model="form.defaultType">

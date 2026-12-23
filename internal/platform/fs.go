@@ -196,6 +196,9 @@ func CopyFile(src, dst string) error {
 // AlwaysKeepFiles are artifact files that can never be excluded by ignore rules.
 var AlwaysKeepFiles = map[string]bool{
 	"gitage.config.json": true,
+	"gitage.config.yml":  true,
+	"gitage.config.yaml": true,
+	"gitage.config.toml": true,
 	"gitage.push.json":   true,
 }
 

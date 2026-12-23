@@ -205,19 +205,7 @@ func (c *ContentService) BumpGlobal() {
 	c.Cache.Bump("global")
 }
 
-// ParseBranchConfig parses gitage.config.json bytes with legacy-compatible defaults.
-func ParseBranchConfig(raw []byte) (model.BranchConfig, error) {
-	var cfg model.BranchConfig
-	if len(strings.TrimSpace(string(raw))) == 0 {
-		return cfg, nil
-	}
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return cfg, err
-	}
-	return cfg, nil
-}
-
-// normalizeConfigPath normalizes a branch-relative path from gitage.config.json.
+// normalizeConfigPath normalizes a branch-relative path from gitage.config.*.
 // The second result is false when the path is unsafe (absolute, traversal, hidden
 // or internal segments); callers must then fall back to the default.
 func normalizeConfigPath(p string) (string, bool) {
@@ -542,19 +530,20 @@ func (c *ContentService) loadBranch(owner, repo, branchKey string) (*branchInfo,
 	if err != nil {
 		return nil, model.ErrNotFound("项目分支尚未完成部署")
 	}
-	// When gitage.config.json is absent (or unparseable), use the runtime
+	// When gitage.config.* is absent (or unparseable), use the runtime
 	// default content config template.
 	cfg := c.Cfg.DefaultBranchConfig()
-	if raw, err := os.ReadFile(filepath.Join(dir, "gitage.config.json")); err == nil {
-		if parsed, perr := ParseBranchConfig(raw); perr == nil {
-			cfg = parsed
-		} else if c.Log != nil {
-			c.Log.ForComponent(componentContent).Warn("gitage.config.json 解析失败，使用默认配置模板",
+	if parsed, fileName, found, perr := ReadBranchConfigDir(dir); perr != nil {
+		if c.Log != nil {
+			c.Log.ForComponent(componentContent).Warn("分支内容配置解析失败，使用默认配置模板",
 				"event", "content.config_parse_failed",
 				"branch", owner+"/"+repo+"/"+branchKey,
+				"file", fileName,
 				"error", platform.ErrorString(perr),
 			)
 		}
+	} else if found {
+		cfg = parsed
 	}
 	page := buildPageConfig(dir, cfg)
 	contentAbs := dir
@@ -868,7 +857,13 @@ func (c *ContentService) UserProjectsFor(viewer *model.User, user string, page, 
 
 // ---- Path validation helpers ----
 
-var reservedArtifactNames = map[string]bool{"gitage.config.json": true, "gitage.push.json": true}
+var reservedArtifactNames = map[string]bool{
+	"gitage.config.json": true,
+	"gitage.config.yml":  true,
+	"gitage.config.yaml": true,
+	"gitage.config.toml": true,
+	"gitage.push.json":   true,
+}
 
 // ValidateContentRelPath validates a path relative to the content root.
 func ValidateContentRelPath(p string, allowEmpty bool) (string, error) {

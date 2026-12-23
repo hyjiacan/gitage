@@ -40,9 +40,9 @@ See `README.md` for the full feature list, configuration, API summary, and migra
 - URL compatibility: `/projects/:user/:project/:branchKey/...` pages, `/raw/:user/:project/:branchKey/*`, `POST /hook/`; new APIs under `/api/v1`. `branchKey` encodes `/` as `~` (literal `~` is not allowed in branch names).
 - State-changing `/api/*` requests require `X-Requested-With: XMLHttpRequest` plus a valid `Origin`/`Referer`.
 - Credentials and webhook secrets are encrypted with AES-256-GCM (`v1:<key_id>:<nonce>:<ciphertext>` with AAD) and never logged or placed in argv/URLs; git auth is injected through `GIT_ASKPASS` env vars.
-- Content access always goes through `platform.SafeJoin` / `ValidateContentRelPath`; `gitage.config.json` `path`/`index` are branch-relative and validated.
+- Content access always goes through `platform.SafeJoin` / `ValidateContentRelPath`; branch content config `path`/`index` are branch-relative and validated.
 - Deployments are serialized per `owner/repo` via a persistent SQLite queue; publishing swaps a staging directory into place under a per-branch write lock; failures keep the previous version.
-- Repository content config (`gitage.config.json`): `{ "type": "markdown", "path": "docs", "index": "index.html", "tag": true, "branch": "master", "ignore": [...] }`.
+- Repository content config (`gitage.config.*`): JSON / YAML / TOML with the same fields `{ "type": "markdown", "path": "docs", "index": "index.html", "tag": true, "branch": "master", "ignore": [...] }`. Candidate files in fixed priority: `gitage.config.json` → `.yml` → `.yaml` → `.toml` (highest existing wins; parse failure falls back to `DefaultBranchConfig()` and is logged, 1 MiB limit, unknown fields ignored, strict field types). Parsing lives in `service.ParseBranchConfig` (JSON compat) / `ParseBranchConfigNamed` / `ReadBranchConfigDir` / `fetchBranchConfigFromHost`; `gitage.push.json` stays JSON-only.
 
 ## Development Commands
 

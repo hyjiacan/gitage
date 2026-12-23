@@ -141,7 +141,7 @@ export const deleteHook = (scope: Scope, id: string) => apiDelete<Binding>(`${sc
 export const deployBinding = (scope: Scope, id: string) =>
   apiPost<{ task: DeployTask }>(`${scopeBase(scope)}/repositories/${encodeURIComponent(id)}/deploy`)
 export const getBindingConfig = (scope: Scope, id: string) =>
-  apiGet<{ config: Record<string, unknown>; raw: string; source: string; parseError?: string }>(`${scopeBase(scope)}/repositories/${encodeURIComponent(id)}/config`)
+  apiGet<{ config: Record<string, unknown>; raw: string; source: string; file?: string; parseError?: string }>(`${scopeBase(scope)}/repositories/${encodeURIComponent(id)}/config`)
 
 export const listDeployTasks = (scope: Scope, params: { status?: string; owner?: string; repo?: string; page?: number; pageSize?: number }) =>
   apiGet<ListResponse<DeployTask>>(`${scopeBase(scope)}/deploy-tasks`, params)

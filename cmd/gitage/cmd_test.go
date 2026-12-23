@@ -165,6 +165,38 @@ func TestMigrateImportsTokensAndValidatesProjects(t *testing.T) {
 	st2.Close()
 }
 
+func TestValidateLegacyProjectsAcceptsConfigCandidates(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, content string) {
+		writeTestFile(t, filepath.Join(root, rel), content)
+	}
+	write("o/json/master/gitage.push.json", `{}`)
+	write("o/json/master/gitage.config.json", `{}`)
+	write("o/yaml/master/gitage.push.json", `{}`)
+	write("o/yaml/master/gitage.config.yaml", "type: markdown\n")
+	write("o/toml/master/gitage.push.json", `{}`)
+	write("o/toml/master/gitage.config.toml", "type = \"markdown\"\n")
+	write("o/missing/master/gitage.push.json", `{}`)
+
+	rep := validateLegacyProjects(root)
+	if rep.Branches != 4 {
+		t.Fatalf("branches = %d, want 4 (anomalies=%v)", rep.Branches, rep.Anomalies)
+	}
+	missingCount := 0
+	for _, a := range rep.Anomalies {
+		if strings.Contains(a, "o/missing/master") {
+			missingCount++
+			continue
+		}
+		if strings.Contains(a, "缺少分支内容配置") {
+			t.Errorf("unexpected missing-config anomaly for branch with a candidate: %s", a)
+		}
+	}
+	if missingCount != 1 {
+		t.Fatalf("expected exactly one missing-config anomaly for o/missing/master, got %d: %v", missingCount, rep.Anomalies)
+	}
+}
+
 func TestMigrateJSONOutputAndArgErrors(t *testing.T) {
 	root := t.TempDir()
 	legacy := filepath.Join(root, "legacy")

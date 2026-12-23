@@ -31,9 +31,10 @@ type webhookEnv struct {
 	wh      *WebhookService
 	actor   *model.User
 	binding *model.RepositoryBinding
-	secret  string
-	cfgJSON string
-	srv     *httptest.Server
+	secret   string
+	cfgJSON  string
+	cfgFiles map[string]string
+	srv      *httptest.Server
 }
 
 func setupWebhookEnv(t *testing.T, platformName, cfgJSON string) *webhookEnv {
@@ -45,6 +46,20 @@ func setupWebhookEnv(t *testing.T, platformName, cfgJSON string) *webhookEnv {
 	ps := NewPlatformService(st, cfg, box, testLogger())
 	env := &webhookEnv{cfg: cfg, st: st, ps: ps, actor: actor, cfgJSON: cfgJSON}
 	env.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if env.cfgFiles != nil && strings.Contains(r.URL.Path, "/contents/") {
+			idx := strings.Index(r.URL.Path, "/contents/")
+			name := r.URL.Path[idx+len("/contents/"):]
+			content, ok := env.cfgFiles[name]
+			if !ok {
+				w.WriteHeader(404)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"encoding": "base64",
+				"content":  base64.StdEncoding.EncodeToString([]byte(content)),
+			})
+			return
+		}
 		if strings.Contains(r.URL.Path, "/contents/gitage.config.json") {
 			if env.cfgJSON == "" {
 				w.WriteHeader(404)

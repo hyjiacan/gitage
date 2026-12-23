@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -897,13 +896,16 @@ func (s *PlatformService) DeleteHook(actor *model.User, ip, id string) (*model.R
 	return s.Store.GetBinding(b.ID)
 }
 
-// ReadBindingConfig returns the gitage.config.json for a binding without modification.
+// ReadBindingConfig returns the branch content config (gitage.config.*) for a
+// binding without modification. Disk candidates are tried before platform API
+// candidates; the response keeps config/raw/source/parseError semantics and
+// adds file (the actual matched file name, "" when defaulted).
 func (s *PlatformService) ReadBindingConfig(actor *model.User, id string) (map[string]any, error) {
 	b, err := s.GetBindingForActor(actor, id)
 	if err != nil {
 		return nil, err
 	}
-	raw, source, err := s.readConfigFromDisk(b)
+	raw, source, file, err := s.readConfigFromDisk(b)
 	if err != nil {
 		return nil, err
 	}
@@ -912,35 +914,50 @@ func (s *PlatformService) ReadBindingConfig(actor *model.User, id string) (map[s
 		if cred, cerr := s.Store.GetCredential(b.CredentialID); cerr == nil && cred != nil {
 			if client, _, cerr2 := s.credClient(cred); cerr2 == nil {
 				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-				defer cancel()
-				if data, ferr := client.GetFile(ctx, b.Owner, b.Repo, b.Branch, "gitage.config.json"); ferr == nil {
+				data, name, found, ferr := fetchBranchConfigFromHost(ctx, client, b.Owner, b.Repo, b.Branch)
+				cancel()
+				if ferr == nil && found {
 					raw = data
 					source = "platform"
+					file = name
+				} else if ferr != nil && s.Log != nil {
+					s.Log.ForComponent(componentPlatform).Warn("从平台 API 读取仓库配置失败",
+						"event", "platform.config_fetch_failed",
+						"bindingId", b.ID,
+						"error", platform.ErrorString(ferr),
+					)
 				}
 			}
 		}
 	}
-	var cfg model.BranchConfig
 	if raw != nil {
-		if err := json.Unmarshal(raw, &cfg); err != nil {
-			return map[string]any{"config": model.BranchConfig{}, "raw": string(raw), "source": source, "parseError": err.Error()}, nil
+		cfg, perr := ParseBranchConfigNamed(file, raw)
+		if perr != nil {
+			return map[string]any{"config": model.BranchConfig{}, "raw": string(raw), "source": source, "file": file, "parseError": perr.Error()}, nil
 		}
-	} else {
-		source = "default"
+		return map[string]any{"config": cfg, "raw": string(raw), "source": source, "file": file}, nil
 	}
-	return map[string]any{"config": cfg, "raw": string(raw), "source": source}, nil
+	source = "default"
+	return map[string]any{"config": model.BranchConfig{}, "raw": "", "source": source, "file": ""}, nil
 }
 
-func (s *PlatformService) readConfigFromDisk(b *model.RepositoryBinding) ([]byte, string, error) {
-	p := filepath.Join(BranchDirPath(s.Cfg.Paths.ProjectRoot, b.Owner, b.Repo, b.BranchKey), "gitage.config.json")
-	data, err := os.ReadFile(p)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, "", nil
+func (s *PlatformService) readConfigFromDisk(b *model.RepositoryBinding) ([]byte, string, string, error) {
+	dir := BranchDirPath(s.Cfg.Paths.ProjectRoot, b.Owner, b.Repo, b.BranchKey)
+	for _, candidate := range model.BranchConfigFileNames {
+		p := filepath.Join(dir, candidate)
+		if _, err := os.Stat(p); err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return nil, "", "", err
 		}
-		return nil, "", err
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return nil, "", "", err
+		}
+		return raw, "deployed", candidate, nil
 	}
-	return data, "deployed", nil
+	return nil, "", "", nil
 }
 
 // BindingSecret returns the plaintext webhook secret for a binding (used by webhook verification).

@@ -409,14 +409,34 @@ type PageConfig struct {
 	HasIndex    bool     `json:"hasIndex"`
 }
 
-// BranchConfig is the raw gitage.config.json shape (legacy compatible).
+// BranchConfigFileNames lists the supported branch content config file names
+// in priority order (highest first). The first existing file wins.
+var BranchConfigFileNames = []string{
+	"gitage.config.json",
+	"gitage.config.yml",
+	"gitage.config.yaml",
+	"gitage.config.toml",
+}
+
+// IsBranchConfigFileName reports whether name is a supported branch config file.
+func IsBranchConfigFileName(name string) bool {
+	for _, n := range BranchConfigFileNames {
+		if n == name {
+			return true
+		}
+	}
+	return false
+}
+
+// BranchConfig is the raw gitage.config.* shape (legacy JSON compatible; also
+// accepts YAML and TOML encodings with the same field semantics).
 type BranchConfig struct {
-	Type   string   `json:"type,omitempty"`
-	Path   string   `json:"path,omitempty"`
-	Index  string   `json:"index,omitempty"`
-	Branch string   `json:"branch,omitempty"`
-	Tag    bool     `json:"tag,omitempty"`
-	Ignore []string `json:"ignore,omitempty"`
+	Type   string   `json:"type,omitempty" yaml:"type,omitempty" toml:"type,omitempty"`
+	Path   string   `json:"path,omitempty" yaml:"path,omitempty" toml:"path,omitempty"`
+	Index  string   `json:"index,omitempty" yaml:"index,omitempty" toml:"index,omitempty"`
+	Branch string   `json:"branch,omitempty" yaml:"branch,omitempty" toml:"branch,omitempty"`
+	Tag    bool     `json:"tag,omitempty" yaml:"tag,omitempty" toml:"tag,omitempty"`
+	Ignore []string `json:"ignore,omitempty" yaml:"ignore,omitempty" toml:"ignore,omitempty"`
 }
 
 type ProjectItem struct {
