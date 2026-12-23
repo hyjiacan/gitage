@@ -10,7 +10,6 @@ This branch is the Go + Vue 3 rewrite:
 
 - Backend: Go + Gin + SQLite (`modernc.org/sqlite`), system `git` CLI for deployments
 - Frontend: Vue 3 + Vite + TypeScript + Pinia + Vue Router + Element Plus (two entries: `index.html` public site, `admin.html` console), embedded into the binary via `web/embed.go`
-- The legacy Node.js implementation lives under `legacy/` for reference only and is not part of the running application.
 
 See `README.md` for the full feature list, configuration, API summary, and migration notes; design artifacts live under `_bmad-output/`.
 
@@ -68,4 +67,4 @@ cd e2e && yarn install && yarn test
 
 - Runtime data (`projects/`, `repos/`, `data/`, `logs/`) is not source code.
 - Never commit real credentials or weak default master keys; `security.master_key` in `config.yaml` is required to write encrypted credentials (fail-closed).
-- `web/dist/`, `legacy/`, and `_bmad-output/` are reference/build artifacts; avoid editing them in code changes.
+- `web/dist/` and `_bmad-output/` are reference/build artifacts; avoid editing them in code changes.

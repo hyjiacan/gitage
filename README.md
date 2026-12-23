@@ -6,7 +6,6 @@ Gitage 是基于 Git 的内网静态站点与文档站点服务：通过 Webhook
 
 - 后端：Go + Gin + SQLite（`modernc.org/sqlite`，纯 Go 单文件），系统 `git` CLI 执行部署
 - 前端：Vue 3 + Vite + TypeScript + Pinia + Vue Router + Element Plus，Vite 多页应用（`index.html` 公开入口 + `admin.html` 管理入口），构建产物经 `web/embed.go` 嵌入二进制
-- 旧 Node.js 实现（WET 模板引擎等）已整体移入 `legacy/` 保留参考，不再参与运行
 
 设计与过程产物见 `_bmad-output/`：
 
@@ -52,7 +51,6 @@ Gitage 是基于 Git 的内网静态站点与文档站点服务：通过 Webhook
 │   └── embed.go             # //go:embed all:dist
 ├── config.example.yaml
 ├── Dockerfile / docker-compose.yml
-├── legacy/                  # 旧 Node.js 实现（仅参考，不参与运行）
 └── _bmad-output/            # BMAD 各阶段产物、评审记录、测试方案与结果
 ```
 
