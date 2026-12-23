@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -907,7 +905,7 @@ func (s *PlatformService) ReadBindingConfig(actor *model.User, id string) (map[s
 	}
 	raw, source, file, err := s.readConfigFromDisk(b)
 	if err != nil {
-		return nil, err
+		return map[string]any{"config": model.BranchConfig{}, "raw": "", "source": source, "file": file, "parseError": err.Error()}, nil
 	}
 	if raw == nil {
 		// Try platform API.
@@ -920,12 +918,17 @@ func (s *PlatformService) ReadBindingConfig(actor *model.User, id string) (map[s
 					raw = data
 					source = "platform"
 					file = name
-				} else if ferr != nil && s.Log != nil {
-					s.Log.ForComponent(componentPlatform).Warn("从平台 API 读取仓库配置失败",
-						"event", "platform.config_fetch_failed",
-						"bindingId", b.ID,
-						"error", platform.ErrorString(ferr),
-					)
+				} else if ferr != nil {
+					if found {
+						return map[string]any{"config": model.BranchConfig{}, "raw": "", "source": "platform", "file": name, "parseError": ferr.Error()}, nil
+					}
+					if s.Log != nil {
+						s.Log.ForComponent(componentPlatform).Warn("从平台 API 读取仓库配置失败",
+							"event", "platform.config_fetch_failed",
+							"bindingId", b.ID,
+							"error", platform.ErrorString(ferr),
+						)
+					}
 				}
 			}
 		}
@@ -943,21 +946,14 @@ func (s *PlatformService) ReadBindingConfig(actor *model.User, id string) (map[s
 
 func (s *PlatformService) readConfigFromDisk(b *model.RepositoryBinding) ([]byte, string, string, error) {
 	dir := BranchDirPath(s.Cfg.Paths.ProjectRoot, b.Owner, b.Repo, b.BranchKey)
-	for _, candidate := range model.BranchConfigFileNames {
-		p := filepath.Join(dir, candidate)
-		if _, err := os.Stat(p); err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return nil, "", "", err
-		}
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			return nil, "", "", err
-		}
-		return raw, "deployed", candidate, nil
+	raw, name, found, err := readBranchConfigCandidates(dir)
+	if err != nil {
+		return nil, "deployed", name, err
 	}
-	return nil, "", "", nil
+	if !found {
+		return nil, "", "", nil
+	}
+	return raw, "deployed", name, nil
 }
 
 // BindingSecret returns the plaintext webhook secret for a binding (used by webhook verification).

@@ -18,6 +18,11 @@ import (
 	"gitage/internal/model"
 )
 
+// ErrFileContentUnavailable reports that the platform API did not return file
+// content (e.g. GitHub/Gitea contents API responses with encoding "none" for
+// files it cannot inline).
+var ErrFileContentUnavailable = errors.New("平台 API 未返回文件内容")
+
 // HostHook is a platform webhook listing entry.
 type HostHook struct {
 	ID  string
@@ -254,11 +259,22 @@ func StatusCode(err error) int {
 }
 
 func (c *HostClient) do(ctx context.Context, method, path string, body any) ([]byte, int, error) {
-	data, status, _, err := c.doWithHeaders(ctx, method, path, body)
+	return c.doWithOptions(ctx, method, path, body, false)
+}
+
+func (c *HostClient) doWithOptions(ctx context.Context, method, path string, body any, quietNotFound bool) ([]byte, int, error) {
+	data, status, _, err := c.doWithHeadersOptions(ctx, method, path, body, quietNotFound)
 	return data, status, err
 }
 
 func (c *HostClient) doWithHeaders(ctx context.Context, method, path string, body any) ([]byte, int, http.Header, error) {
+	return c.doWithHeadersOptions(ctx, method, path, body, false)
+}
+
+// doWithHeadersOptions performs an API request. When quietNotFound is true,
+// expected 404 responses (e.g. probing optional config candidates) are not
+// logged as platform API failures.
+func (c *HostClient) doWithHeadersOptions(ctx context.Context, method, path string, body any, quietNotFound bool) ([]byte, int, http.Header, error) {
 	var reader io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -318,7 +334,7 @@ func (c *HostClient) doWithHeaders(ctx context.Context, method, path string, bod
 		msg = msg[:300]
 	}
 	msg = RedactString(msg, c.Secret)
-	if c.Logger != nil {
+	if c.Logger != nil && !(quietNotFound && resp.StatusCode == http.StatusNotFound) {
 		level := slog.LevelWarn
 		if resp.StatusCode >= 500 {
 			level = slog.LevelError
@@ -979,19 +995,29 @@ func (c *HostClient) DeleteHook(ctx context.Context, owner, repo, id string) err
 
 // GetFile fetches a file's raw content at ref from the repository.
 func (c *HostClient) GetFile(ctx context.Context, owner, repo, ref, filePath string) ([]byte, error) {
+	return c.getFile(ctx, owner, repo, ref, filePath, false)
+}
+
+// GetFileQuiet is like GetFile but suppresses warning logs for expected 404
+// responses when probing optional file candidates.
+func (c *HostClient) GetFileQuiet(ctx context.Context, owner, repo, ref, filePath string) ([]byte, error) {
+	return c.getFile(ctx, owner, repo, ref, filePath, true)
+}
+
+func (c *HostClient) getFile(ctx context.Context, owner, repo, ref, filePath string, quietNotFound bool) ([]byte, error) {
 	filePath = strings.TrimPrefix(filePath, "/")
 	switch c.Platform {
 	case model.PlatformGogs:
 		p := "/repos/" + c.repoPath(owner, repo) + "/raw/" + escapePathSegments(filePath) + "?ref=" + url.QueryEscape(ref)
-		data, _, err := c.do(ctx, http.MethodGet, p, nil)
+		data, _, err := c.doWithOptions(ctx, http.MethodGet, p, nil, quietNotFound)
 		return data, err
 	case model.PlatformGitLab:
 		p := "/projects/" + c.repoPath(owner, repo) + "/repository/files/" + url.PathEscape(filePath) + "/raw?ref=" + url.QueryEscape(ref)
-		data, _, err := c.do(ctx, http.MethodGet, p, nil)
+		data, _, err := c.doWithOptions(ctx, http.MethodGet, p, nil, quietNotFound)
 		return data, err
 	default: // gitea, github: JSON contents API
 		p := "/repos/" + c.repoPath(owner, repo) + "/contents/" + escapePathSegments(filePath) + "?ref=" + url.QueryEscape(ref)
-		data, _, err := c.do(ctx, http.MethodGet, p, nil)
+		data, _, err := c.doWithOptions(ctx, http.MethodGet, p, nil, quietNotFound)
 		if err != nil {
 			return nil, err
 		}
@@ -1011,7 +1037,7 @@ func (c *HostClient) GetFile(ctx context.Context, owner, repo, ref, filePath str
 			}
 			return decoded, nil
 		}
-		return []byte(obj.Content), nil
+		return nil, fmt.Errorf("%w (encoding=%s)", ErrFileContentUnavailable, obj.Encoding)
 	}
 }
 

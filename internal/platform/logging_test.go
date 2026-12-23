@@ -320,6 +320,25 @@ func TestLogConfigDefaultsAndParsing(t *testing.T) {
 	}
 }
 
+func TestHostClientGetFileQuietSkips404Log(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	var buf bytes.Buffer
+	h := slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug, ReplaceAttr: redactSlogAttr})
+	client := NewHostClient("gitea", srv.URL, "token", "u", "pat-secret")
+	client.Logger = slog.New(h)
+	_, err := client.GetFileQuiet(context.Background(), "o", "r", "master", "gitage.config.yaml")
+	if StatusCode(err) != http.StatusNotFound {
+		t.Fatalf("expected 404 error, got %v", err)
+	}
+	if strings.Contains(buf.String(), "platform.api.failed") {
+		t.Fatalf("quiet 404 probe should not log platform.api.failed: %s", buf.String())
+	}
+}
+
 func TestHostClientAPIFailureLogging(t *testing.T) {
 	secret := "pat-super-secret-value"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

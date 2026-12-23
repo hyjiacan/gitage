@@ -387,6 +387,43 @@ func TestDefaultContentConfigTemplate(t *testing.T) {
 	}
 }
 
+func TestIndexBranchFallbackUsesDefaultTemplatePath(t *testing.T) {
+	repo := newLocalRepo(t)
+	repo.write("site/index.md", "# Site")
+	repo.write("site/guide.md", "# Guide")
+	repo.commit("site pages")
+	repo.push("master")
+
+	env := setupDeployEnv(t, repo, "master", model.FileInfoIndexed)
+	env.cfg.Content.DefaultPath = "site"
+	task := env.addTask("push", "refs/heads/master", "master", "idx-default")
+	env.deploy.RunTaskNow(task.ID)
+	if done, _ := env.st.GetDeployTask(task.ID); done == nil || done.Status != model.TaskSuccess {
+		t.Fatalf("deploy failed: %+v", done)
+	}
+
+	// Force loadBranch to fail at index time so IndexBranch uses the worktree
+	// config fallback (missing) -> runtime default template path ("site").
+	if err := os.Remove(filepath.Join(env.cfg.Paths.ProjectRoot, "o", "r", "master", "gitage.push.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.st.ClearFileMetaForBranch("o", "r", "master"); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.content.IndexBranch(context.Background(), "o", "r", "master"); err != nil {
+		t.Fatalf("index branch with default template fallback: %v", err)
+	}
+	metas, err := env.st.GetFileMetaMap("o", "r", "master", []string{"index.md", "guide.md"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"index.md", "guide.md"} {
+		if metas[p].User != "Test Author" {
+			t.Errorf("fallback index meta for %s missing/wrong: %+v", p, metas[p])
+		}
+	}
+}
+
 func TestDeployFailureNotification(t *testing.T) {
 	cfg := testConfig(t)
 	st := testStore(t, cfg)
@@ -637,31 +674,31 @@ func TestRuntimeConfigNewKeysValidationAndPersistence(t *testing.T) {
 		}
 	}
 	if err := adm.UpdateRuntimeConfig(admin, "1.1.1.1", map[string]any{
-		"content.allow_download":              true,
-		"content.allow_anonymous":             false,
-		"content.default_visibility":          "logged_in",
-		"content.default_path":                "site",
-		"content.default_ignore":              []string{"*.tmp", "secret"},
-		"deploy.max_concurrent":               5,
-		"deploy.auto_enabled_default":         false,
-		"deploy.retention_days":               30,
-		"deploy.max_tasks":                    500,
-		"hook.auto_sync":                      false,
-		"notify.deploy_failure_webhook_url":   "https://hooks.example.com/deploy",
-		"platform.user_features_enabled":      false,
-		"security.session_ttl_hours":          24,
-		"security.login_rate_limit":           7,
-		"auth.local.registration_approval":    false,
-		"auth.local.password_min_length":      10,
-		"auth.local.password_require_upper":   true,
-		"auth.local.user_max_credentials":     3,
-		"auth.local.user_max_bindings":        4,
-		"site.maintenance_mode":               true,
-		"site.maintenance_message":            "维护中",
-		"site.announcement":                   "公告内容",
-		"site.timezone":                       "Asia/Shanghai",
-		"server.public_url":                   "https://g.example.com/",
-		"audit.retention_days":                60,
+		"content.allow_download":            true,
+		"content.allow_anonymous":           false,
+		"content.default_visibility":        "logged_in",
+		"content.default_path":              "site",
+		"content.default_ignore":            []string{"*.tmp", "secret"},
+		"deploy.max_concurrent":             5,
+		"deploy.auto_enabled_default":       false,
+		"deploy.retention_days":             30,
+		"deploy.max_tasks":                  500,
+		"hook.auto_sync":                    false,
+		"notify.deploy_failure_webhook_url": "https://hooks.example.com/deploy",
+		"platform.user_features_enabled":    false,
+		"security.session_ttl_hours":        24,
+		"security.login_rate_limit":         7,
+		"auth.local.registration_approval":  false,
+		"auth.local.password_min_length":    10,
+		"auth.local.password_require_upper": true,
+		"auth.local.user_max_credentials":   3,
+		"auth.local.user_max_bindings":      4,
+		"site.maintenance_mode":             true,
+		"site.maintenance_message":          "维护中",
+		"site.announcement":                 "公告内容",
+		"site.timezone":                     "Asia/Shanghai",
+		"server.public_url":                 "https://g.example.com/",
+		"audit.retention_days":              60,
 	}); err != nil {
 		t.Fatalf("valid patch failed: %v", err)
 	}

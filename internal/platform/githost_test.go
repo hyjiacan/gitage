@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -954,6 +955,18 @@ func TestHostClientListErrorsRedactSecret(t *testing.T) {
 	}
 	if _, _, err := c2.ListBranches(context.Background(), "o", "r"); err == nil {
 		t.Fatal("expected parse error for malformed branch list")
+	}
+}
+
+func TestHostClientGetFileEncodingNone(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"encoding":"none","content":""}`))
+	}))
+	defer srv.Close()
+	client := NewHostClient("gitea", srv.URL, "token", "", "tok")
+	data, err := client.GetFile(context.Background(), "o", "r", "master", "gitage.config.json")
+	if err == nil || !errors.Is(err, ErrFileContentUnavailable) {
+		t.Fatalf("GetFile encoding=none should return ErrFileContentUnavailable, got data=%q err=%v", data, err)
 	}
 }
 

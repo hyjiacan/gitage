@@ -348,7 +348,7 @@ func (c *ContentService) IndexBranch(ctx context.Context, owner, repo, branchKey
 	} else if cfg, _, found, perr := ReadBranchConfigDir(worktree); perr == nil && found {
 		contentRoot = buildPageConfig(worktree, cfg).ContentRoot
 	} else {
-		contentRoot = "docs"
+		contentRoot = buildPageConfig(worktree, c.Cfg.DefaultBranchConfig()).ContentRoot
 	}
 	maxCommits := c.Cfg.FileInfo.InitialScanMaxCommits
 	if maxCommits <= 0 {

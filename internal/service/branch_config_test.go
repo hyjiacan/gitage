@@ -67,8 +67,13 @@ func TestParseBranchConfigNamedRejectsBadInput(t *testing.T) {
 		{"gitage.config.json", `{"tag":"true"}`},
 		{"gitage.config.json", `{not json`},
 		{"gitage.config.yaml", "tag: \"true\"\n"},
+		{"gitage.config.yaml", "tag: \"yes\"\n"},
+		{"gitage.config.yaml", "type: true\n"},
+		{"gitage.config.yaml", "path: 123\n"},
+		{"gitage.config.yaml", "ignore: [1, 2]\n"},
 		{"gitage.config.yaml", "ignore: not-a-list\n"},
 		{"gitage.config.yaml", "type: [unclosed\n"},
+		{"gitage.config.yaml", "- type\n- markdown\n"},
 		{"gitage.config.yml", "ignore:\n  - a: b\n"},
 		{"gitage.config.toml", "tag = \"true\"\n"},
 		{"gitage.config.toml", "ignore = \"*.tmp\"\n"},
@@ -132,6 +137,35 @@ func TestReadBranchConfigDirPriorityAndFallback(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "gitage.config.json"), strings.Repeat(" ", maxBranchConfigSize+10))
 	if _, name, found, err := ReadBranchConfigDir(dir); !found || name != "gitage.config.json" || err == nil {
 		t.Fatalf("oversized json should error: name=%q found=%v err=%v", name, found, err)
+	}
+}
+
+func TestReadBranchConfigDirRejectsUnsafeCandidates(t *testing.T) {
+	// Empty config file is treated as invalid so callers fall back to defaults.
+	emptyDir := t.TempDir()
+	writeFile(t, filepath.Join(emptyDir, "gitage.config.yaml"), " \n\t ")
+	if _, name, found, err := ReadBranchConfigDir(emptyDir); !found || name != "gitage.config.yaml" || err == nil {
+		t.Fatalf("empty config should error: name=%q found=%v err=%v", name, found, err)
+	}
+
+	// A directory named like a config candidate is rejected.
+	dirCandidate := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dirCandidate, "gitage.config.yaml"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, name, found, err := ReadBranchConfigDir(dirCandidate); !found || name != "gitage.config.yaml" || err == nil {
+		t.Fatalf("directory config candidate should error: name=%q found=%v err=%v", name, found, err)
+	}
+
+	// Symlinked config candidates are rejected instead of being followed.
+	symlinkDir := t.TempDir()
+	target := filepath.Join(t.TempDir(), "outside.yaml")
+	writeFile(t, target, "path: outside\n")
+	if err := os.Symlink(target, filepath.Join(symlinkDir, "gitage.config.yaml")); err != nil {
+		t.Skipf("symlink not supported: %v", err)
+	}
+	if _, name, found, err := ReadBranchConfigDir(symlinkDir); !found || name != "gitage.config.yaml" || err == nil || !strings.Contains(err.Error(), "符号链接") {
+		t.Fatalf("symlink config candidate should error: name=%q found=%v err=%v", name, found, err)
 	}
 }
 
@@ -286,6 +320,64 @@ func TestReadBindingConfigNonJSON(t *testing.T) {
 	}
 	if cfg, ok := res["config"].(model.BranchConfig); !ok || cfg.Path != "manual" {
 		t.Fatalf("deployed config wrong: %+v", res["config"])
+	}
+}
+
+func TestWebhookFetchConfigEmptyPlatformFallsBack(t *testing.T) {
+	env := setupWebhookEnv(t, model.PlatformGitea, "")
+	env.cfgFiles = map[string]string{
+		"gitage.config.yaml": "",
+	}
+	writeFile(t, filepath.Join(env.cfg.Paths.ProjectRoot, "o", "r", "master", "gitage.config.yml"), "path: site\ntag: true\n")
+	cfg := env.wh.fetchConfig(context.Background(), env.binding, model.PlatformGitea, "push", nil, "master", "", "abc")
+	if cfg == nil || cfg.Path != "site" || !cfg.Tag {
+		t.Fatalf("empty platform config should fall back to deployed yml: %+v", cfg)
+	}
+}
+
+func TestReadBindingConfigInvalidDiskCandidates(t *testing.T) {
+	env := setupWebhookEnv(t, model.PlatformGitea, "")
+	env.cfgFiles = map[string]string{}
+	branchDir := filepath.Join(env.cfg.Paths.ProjectRoot, "o", "r", "master")
+
+	// Empty platform response reports a parse error on the matched candidate.
+	env.cfgFiles["gitage.config.yaml"] = ""
+	res, err := env.ps.ReadBindingConfig(env.actor, env.binding.ID)
+	if err != nil {
+		t.Fatalf("read binding config (empty platform): %v", err)
+	}
+	if res["source"] != "platform" || res["file"] != "gitage.config.yaml" || res["parseError"] == nil {
+		t.Fatalf("empty platform response should report parseError: %+v", res)
+	}
+	env.cfgFiles = map[string]string{}
+
+	// Directory named like a config candidate returns parseError instead of 500.
+	if err := os.MkdirAll(filepath.Join(branchDir, "gitage.config.yaml"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res, err = env.ps.ReadBindingConfig(env.actor, env.binding.ID)
+	if err != nil {
+		t.Fatalf("read binding config (dir candidate): %v", err)
+	}
+	if res["source"] != "deployed" || res["file"] != "gitage.config.yaml" || res["parseError"] == nil {
+		t.Fatalf("dir candidate should report parseError: %+v", res)
+	}
+	if err := os.RemoveAll(filepath.Join(branchDir, "gitage.config.yaml")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Oversized config is rejected before being read/echoed.
+	bigPath := filepath.Join(branchDir, "gitage.config.json")
+	writeFile(t, bigPath, strings.Repeat(" ", maxBranchConfigSize+10))
+	res, err = env.ps.ReadBindingConfig(env.actor, env.binding.ID)
+	if err != nil {
+		t.Fatalf("read binding config (oversized): %v", err)
+	}
+	if res["source"] != "deployed" || res["file"] != "gitage.config.json" || res["parseError"] == nil {
+		t.Fatalf("oversized config should report parseError: %+v", res)
+	}
+	if res["raw"] != "" {
+		t.Fatalf("oversized config raw should not be echoed: %d bytes", len(res["raw"].(string)))
 	}
 }
 
