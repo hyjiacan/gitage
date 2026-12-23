@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,16 +74,62 @@ func (d *DeployService) Notify() {
 // setProgress records a task progress snapshot; failures are logged and never abort deployment.
 func (d *DeployService) setProgress(taskID string, progress int, stage, detail string) {
 	if err := d.Store.UpdateTaskProgress(taskID, progress, stage, detail); err != nil && d.Log != nil {
-		d.Log.Warn("更新部署进度失败", "task", taskID, "error", err)
+		d.Log.ForComponent(componentDeploy).Warn("更新部署进度失败",
+			"event", "deploy.progress_failed",
+			"taskId", taskID,
+			"stage", stage,
+			"error", platform.ErrorString(err),
+		)
 	}
 }
+
+// deployRun carries per-task log/context state through the pipeline.
+type deployRun struct {
+	d     *DeployService
+	task  model.DeployTask
+	start time.Time
+	stage string
+	log   *slog.Logger
+}
+
+func (d *DeployService) newDeployRun(task model.DeployTask) *deployRun {
+	return &deployRun{
+		d:     d,
+		task:  task,
+		start: time.Now(),
+		stage: "queued",
+		log: d.Log.ForComponent(componentDeploy).With(
+			"taskId", task.ID,
+			"repo", task.Owner+"/"+task.Repo,
+			"branch", task.Branch,
+			"taskEvent", task.Event,
+			"deliveryId", task.DeliveryID,
+			"attempt", task.Attempt,
+		),
+	}
+}
+
+func (r *deployRun) progress(progress int, stage, detail string) {
+	r.stage = stage
+	r.d.setProgress(r.task.ID, progress, stage, detail)
+	r.log.Info("部署阶段推进",
+		"event", "deploy.stage",
+		"stage", stage,
+		"progress", progress,
+		"detail", detail,
+		"commit", r.task.CommitAfter,
+		"durationMs", time.Since(r.start).Milliseconds(),
+	)
+}
+
+func (r *deployRun) elapsedMs() int64 { return time.Since(r.start).Milliseconds() }
 
 // Start recovers state and launches the scheduler.
 func (d *DeployService) Start() {
 	if n, err := d.Store.ResetRunningToQueued(); err != nil && d.Log != nil {
-		d.Log.Error("重置运行中任务失败", "error", err)
+		d.Log.ForComponent(componentDeploy).Error("重置运行中任务失败", "event", "deploy.recover_failed", "error", platform.ErrorString(err))
 	} else if n > 0 && d.Log != nil {
-		d.Log.Info("已恢复中断的部署任务", "count", n)
+		d.Log.ForComponent(componentDeploy).Info("已恢复中断的部署任务", "event", "deploy.recovered", "count", n)
 	}
 	d.recoverStaging()
 	go d.loop()
@@ -137,7 +184,7 @@ func (d *DeployService) schedule() {
 		tasks, err := d.Store.ListQueuedTasks()
 		if err != nil {
 			if d.Log != nil {
-				d.Log.Error("读取部署队列失败", "error", err)
+				d.Log.ForComponent(componentDeploy).Error("读取部署队列失败", "event", "deploy.queue_failed", "error", platform.ErrorString(err))
 			}
 			return
 		}
@@ -233,9 +280,9 @@ func (d *DeployService) recoverStaging() {
 				if !platform.DirExists(target) {
 					_ = os.MkdirAll(filepath.Dir(target), 0o755)
 					if err := platform.RenameWithRetry(oldPath, target, 20); err != nil && d.Log != nil {
-						d.Log.Error("恢复中断发布的旧版本失败", "target", target, "error", err)
+						d.Log.ForComponent(componentDeploy).Error("恢复中断发布的旧版本失败", "event", "deploy.recover_failed", "target", target, "error", platform.ErrorString(err))
 					} else if d.Log != nil {
-						d.Log.Info("已恢复中断发布的旧版本", "target", target)
+						d.Log.ForComponent(componentDeploy).Info("已恢复中断发布的旧版本", "event", "deploy.recovered", "target", target)
 					}
 				} else {
 					_ = os.RemoveAll(oldPath)
@@ -246,40 +293,65 @@ func (d *DeployService) recoverStaging() {
 	_ = os.RemoveAll(oldRoot)
 }
 
-func (d *DeployService) failTask(task *model.DeployTask, secret string, err error) {
-	msg := platform.SanitizeErrorSummary(err.Error(), secret)
+func (d *DeployService) failTask(task *model.DeployTask, secret string, err error, stage string, durationMs int64) {
+	msg := platform.SanitizeErrorSummary(platform.ErrorString(err, secret), secret)
 	if ferr := d.Store.FinishTask(task.ID, model.TaskFailed, msg, ""); ferr != nil && d.Log != nil {
-		d.Log.Error("记录部署失败状态出错", "task", task.ID, "error", ferr)
+		d.Log.ForComponent(componentDeploy).Error("记录部署失败状态出错",
+			"event", "deploy.status_update_failed",
+			"taskId", task.ID,
+			"error", platform.ErrorString(ferr),
+		)
 	}
 	writeAudit(d.Store, "", "system", "deploy.failed", task.Owner+"/"+task.Repo+"@"+task.Branch, "failure", "", "task="+task.ID+" "+msg)
-	if d.Log != nil {
-		d.Log.Error("部署失败", "task", task.ID, "repo", task.Owner+"/"+task.Repo, "error", msg)
-	}
+	d.Log.ForComponent(componentDeploy).Error("部署任务失败",
+		"event", "deploy.task.failed",
+		"taskId", task.ID,
+		"repo", task.Owner+"/"+task.Repo,
+		"branch", task.Branch,
+		"commit", task.CommitAfter,
+		"taskEvent", task.Event,
+		"stage", stage,
+		"durationMs", durationMs,
+		"attempt", task.Attempt,
+		"deliveryId", task.DeliveryID,
+		"error", msg,
+	)
 	d.notifyDeployFailure(*task, msg)
 }
 
 func (d *DeployService) execute(task model.DeployTask) {
+	run := d.newDeployRun(task)
+	run.log.Info("开始部署任务",
+		"event", "deploy.task.started",
+		"commit", task.CommitAfter,
+	)
 	binding, err := d.Store.GetBinding(task.RepositoryBindingID)
 	if err != nil || binding == nil {
-		d.failTask(&task, "", errors.New("repository binding not found"))
+		if err != nil {
+			run.log.Error("查询仓库绑定失败", "event", "deploy.task.failed", "stage", run.stage, "error", platform.ErrorString(err))
+		}
+		d.failTask(&task, "", errors.New("repository binding not found"), run.stage, run.elapsedMs())
 		return
 	}
 	if !binding.Enabled {
-		d.failTask(&task, "", errors.New("repository binding is disabled"))
+		d.failTask(&task, "", errors.New("repository binding is disabled"), run.stage, run.elapsedMs())
 		return
 	}
 	cred, err := d.Store.GetCredential(binding.CredentialID)
 	if err != nil || cred == nil {
-		d.failTask(&task, "", errors.New("platform credential not found"))
+		if err != nil {
+			run.log.Error("查询平台凭据失败", "event", "deploy.task.failed", "stage", run.stage, "error", platform.ErrorString(err))
+		}
+		d.failTask(&task, "", errors.New("platform credential not found"), run.stage, run.elapsedMs())
 		return
 	}
 	if !cred.Enabled {
-		d.failTask(&task, "", errors.New("platform credential is disabled"))
+		d.failTask(&task, "", errors.New("platform credential is disabled"), run.stage, run.elapsedMs())
 		return
 	}
 	secret, err := d.Platform.CredentialPlainSecret(cred)
 	if err != nil {
-		d.failTask(&task, "", fmt.Errorf("解密凭据失败: %w", err))
+		d.failTask(&task, "", fmt.Errorf("解密凭据失败: %w", err), run.stage, run.elapsedMs())
 		return
 	}
 	gitCred := platform.GitCredentialFor(cred.Platform, cred.AuthType, cred.Username, secret)
@@ -288,41 +360,48 @@ func (d *DeployService) execute(task model.DeployTask) {
 	ctx, cancel := context.WithTimeout(d.ctx, 20*time.Minute)
 	defer cancel()
 
-	d.setProgress(task.ID, 10, model.DeployStagePreparing, "校验完成，准备部署工作区")
+	run.progress(10, model.DeployStagePreparing, "校验完成，准备部署工作区")
 	staging := filepath.Join(d.stagingRoot(), task.ID)
-	commit, err := d.buildStaging(ctx, task, binding, cred, gitCred, cloneURL, worktree, staging)
+	commit, err := d.buildStaging(ctx, run, binding, cred, gitCred, cloneURL, worktree, staging)
 	if err != nil {
 		_ = os.RemoveAll(staging)
-		d.failTask(&task, secret, err)
+		d.failTask(&task, secret, err, run.stage, run.elapsedMs())
 		return
 	}
+	run.task.CommitAfter = commit
 	target := filepath.Join(d.Cfg.Paths.ProjectRoot, binding.Owner, binding.Repo, binding.BranchKey)
 	full := BranchFullName(binding.Owner, binding.Repo, binding.BranchKey)
-	d.setProgress(task.ID, 75, model.DeployStagePublishing, "正在发布新版本")
+	run.progress(75, model.DeployStagePublishing, "正在发布新版本")
 	unlock := d.Locks.Lock(full)
 	err = d.publish(staging, target, binding.Owner, binding.Repo, binding.BranchKey)
 	unlock()
 	if err != nil {
 		_ = os.RemoveAll(staging)
-		d.failTask(&task, secret, err)
+		d.failTask(&task, secret, err, run.stage, run.elapsedMs())
 		return
 	}
 	d.Content.BumpBranch(binding.Owner, binding.Repo, binding.BranchKey)
-	d.setProgress(task.ID, 95, model.DeployStagePublishing, "发布完成，正在收尾")
+	run.progress(95, model.DeployStagePublishing, "发布完成，正在收尾")
 	if err := d.Store.FinishTask(task.ID, model.TaskSuccess, "", commit); err != nil && d.Log != nil {
-		d.Log.Error("记录部署成功状态出错", "task", task.ID, "error", err)
+		run.log.Error("记录部署成功状态出错", "event", "deploy.status_update_failed", "commit", commit, "error", platform.ErrorString(err))
 	}
 	writeAudit(d.Store, "", "system", "deploy.success", binding.Owner+"/"+binding.Repo+"@"+binding.Branch, "success", "", "task="+task.ID+" commit="+commit)
-	if d.Log != nil {
-		d.Log.Info("部署成功", "task", task.ID, "repo", binding.Owner+"/"+binding.Repo, "branch", binding.Branch, "commit", commit)
-	}
+	run.log.Info("部署成功",
+		"event", "deploy.task.succeeded",
+		"commit", commit,
+		"durationMs", run.elapsedMs(),
+	)
 	if d.Cfg.FileInfo.Mode == model.FileInfoIndexed {
 		owner, repo, branchKey := binding.Owner, binding.Repo, binding.BranchKey
 		go func() {
 			ictx, icancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer icancel()
 			if ierr := d.Content.IndexBranch(ictx, owner, repo, branchKey); ierr != nil && d.Log != nil {
-				d.Log.Warn("更新文件元信息索引失败", "branch", owner+"/"+repo+"/"+branchKey, "error", ierr)
+				d.Log.ForComponent(componentContent).Warn("更新文件元信息索引失败",
+					"event", "content.index_failed",
+					"branch", owner+"/"+repo+"/"+branchKey,
+					"error", platform.ErrorString(ierr),
+				)
 			}
 		}()
 	}
@@ -331,14 +410,15 @@ func (d *DeployService) execute(task model.DeployTask) {
 // buildStaging syncs the branch worktree and copies it into the staging directory.
 // The branch worktree lock is held only for this phase so concurrent metadata
 // indexing/lazy git log lookups never race with checkout/clean.
-func (d *DeployService) buildStaging(ctx context.Context, task model.DeployTask, binding *model.RepositoryBinding, cred *model.PlatformCredential, gitCred *platform.GitCredential, cloneURL, worktree, staging string) (string, error) {
+func (d *DeployService) buildStaging(ctx context.Context, run *deployRun, binding *model.RepositoryBinding, cred *model.PlatformCredential, gitCred *platform.GitCredential, cloneURL, worktree, staging string) (string, error) {
+	task := run.task
 	unlock := d.Content.LockWorktree(binding.Owner, binding.Repo, binding.BranchKey)
 	defer unlock()
-	d.setProgress(task.ID, 20, model.DeployStageSyncing, "正在同步远程仓库代码")
-	if err := d.syncWorktree(ctx, worktree, cloneURL, binding.Branch, task, gitCred); err != nil {
+	run.progress(20, model.DeployStageSyncing, "正在同步远程仓库代码")
+	if err := d.syncWorktree(ctx, run, worktree, cloneURL, binding.Branch, gitCred); err != nil {
 		return "", err
 	}
-	d.setProgress(task.ID, 45, model.DeployStageBuilding, "正在读取内容配置")
+	run.progress(45, model.DeployStageBuilding, "正在读取内容配置")
 	headOut, err := d.Git.Run(ctx, worktree, gitCred, "rev-parse", "HEAD")
 	if err != nil {
 		return "", err
@@ -367,16 +447,16 @@ func (d *DeployService) buildStaging(ctx context.Context, task model.DeployTask,
 	if err := os.RemoveAll(staging); err != nil {
 		return "", err
 	}
-	d.setProgress(task.ID, 55, model.DeployStageBuilding, "正在构建发布副本")
+	run.progress(55, model.DeployStageBuilding, "正在构建发布副本")
 	if _, err := platform.CopyTreeWithIgnore(worktree, staging, cfg.Ignore); err != nil {
 		_ = os.RemoveAll(staging)
 		return "", fmt.Errorf("构建发布副本失败: %w", err)
 	}
-	d.setProgress(task.ID, 70, model.DeployStageBuilding, "发布副本构建完成")
+	run.progress(70, model.DeployStageBuilding, "发布副本构建完成")
 	return commit, nil
 }
 
-func (d *DeployService) syncWorktree(ctx context.Context, worktree, cloneURL, branch string, task model.DeployTask, cred *platform.GitCredential) error {
+func (d *DeployService) syncWorktree(ctx context.Context, run *deployRun, worktree, cloneURL, branch string, cred *platform.GitCredential) error {
 	hasGit := platform.DirExists(filepath.Join(worktree, ".git"))
 	if !hasGit {
 		if err := os.MkdirAll(filepath.Dir(worktree), 0o755); err != nil {
@@ -385,7 +465,7 @@ func (d *DeployService) syncWorktree(ctx context.Context, worktree, cloneURL, br
 		if platform.DirExists(worktree) {
 			_ = os.RemoveAll(worktree)
 		}
-		d.setProgress(task.ID, 24, model.DeployStageSyncing, "正在克隆远程仓库")
+		run.progress(24, model.DeployStageSyncing, "正在克隆远程仓库")
 		if _, err := d.Git.Run(ctx, filepath.Dir(worktree), cred, "clone", "--branch", branch, "--single-branch", "--no-tags", cloneURL, worktree); err != nil {
 			return err
 		}
@@ -394,38 +474,38 @@ func (d *DeployService) syncWorktree(ctx context.Context, worktree, cloneURL, br
 			return err
 		}
 	}
-	if task.Event == model.EventTag {
-		tag := strings.TrimPrefix(task.Ref, "refs/tags/")
+	if run.task.Event == model.EventTag {
+		tag := strings.TrimPrefix(run.task.Ref, "refs/tags/")
 		if tag == "" {
 			return errors.New("标签引用为空")
 		}
-		d.setProgress(task.ID, 30, model.DeployStageSyncing, "正在拉取标签 "+tag)
+		run.progress(30, model.DeployStageSyncing, "正在拉取标签 "+tag)
 		if _, err := d.Git.Run(ctx, worktree, cred, "fetch", "--prune", "origin", "+refs/tags/"+tag+":refs/tags/"+tag); err != nil {
 			return err
 		}
-		d.setProgress(task.ID, 36, model.DeployStageSyncing, "正在检出标签 "+tag)
+		run.progress(36, model.DeployStageSyncing, "正在检出标签 "+tag)
 		if _, err := d.Git.Run(ctx, worktree, cred, "checkout", "-f", "--detach", "refs/tags/"+tag); err != nil {
 			return err
 		}
 		if _, err := d.Git.Run(ctx, worktree, cred, "reset", "--hard", "refs/tags/"+tag); err != nil {
 			return err
 		}
-		d.setProgress(task.ID, 42, model.DeployStageSyncing, "正在清理工作区")
+		run.progress(42, model.DeployStageSyncing, "正在清理工作区")
 		_, err := d.Git.Run(ctx, worktree, cred, "clean", "-fdx")
 		return err
 	}
-	d.setProgress(task.ID, 30, model.DeployStageSyncing, "正在拉取分支 "+branch)
+	run.progress(30, model.DeployStageSyncing, "正在拉取分支 "+branch)
 	if _, err := d.Git.Run(ctx, worktree, cred, "fetch", "--prune", "origin", "+refs/heads/"+branch+":refs/remotes/origin/"+branch); err != nil {
 		return err
 	}
-	d.setProgress(task.ID, 36, model.DeployStageSyncing, "正在检出分支 "+branch)
+	run.progress(36, model.DeployStageSyncing, "正在检出分支 "+branch)
 	if _, err := d.Git.Run(ctx, worktree, cred, "checkout", "-f", "-B", branch, "refs/remotes/origin/"+branch); err != nil {
 		return err
 	}
 	if _, err := d.Git.Run(ctx, worktree, cred, "reset", "--hard", "refs/remotes/origin/"+branch); err != nil {
 		return err
 	}
-	d.setProgress(task.ID, 42, model.DeployStageSyncing, "正在清理工作区")
+	run.progress(42, model.DeployStageSyncing, "正在清理工作区")
 	_, err := d.Git.Run(ctx, worktree, cred, "clean", "-fdx")
 	return err
 }
@@ -454,7 +534,7 @@ func (d *DeployService) publish(staging, target, owner, repo, branchKey string) 
 	}
 	if targetExists {
 		if rmErr := os.RemoveAll(oldDir); rmErr != nil && d.Log != nil {
-			d.Log.Warn("清理旧版本目录失败", "path", oldDir, "error", rmErr)
+			d.Log.ForComponent(componentDeploy).Warn("清理旧版本目录失败", "event", "deploy.cleanup_failed", "path", oldDir, "error", platform.ErrorString(rmErr))
 		}
 	}
 	return nil
@@ -462,6 +542,11 @@ func (d *DeployService) publish(staging, target, owner, repo, branchKey string) 
 
 // TriggerManual creates a manual deploy task for a binding.
 func (d *DeployService) TriggerManual(actor *model.User, ip string, b *model.RepositoryBinding) (*model.DeployTask, error) {
+	return d.TriggerManualCtx(context.Background(), actor, ip, b)
+}
+
+// TriggerManualCtx creates a manual deploy task and links logs/audit to the initiating request.
+func (d *DeployService) TriggerManualCtx(ctx context.Context, actor *model.User, ip string, b *model.RepositoryBinding) (*model.DeployTask, error) {
 	if err := CheckPlatformAccess(d.Cfg, actor); err != nil {
 		return nil, err
 	}
@@ -540,7 +625,17 @@ func (d *DeployService) TriggerManual(actor *model.User, ip string, b *model.Rep
 	if err := d.Store.CreateDeployTask(task); err != nil {
 		return nil, err
 	}
-	writeAudit(d.Store, actor.ID, actor.Username, "deploy.manual", b.Owner+"/"+b.Repo+"@"+b.Branch, "success", ip, "task="+task.ID)
+	writeAuditCtx(ctx, d.Store, actor.ID, actor.Username, "deploy.manual", b.Owner+"/"+b.Repo+"@"+b.Branch, "success", ip, "task="+task.ID)
+	d.Log.ForComponent(componentDeploy).Info("已创建手动部署任务",
+		"event", "deploy.manual",
+		"taskId", task.ID,
+		"repo", b.Owner+"/"+b.Repo,
+		"branch", b.Branch,
+		"actorId", actor.ID,
+		"actor", actor.Username,
+		"ip", ip,
+		"requestId", reqIDFromContext(ctx),
+	)
 	d.Notify()
 	// Reload joined fields for response.
 	if full, err := d.Store.GetDeployTask(task.ID); err == nil && full != nil {
@@ -551,6 +646,11 @@ func (d *DeployService) TriggerManual(actor *model.User, ip string, b *model.Rep
 
 // RetryTask retries a failed task; restrictOwnerID limits to a user's own bindings (admin passes "").
 func (d *DeployService) RetryTask(actor *model.User, ip, taskID, restrictOwnerID string) (*model.DeployTask, error) {
+	return d.RetryTaskCtx(context.Background(), actor, ip, taskID, restrictOwnerID)
+}
+
+// RetryTaskCtx retries a failed task and links logs/audit to the initiating request.
+func (d *DeployService) RetryTaskCtx(ctx context.Context, actor *model.User, ip, taskID, restrictOwnerID string) (*model.DeployTask, error) {
 	if err := CheckPlatformAccess(d.Cfg, actor); err != nil {
 		return nil, err
 	}
@@ -581,7 +681,18 @@ func (d *DeployService) RetryTask(actor *model.User, ip, taskID, restrictOwnerID
 	if !ok {
 		return nil, model.ErrConflict("任务状态已变化，无法重试")
 	}
-	writeAudit(d.Store, actor.ID, actor.Username, "deploy.retry", task.Owner+"/"+task.Repo+"@"+task.Branch, "success", ip, "task="+task.ID)
+	writeAuditCtx(ctx, d.Store, actor.ID, actor.Username, "deploy.retry", task.Owner+"/"+task.Repo+"@"+task.Branch, "success", ip, "task="+task.ID)
+	d.Log.ForComponent(componentDeploy).Info("已重试部署任务",
+		"event", "deploy.retry",
+		"taskId", task.ID,
+		"repo", task.Owner+"/"+task.Repo,
+		"branch", task.Branch,
+		"commit", task.CommitAfter,
+		"actorId", actor.ID,
+		"actor", actor.Username,
+		"ip", ip,
+		"requestId", reqIDFromContext(ctx),
+	)
 	d.Notify()
 	if full, err := d.Store.GetDeployTask(taskID); err == nil && full != nil {
 		return full, nil

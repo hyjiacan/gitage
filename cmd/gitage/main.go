@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"gitage/internal/handler"
-	"gitage/internal/model"
 	"gitage/internal/platform"
 	"gitage/internal/service"
 	"gitage/internal/store"
@@ -91,7 +90,7 @@ func buildApp(cfg *platform.Config, log *platform.Logger) (*app, error) {
 	if err := cfg.EnsureDirs(); err != nil {
 		return nil, err
 	}
-	st, err := store.Open(cfg.Database.Path)
+	st, err := store.Open(cfg.Database.Path, log.ForComponent("store"))
 	if err != nil {
 		return nil, err
 	}
@@ -111,12 +110,16 @@ func buildApp(cfg *platform.Config, log *platform.Logger) (*app, error) {
 	}
 	// Apply runtime overrides after the secret box exists so encrypted auth secrets can be decrypted.
 	service.LoadRuntimeOverridesWithBoxAndLog(st, cfg, box, log)
+	// Apply persisted runtime log.level (if any) to the shared LevelVar.
+	if log != nil {
+		log.SetLevel(cfg.LogLevel())
+	}
 
 	askpass, err := platform.DefaultAskpassPath(cfg.Paths.DataDir)
 	if err != nil {
-		log.Warn("初始化 git askpass 失败", "error", err)
+		log.ForComponent("git").Warn("初始化 git askpass 失败", "event", "git.askpass_init_failed", "error", platform.ErrorString(err))
 	}
-	git := &platform.GitRunner{AskpassPath: askpass}
+	git := &platform.GitRunner{AskpassPath: askpass, Log: log.ForComponent("git")}
 	cache := store.NewCache(4096)
 	locks := service.NewPublishLocks()
 
@@ -172,12 +175,12 @@ func runServe(args []string) int {
 	if *portFlag != 0 {
 		cfg.Server.Port = *portFlag
 	}
-	log := platform.InitLogger(cfg.Paths.LogDir, cfg.Log.Level, cfg.Log.File)
+	log := platform.InitLoggerWithConfig(cfg.Paths.LogDir, cfg.Log)
 	defer log.Close()
 
 	application, err := buildApp(cfg, log)
 	if err != nil {
-		log.Error("启动失败", "error", err)
+		log.Error("启动失败", "event", "server.start_failed", "component", "main", "error", platform.ErrorString(err))
 		fmt.Fprintln(os.Stderr, "启动失败:", err)
 		return 1
 	}
@@ -193,11 +196,19 @@ func runServe(args []string) int {
 	}
 	// Background maintenance: purge expired sessions for the lifetime of the process.
 	go func() {
-		_ = application.store.DeleteExpiredSessions()
+		purge := func() {
+			if err := application.store.DeleteExpiredSessions(); err != nil {
+				log.ForComponent("maintenance").Warn("清理过期会话失败",
+					"event", "maintenance.session_cleanup_failed",
+					"error", platform.ErrorString(err),
+				)
+			}
+		}
+		purge()
 		ticker := time.NewTicker(10 * time.Minute)
 		defer ticker.Stop()
 		for range ticker.C {
-			_ = application.store.DeleteExpiredSessions()
+			purge()
 		}
 	}()
 	go func() {
@@ -211,9 +222,14 @@ func runServe(args []string) int {
 		defer cancel()
 		summary := application.platform.SyncAllHooks(ctx, nil, "")
 		if summary.Disabled {
-			log.Info("Webhook 自动维护已关闭")
+			log.ForComponent("platform").Info("Webhook 自动维护已关闭", "event", "platform.hook_sync_disabled")
 		} else if summary.Synced+summary.Deleted+summary.Failed > 0 {
-			log.Info("Webhook 自动维护完成", "synced", summary.Synced, "deleted", summary.Deleted, "failed", summary.Failed)
+			log.ForComponent("platform").Info("Webhook 自动维护完成",
+				"event", "platform.hook_sync_done",
+				"synced", summary.Synced,
+				"deleted", summary.Deleted,
+				"failed", summary.Failed,
+			)
 		}
 	}()
 	// Retention maintenance for deploy tasks and audit logs.
@@ -230,7 +246,30 @@ func runServe(args []string) int {
 	defer stop()
 	errCh := make(chan error, 1)
 	go func() {
-		log.Info("gitage 启动", "addr", application.server.Addr, "version", Version, "publicUrl", cfg.Server.PublicURL)
+		log.Info("gitage 启动前摘要",
+			"event", "server.start",
+			"component", "main",
+			"version", Version,
+			"addr", application.server.Addr,
+			"config", *cfgPath,
+			"publicUrl", cfg.Server.PublicURL,
+			"projectRoot", cfg.Paths.ProjectRoot,
+			"checkoutRoot", cfg.Paths.CheckoutRoot,
+			"logDir", cfg.Paths.LogDir,
+			"dataDir", cfg.Paths.DataDir,
+			"database", cfg.Database.Path,
+			"logLevel", cfg.Log.Level,
+			"logFile", cfg.Log.File,
+			"logSource", cfg.Log.Source,
+			"logAccessEnabled", cfg.Log.AccessEnabled(),
+			"logAccessSeparateFile", cfg.Log.AccessSeparateFile(),
+			"logRotateMaxSizeMb", cfg.Log.Rotation.Normalized().MaxSizeMB,
+			"logRotateMaxBackups", cfg.Log.Rotation.Normalized().MaxBackups,
+			"logRotateMaxAgeDays", cfg.Log.Rotation.Normalized().MaxAgeDays,
+			"logRotateCompress", cfg.Log.Rotation.CompressValue(),
+			"fileInfoMode", cfg.FileInfo.Mode,
+		)
+		log.Info("gitage 启动", "event", "server.ready", "component", "main", "addr", application.server.Addr, "version", Version)
 		if err := application.server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
@@ -238,19 +277,39 @@ func runServe(args []string) int {
 	}()
 	select {
 	case <-ctx.Done():
-		log.Info("收到退出信号，开始优雅关闭")
+		log.Info("收到退出信号，开始优雅关闭", "event", "server.shutdown", "component", "main")
 	case err := <-errCh:
 		if err != nil {
-			log.Error("HTTP 服务异常", "error", err)
+			log.Error("HTTP 服务异常", "event", "server.error", "component", "main", "error", platform.ErrorString(err))
 		}
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	_ = application.server.Shutdown(shutdownCtx)
+	if err := application.server.Shutdown(shutdownCtx); err != nil {
+		log.Error("HTTP 服务优雅关闭失败",
+			"event", "server.shutdown_failed",
+			"component", "main",
+			"timeout", errors.Is(err, context.DeadlineExceeded),
+			"error", platform.ErrorString(err),
+		)
+	}
 	stopCtx, stopCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer stopCancel()
-	application.deploy.Stop(stopCtx)
-	log.Info("gitage 已退出")
+	stopDone := make(chan struct{})
+	go func() {
+		application.deploy.Stop(stopCtx)
+		close(stopDone)
+	}()
+	select {
+	case <-stopDone:
+	case <-stopCtx.Done():
+		log.Warn("等待部署任务停止超时",
+			"event", "server.stop_timeout",
+			"component", "main",
+			"error", platform.ErrorString(stopCtx.Err()),
+		)
+	}
+	log.Info("gitage 已退出", "event", "server.stopped", "component", "main")
 	return 0
 }
 
@@ -275,7 +334,7 @@ func runInitAdmin(args []string) int {
 		fmt.Fprintln(os.Stderr, "初始化目录失败:", err)
 		return 1
 	}
-	st, err := store.Open(cfg.Database.Path)
+	st, err := store.Open(cfg.Database.Path, log.ForComponent("store"))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "打开数据库失败:", err)
 		return 1
@@ -303,7 +362,7 @@ func runInitAdmin(args []string) int {
 		fmt.Fprintln(os.Stderr, "创建管理员失败:", err)
 		return 1
 	}
-	_ = st.AppendAudit(&model.AuditLog{ActorUsername: "system", Action: "user.init_admin", Target: u.Username, Result: "success", Detail: "username=" + u.Username})
+	st.WriteAudit("", "system", "user.init_admin", u.Username, "success", "", "username="+u.Username)
 	fmt.Printf("管理员已创建: id=%s username=%s\n", u.ID, u.Username)
 	return 0
 }

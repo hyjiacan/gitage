@@ -30,7 +30,7 @@ Gitage 是基于 Git 的内网静态站点与文档站点服务：通过 Webhook
 - **系统管理配置体系**：站点/内容/部署/Hook/通知/平台功能/审计保留/时区/公开地址等运行期配置持久化到 SQLite `settings` 表，管理端 `GET/PATCH /api/v1/admin/config` 读写校验并写审计；`server.public_url` 运行期可改并即时影响回调/Webhook 地址；支持在线会话查看与强制下线、仓库归属转移、凭据强制禁用与部署失败通知 Webhook
 - **文件元信息**：`file_info.mode: off | lazy | indexed`（默认 `indexed`）；部署后用单次 `git log --name-status` 增量更新 SQLite 派生索引，首次后台限量初始化，未覆盖回退 lazy；界面展示最近修改相对/绝对时间与提交摘要，24h/7d 高亮
 - **迁移工具**：`gitage migrate` 导入旧 `config`、`storage/tokens.json`（加密、不打印明文）、校验 `projects/` 并报告异常，忽略旧 `.cache/`
-- **运维**：结构化日志（stdout + 轮转文件）、`/healthz`、优雅退出、Dockerfile / docker-compose（含可选 kkFileView sidecar）
+- **运维**：结构化日志（stdout + 轮转文件 + 独立访问日志）、`/healthz`、优雅退出、Dockerfile / docker-compose（含可选 kkFileView sidecar）
 
 ## 目录结构
 
@@ -121,6 +121,26 @@ cd web && yarn dev
 ```
 
 > 注意：同一时间只运行一个开发服务器实例。
+
+## 日志
+
+日志使用 `slog.TextHandler`（仅文本格式），分为四类且互不混用：应用日志（stdout + `logs/gitage.log`）、访问日志（默认 `logs/access.log`，可通过 `log.access.separate_file: false` 合并到主日志）、审计日志（SQLite `audit_log`）与部署任务记录（SQLite `deploy_task`）。
+
+配置项（详见 `config.example.yaml` 的 `log` 段，均向后兼容）：
+
+- `log.level`：`debug|info|warn|error`，默认 `info`；同时支持管理后台「系统设置」运行期修改（`log.level`，通过 `slog.LevelVar` 即时生效）。
+- `log.file`：是否写入 `logs/gitage.log`（默认 `true`，stdout 始终输出）。
+- `log.source`：是否附加源码位置（默认 `false`）。
+- `log.access`：`enabled`（默认 `true`）、`separate_file`（默认 `true`）、`skip_health`/`skip_static`（默认 `true`，将 `/healthz` 与前端静态资源访问日志降级为 debug）。
+- `log.rotation`：`max_size_mb`（默认 50）、`max_backups`（默认 5）、`max_age_days`（默认 30）、`compress`（默认 `true`），同时作用于主日志与访问日志。
+
+事件命名与常用字段约定：
+
+- 每个日志行带 `event`（如 `http.request`、`http.error`、`http.panic`、`auth.login.success`、`webhook.rejected`、`deploy.task.failed`、`git.exec`、`platform.api.failed`、`audit.write_failed`）与 `component`（`http`/`auth`/`webhook`/`deploy`/`content`/`platform`/`git`/`maintenance`/`store`/`audit`）字段，便于按模块与事件过滤。
+- 请求关联：每个 HTTP 响应带 `X-Request-Id`（接受合法入站值或自动生成），访问日志、HTTP 错误、Webhook 日志与审计 `detail`（`req=<requestId>`）都会携带同一 `requestId`。
+- 异常日志上下文：统一带 `requestId`、`error`（脱敏后的完整错误链，保留 cause）、`stage`/`durationMs`、`repo=owner/repo`、`branch`、`taskId`、`deliveryId`、`platform`、`ip`、`userId` 等定位字段。
+- 脱敏：所有日志字段经统一兜底脱敏（敏感 key 值替换为 `***`，`error`/`message`/`path`/`url` 等自由文本调用 `RedactString`），URL userinfo、敏感 query 参数（`token`/`password`/`secret`/`code`/`state`/`signature` 等）与认证 Header 均不会落盘；不记录密码、Cookie、Authorization、Webhook Secret、OAuth code/state 或请求体原文。
+- 运维查看：管理后台「系统状态」展示当前日志配置（访问日志开关/独立文件、轮转参数、写入失败计数），管理员可通过 `GET /api/v1/admin/logs/tail?file=main|access&lines=200` 只读查看最近日志尾部（最多 1000 行）。
 
 ### 测试
 

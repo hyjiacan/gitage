@@ -69,6 +69,7 @@ const (
 	settingNotifyDeployFailureURL   = "notify.deploy_failure_webhook_url"
 	settingPlatformUserFeatures     = "platform.user_features_enabled"
 	settingAuditRetentionDays       = "audit.retention_days"
+	settingLogLevel                 = "log.level"
 
 	settingOIDCEnabled        = "auth.oidc.enabled"
 	settingOIDCIssuerURL      = "auth.oidc.issuer_url"
@@ -136,6 +137,7 @@ var runtimeConfigKeys = []string{
 	settingNotifyDeployFailureURL,
 	settingPlatformUserFeatures,
 	settingAuditRetentionDays,
+	settingLogLevel,
 	settingOIDCEnabled,
 	settingOIDCIssuerURL,
 	settingOIDCClientID,
@@ -318,6 +320,9 @@ func loadRuntimeOverrides(st *store.Store, cfg *platform.Config, box *platform.S
 	loadStr(settingNotifyDeployFailureURL, &notify.DeployFailureWebhookURL)
 	loadBool(settingPlatformUserFeatures, &platformCfg.UserFeaturesEnabled)
 	loadInt(settingAuditRetentionDays, &audit.RetentionDays)
+	if v, ok := settingValue(st, settingLogLevel); ok && platform.ValidLogLevel(v) {
+		cfg.Log.Level = platform.NormalizeLevel(v)
+	}
 
 	// Local registration.
 	if v, ok := settingValue(st, settingAuthLocalRegistration); ok {
@@ -731,6 +736,14 @@ func (a *AdminService) ResetPassword(actor *model.User, ip, id, newPassword stri
 	}
 	_ = a.Store.DeleteSessionsByUser(id, "")
 	writeAudit(a.Store, actor.ID, actor.Username, "user.reset_password", u.ID, "success", ip, "username="+u.Username)
+	a.Log.ForComponent(componentAuth).Info("管理员重置了用户密码",
+		"event", "auth.password_reset",
+		"actorId", actor.ID,
+		"actor", actor.Username,
+		"userId", u.ID,
+		"username", u.Username,
+		"ip", ip,
+	)
 	return nil
 }
 
@@ -825,6 +838,20 @@ func boolStr(b bool) string {
 		return "true"
 	}
 	return "false"
+}
+
+func logLevelName(l *platform.Logger) string {
+	if l == nil {
+		return "info"
+	}
+	return l.LevelName()
+}
+
+func logWriteFailures(l *platform.Logger) int64 {
+	if l == nil {
+		return 0
+	}
+	return l.WriteFailures()
 }
 
 // ConfigView returns the redacted system configuration view.
@@ -1081,8 +1108,26 @@ func (a *AdminService) ConfigView() map[string]any {
 			"initialScanMaxCommits": a.Cfg.FileInfo.InitialScanMaxCommits,
 		},
 		"log": map[string]any{
-			"level": a.Cfg.Log.Level,
-			"file":  a.Cfg.Log.File,
+			"level":           a.Cfg.LogLevel(),
+			"effectiveLevel":  logLevelName(a.Log),
+			"file":            a.Cfg.Log.File,
+			"source":          a.Cfg.Log.Source,
+			"access": map[string]any{
+				"enabled":      a.Cfg.Log.AccessEnabled(),
+				"separateFile": a.Cfg.Log.AccessSeparateFile(),
+				"skipHealth":   a.Cfg.Log.SkipHealth(),
+				"skipStatic":   a.Cfg.Log.SkipStatic(),
+			},
+			"rotation": map[string]any{
+				"maxSizeMb":  a.Cfg.Log.Rotation.Normalized().MaxSizeMB,
+				"maxBackups": a.Cfg.Log.Rotation.Normalized().MaxBackups,
+				"maxAgeDays": a.Cfg.Log.Rotation.Normalized().MaxAgeDays,
+				"compress":   a.Cfg.Log.Rotation.CompressValue(),
+			},
+			"files": map[string]any{
+				"main":   filepath.Join(a.Cfg.Paths.LogDir, "gitage.log"),
+				"access": filepath.Join(a.Cfg.Paths.LogDir, "access.log"),
+			},
 		},
 		"runtimeEditableKeys": append([]string{}, runtimeConfigKeys...),
 	}
@@ -1144,6 +1189,7 @@ func (a *AdminService) UpdateRuntimeConfig(actor *model.User, ip string, patch m
 	var writes []pendingSetting
 	var secrets []pendingSetting
 	var newKK *string
+	var nextLogLevel *string
 
 	for _, k := range keys {
 		if !runtimeConfigKeySet[k] {
@@ -1403,6 +1449,14 @@ func (a *AdminService) UpdateRuntimeConfig(actor *model.User, ip string, patch m
 			nextAudit.RetentionDays = n
 			auditChanged = true
 			writes = append(writes, pendingSetting{k, strconv.Itoa(n)})
+		case settingLogLevel:
+			s, err := patchStringValue(v)
+			if err != nil || !platform.ValidLogLevel(s) {
+				return model.ValidationField(k, "日志级别允许 debug|info|warn|error")
+			}
+			normalized := platform.NormalizeLevel(s)
+			nextLogLevel = &normalized
+			writes = append(writes, pendingSetting{k, normalized})
 		case settingAuthLocalRegistrationApprov:
 			b, err := patchBoolValue(v)
 			if err != nil {
@@ -1766,6 +1820,12 @@ func (a *AdminService) UpdateRuntimeConfig(actor *model.User, ip string, patch m
 		update.Audit = &nextAudit
 	}
 	a.Cfg.ApplyRuntimeUpdate(update)
+	if nextLogLevel != nil {
+		a.Cfg.SetLogLevel(*nextLogLevel)
+		if a.Log != nil {
+			a.Log.SetLevel(*nextLogLevel)
+		}
+	}
 	if authChanged && a.Auth != nil {
 		if a.Auth.Cfg != nil && a.Auth.Cfg != a.Cfg {
 			a.Auth.Cfg.ApplyRuntimeSnapshot(nil, nil, &nextAuth)
@@ -2280,6 +2340,24 @@ func (a *AdminService) Health() map[string]any {
 		"fileInfo": map[string]any{
 			"mode":            a.Cfg.FileInfo.Mode,
 			"indexedBranches": indexedBranches,
+		},
+		"log": map[string]any{
+			"level":              logLevelName(a.Log),
+			"file":               a.Cfg.Log.File,
+			"source":             a.Cfg.Log.Source,
+			"accessEnabled":      a.Cfg.Log.AccessEnabled(),
+			"accessSeparateFile": a.Cfg.Log.AccessSeparateFile(),
+			"skipHealth":         a.Cfg.Log.SkipHealth(),
+			"skipStatic":         a.Cfg.Log.SkipStatic(),
+			"rotation": map[string]any{
+				"maxSizeMb":  a.Cfg.Log.Rotation.Normalized().MaxSizeMB,
+				"maxBackups": a.Cfg.Log.Rotation.Normalized().MaxBackups,
+				"maxAgeDays": a.Cfg.Log.Rotation.Normalized().MaxAgeDays,
+				"compress":   a.Cfg.Log.Rotation.CompressValue(),
+			},
+			"mainFile":      filepath.Join(a.Cfg.Paths.LogDir, "gitage.log"),
+			"accessFile":    filepath.Join(a.Cfg.Paths.LogDir, "access.log"),
+			"writeFailures": logWriteFailures(a.Log),
 		},
 		"process":       proc,
 		"disk":          disk,

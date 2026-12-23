@@ -61,6 +61,15 @@ func (a *AdminService) RevokeSession(actor *model.User, ip, publicID string) err
 			}
 			actorID, actorName := actorOf(actor)
 			writeAudit(a.Store, actorID, actorName, "session.revoke", publicID, "success", ip, "user="+s.Username)
+			a.Log.ForComponent(componentAuth).Info("会话已撤销",
+				"event", "auth.session.revoke",
+				"actorId", actorID,
+				"actor", actorName,
+				"sessionId", publicID,
+				"userId", s.UserID,
+				"username", s.Username,
+				"ip", ip,
+			)
 			return nil
 		}
 	}
@@ -92,5 +101,14 @@ func (a *AdminService) RevokeUserSessions(actor *model.User, ip, userID, exceptH
 	}
 	actorID, actorName := actorOf(actor)
 	writeAudit(a.Store, actorID, actorName, "session.revoke_user", u.ID, "success", ip, "username="+u.Username)
+	a.Log.ForComponent(componentAuth).Info("用户会话已全部撤销",
+		"event", "auth.session.revoke_user",
+		"actorId", actorID,
+		"actor", actorName,
+		"userId", u.ID,
+		"username", u.Username,
+		"revoked", deleted,
+		"ip", ip,
+	)
 	return deleted, nil
 }

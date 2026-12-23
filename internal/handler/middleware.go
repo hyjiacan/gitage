@@ -4,9 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"path"
+	"regexp"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -16,11 +21,17 @@ import (
 	"gitage/internal/model"
 	"gitage/internal/platform"
 	"gitage/internal/service"
+	"gitage/internal/store"
 )
 
 const ctxUserKey = "gitage_user"
 const ctxSessionKey = "gitage_session"
 const ctxSessionRawKey = "gitage_session_raw"
+const ctxRequestIDKey = "gitage_request_id"
+const ctxLoggerKey = "gitage_request_logger"
+const ctxErrorCodeKey = "gitage_error_code"
+
+var inboundRequestIDRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 func (h *Handler) securityHeadersMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -29,28 +40,145 @@ func (h *Handler) securityHeadersMiddleware() gin.HandlerFunc {
 	}
 }
 
+// requestIDMiddleware accepts a valid inbound X-Request-Id or generates one,
+// echoes it on the response, and attaches a request-scoped logger to the context.
+func (h *Handler) requestIDMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := strings.TrimSpace(c.GetHeader("X-Request-Id"))
+		if !inboundRequestIDRe.MatchString(id) {
+			id = platform.NewID("req")
+		}
+		c.Set(ctxRequestIDKey, id)
+		c.Header("X-Request-Id", id)
+		c.Request = c.Request.WithContext(platform.WithRequestID(c.Request.Context(), id))
+		var logger *slog.Logger
+		if h.Log != nil && h.Log.Logger != nil {
+			logger = h.Log.With("requestId", id)
+		} else {
+			logger = platform.NopLogger().With("requestId", id)
+		}
+		c.Set(ctxLoggerKey, logger)
+		c.Next()
+	}
+}
+
+// panicRecoveryMiddleware logs panics with request context and stack, then returns a 500 envelope.
+func (h *Handler) panicRecoveryMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				stack := platform.TruncateString(string(debug.Stack()), 8192)
+				logger := requestLogger(c)
+				logger.Error("panic recovered",
+					"event", "http.panic",
+					"component", "http",
+					"method", c.Request.Method,
+					"route", c.FullPath(),
+					"path", redactedRequestPath(c),
+					"userId", currentUserID(c),
+					"panic", platform.RedactString(fmt.Sprint(rec)),
+					"stack", stack,
+				)
+				c.Set(ctxErrorCodeKey, model.CodeInternal)
+				c.AbortWithStatusJSON(http.StatusInternalServerError, model.ErrorEnvelope{Error: model.NewError(http.StatusInternalServerError, model.CodeInternal, "服务器内部错误")})
+			}
+		}()
+		c.Next()
+	}
+}
+
+func requestID(c *gin.Context) string {
+	if v, ok := c.Get(ctxRequestIDKey); ok {
+		if id, ok := v.(string); ok {
+			return id
+		}
+	}
+	return ""
+}
+
+func requestLogger(c *gin.Context) *slog.Logger {
+	if c != nil {
+		if v, ok := c.Get(ctxLoggerKey); ok {
+			if l, ok := v.(*slog.Logger); ok && l != nil {
+				return l
+			}
+		}
+	}
+	return platform.NopLogger().With("requestId", requestID(c))
+}
+
+func currentUserID(c *gin.Context) string {
+	if u := currentUser(c); u != nil {
+		return u.ID
+	}
+	return ""
+}
+
+var staticAssetExts = map[string]bool{
+	".js": true, ".mjs": true, ".css": true, ".map": true, ".png": true, ".jpg": true, ".jpeg": true,
+	".gif": true, ".svg": true, ".ico": true, ".webp": true, ".woff": true, ".woff2": true, ".ttf": true, ".eot": true,
+}
+
+func isStaticAssetPath(urlPath string) bool {
+	if strings.HasPrefix(urlPath, "/assets/") || strings.HasPrefix(urlPath, "/manage/assets/") || strings.HasPrefix(urlPath, "/static/") {
+		return true
+	}
+	return staticAssetExts[strings.ToLower(path.Ext(urlPath))]
+}
+
+func redactedRequestPath(c *gin.Context) string {
+	p := c.Request.URL.Path
+	if q := platform.RedactQuery(c.Request.URL.RawQuery); q != "" {
+		p += "?" + q
+	}
+	return platform.RedactString(p)
+}
+
 func (h *Handler) requestLogMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
 		c.Next()
-		if h.Log == nil {
+		if h.Log == nil || h.Cfg == nil || !h.Cfg.Log.AccessEnabled() {
 			return
 		}
-		path := c.Request.URL.Path
-		if q := platform.RedactQuery(c.Request.URL.RawQuery); q != "" {
-			path += "?" + q
+		access := h.Log.AccessLog()
+		if access == nil {
+			return
 		}
-		userID := ""
-		if u := currentUser(c); u != nil {
-			userID = u.ID
+		status := c.Writer.Status()
+		route := c.FullPath()
+		urlPath := c.Request.URL.Path
+		level := slog.LevelInfo
+		switch {
+		case status >= 500:
+			level = slog.LevelError
+		case status >= 400:
+			level = slog.LevelWarn
 		}
-		h.Log.Info("http",
+		if (h.Cfg.Log.SkipHealth() && (route == "/healthz" || urlPath == "/healthz")) ||
+			(h.Cfg.Log.SkipStatic() && isStaticAssetPath(urlPath)) {
+			level = slog.LevelDebug
+		}
+		bytesOut := c.Writer.Size()
+		if bytesOut < 0 {
+			bytesOut = 0
+		}
+		errorCode, _ := c.Get(ctxErrorCodeKey)
+		errorCodeStr, _ := errorCode.(string)
+		access.Log(c.Request.Context(), level, "http.request",
+			"event", "http.request",
+			"component", "http",
+			"requestId", requestID(c),
 			"method", c.Request.Method,
-			"path", path,
-			"status", c.Writer.Status(),
+			"route", route,
+			"path", redactedRequestPath(c),
+			"status", status,
 			"latencyMs", time.Since(start).Milliseconds(),
+			"bytes", bytesOut,
 			"ip", c.ClientIP(),
-			"userId", userID,
+			"userId", currentUserID(c),
+			"userAgent", platform.TruncateString(c.GetHeader("User-Agent"), 200),
+			"errorCode", errorCodeStr,
 		)
 	}
 }
@@ -274,13 +402,9 @@ func (h *Handler) contentGate() gin.HandlerFunc {
 			if msg == "" {
 				msg = "站点维护中，请稍后访问"
 			}
-			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{
-				"error": map[string]any{
-					"code":    model.CodeServiceUnavailable,
-					"message": msg,
-					"details": map[string]any{"maintenance": true},
-				},
-			})
+			ae := model.NewError(http.StatusServiceUnavailable, model.CodeServiceUnavailable, msg)
+			ae.Details = map[string]any{"maintenance": true}
+			respondError(c, ae)
 			return
 		}
 		if !h.Cfg.AllowAnonymous() && u == nil {
@@ -321,7 +445,8 @@ func clientIP(c *gin.Context) string {
 	return ip
 }
 
-// respondError writes the standard JSON error envelope.
+// respondError writes the standard JSON error envelope and logs the failure with
+// request context. Internal causes are redacted and never leaked in the response.
 func respondError(c *gin.Context, err error) {
 	ae := model.AsAPIError(err)
 	status := ae.HTTPStatus
@@ -340,11 +465,55 @@ func respondError(c *gin.Context, err error) {
 	if out.Code == model.CodeServiceUnavailable && out.Message == "" {
 		out.Message = "服务暂不可用"
 	}
+	if c != nil {
+		c.Set(ctxErrorCodeKey, out.Code)
+		logHTTPError(c, err, status, out.Code, out.Message)
+	}
 	c.AbortWithStatusJSON(status, model.ErrorEnvelope{Error: &out})
 }
 
+func logHTTPError(c *gin.Context, err error, status int, code, message string) {
+	if c == nil {
+		return
+	}
+	msg := platform.ErrorString(err)
+	if msg == "" {
+		msg = message
+	}
+	level := slog.LevelDebug
+	switch {
+	case status >= 500:
+		level = slog.LevelError
+	case status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusTooManyRequests:
+		level = slog.LevelWarn
+	case status >= 400:
+		level = slog.LevelDebug
+	default:
+		level = slog.LevelInfo
+	}
+	attrs := []any{
+		"event", "http.error",
+		"component", "http",
+		"method", c.Request.Method,
+		"route", c.FullPath(),
+		"path", redactedRequestPath(c),
+		"status", status,
+		"errorCode", code,
+		"userId", currentUserID(c),
+		"ip", clientIP(c),
+		"error", msg,
+	}
+	if origin := c.GetHeader("Origin"); origin != "" {
+		attrs = append(attrs, "origin", platform.RedactString(origin))
+	}
+	if ref := c.GetHeader("Referer"); ref != "" {
+		attrs = append(attrs, "referer", platform.RedactString(ref))
+	}
+	requestLogger(c).Log(c.Request.Context(), level, "http.error", attrs...)
+}
+
 func respondErrorStatus(c *gin.Context, status int, code, message string) {
-	c.AbortWithStatusJSON(status, model.ErrorEnvelope{Error: model.NewError(status, code, message)})
+	respondError(c, model.NewError(status, code, message))
 }
 
 const maxJSONBody = 1 << 20
@@ -409,14 +578,25 @@ func pageParams(c *gin.Context) (page, pageSize int) {
 	return
 }
 
-func writeAudit(st interface {
-	AppendAudit(a *model.AuditLog) error
-}, actor *model.User, action, target, result, ip, detail string) {
+func writeAudit(st *store.Store, actor *model.User, action, target, result, ip, detail string) {
+	writeAuditCtx(nil, st, actor, action, target, result, ip, detail)
+}
+
+// writeAuditCtx appends req=<requestId> to the audit detail when the request carries one.
+func writeAuditCtx(c *gin.Context, st *store.Store, actor *model.User, action, target, result, ip, detail string) {
 	var id, name string
 	if actor != nil {
 		id, name = actor.ID, actor.Username
 	}
-	_ = st.AppendAudit(&model.AuditLog{ActorUserID: id, ActorUsername: name, Action: action, Target: target, Result: result, IP: ip, Detail: detail})
+	if c != nil {
+		if reqID := requestID(c); reqID != "" {
+			if detail != "" {
+				detail += " "
+			}
+			detail += "req=" + reqID
+		}
+	}
+	st.WriteAudit(id, name, action, target, result, ip, detail)
 }
 
 var _ = service.BranchFullName

@@ -93,7 +93,7 @@ func (h *Handler) apiMeProfilePatch(c *gin.Context) {
 		respondError(c, err)
 		return
 	}
-	writeAudit(h.Store, u, "profile.update", u.ID, "success", clientIP(c), "")
+	writeAuditCtx(c, h.Store, u, "profile.update", u.ID, "success", clientIP(c), "")
 	c.JSON(http.StatusOK, gin.H{"user": u})
 }
 
@@ -121,7 +121,7 @@ func (h *Handler) apiMePassword(c *gin.Context) {
 			_ = h.Store.DeleteSessionsByUser(u.ID, platform.HashSessionID(rawStr))
 		}
 	}
-	writeAudit(h.Store, u, "profile.password_change", u.ID, "success", clientIP(c), "")
+	writeAuditCtx(c, h.Store, u, "profile.password_change", u.ID, "success", clientIP(c), "")
 	c.Status(http.StatusNoContent)
 }
 
@@ -180,7 +180,7 @@ func (h *Handler) apiMeSessionDelete(c *gin.Context) {
 			h.clearSessionCookie(c)
 		}
 	}
-	writeAudit(h.Store, u, "session.delete", target.IDHash[:12], "success", clientIP(c), "")
+	writeAuditCtx(c, h.Store, u, "session.delete", target.IDHash[:12], "success", clientIP(c), "")
 	c.Status(http.StatusNoContent)
 }
 
@@ -202,7 +202,7 @@ func (h *Handler) apiMeIdentityDelete(c *gin.Context) {
 				respondError(c, err)
 				return
 			}
-			writeAudit(h.Store, u, "identity.delete", id, "success", clientIP(c), "")
+			writeAuditCtx(c, h.Store, u, "identity.delete", id, "success", clientIP(c), "")
 			c.Status(http.StatusNoContent)
 			return
 		}
@@ -466,7 +466,7 @@ func (h *Handler) bindingDeploy(c *gin.Context) {
 		respondError(c, err)
 		return
 	}
-	task, err := h.Deploy.TriggerManual(u, clientIP(c), b)
+	task, err := h.Deploy.TriggerManualCtx(c.Request.Context(), u, clientIP(c), b)
 	if err != nil {
 		respondError(c, err)
 		return
@@ -516,7 +516,7 @@ func (h *Handler) taskRetry(all bool) gin.HandlerFunc {
 		if all && u.Role == model.RoleAdmin {
 			restrict = ""
 		}
-		task, err := h.Deploy.RetryTask(u, clientIP(c), c.Param("id"), restrict)
+		task, err := h.Deploy.RetryTaskCtx(c.Request.Context(), u, clientIP(c), c.Param("id"), restrict)
 		if err != nil {
 			respondError(c, err)
 			return

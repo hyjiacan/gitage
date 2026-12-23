@@ -51,26 +51,84 @@ func hookFail(status int, msg string) HookResult {
 
 // Handle processes a webhook request.
 func (w *WebhookService) Handle(ctx context.Context, headers http.Header, rawQuery string, body []byte, clientIP string) HookResult {
+	log := w.Log.ForComponent(componentWebhook)
+	requestID := reqIDFromContext(ctx)
 	platformName, eventName := detectPlatformEvent(headers)
 	if platformName == "" {
+		log.Warn("Webhook 被拒绝：缺少事件头",
+			"event", "webhook.rejected",
+			"platform", "",
+			"repo", "",
+			"eventName", "",
+			"deliveryId", "",
+			"reason", "missing_event_header",
+			"ip", clientIP,
+			"requestId", requestID,
+		)
 		return hookFail(http.StatusBadRequest, "缺少事件头")
 	}
+	deliveryID := extractDeliveryID(platformName, headers)
 	var payload map[string]any
 	if err := json.Unmarshal(body, &payload); err != nil || payload == nil {
+		log.Warn("Webhook 被拒绝：载荷不是合法 JSON 对象",
+			"event", "webhook.rejected",
+			"platform", platformName,
+			"repo", "",
+			"eventName", eventName,
+			"deliveryId", deliveryID,
+			"reason", "invalid_payload",
+			"ip", clientIP,
+			"requestId", requestID,
+		)
 		return hookFail(http.StatusBadRequest, "请求体不是合法的 JSON 对象")
 	}
 	owner, repo := extractRepo(payload)
 	if owner == "" || repo == "" {
+		log.Warn("Webhook 被拒绝：无法解析仓库信息",
+			"event", "webhook.rejected",
+			"platform", platformName,
+			"repo", "",
+			"eventName", eventName,
+			"deliveryId", deliveryID,
+			"reason", "invalid_payload",
+			"ip", clientIP,
+			"requestId", requestID,
+		)
 		return hookFail(http.StatusBadRequest, "无法从载荷中解析仓库信息")
 	}
+	repoFull := owner + "/" + repo
 	// Event kind: push / tag / ignored
 	kind, refName, ignoreReason := classifyEvent(platformName, eventName, payload)
 	if kind == "" {
+		log.Debug("Webhook 已忽略",
+			"event", "webhook.ignored",
+			"platform", platformName,
+			"repo", repoFull,
+			"eventName", eventName,
+			"deliveryId", deliveryID,
+			"reason", ignoreReason,
+			"ip", clientIP,
+			"requestId", requestID,
+		)
 		return hookOK("Ignore: " + ignoreReason)
 	}
 	query, _ := url.ParseQuery(rawQuery)
 	bindings, err := w.Store.ListBindingsByRepo(owner, repo)
 	if err != nil || len(bindings) == 0 {
+		logFields := []any{
+			"event", "webhook.rejected",
+			"platform", platformName,
+			"repo", repoFull,
+			"eventName", eventName,
+			"deliveryId", deliveryID,
+			"reason", "unknown_repo",
+			"ip", clientIP,
+			"requestId", requestID,
+		}
+		if err != nil {
+			logFields = append(logFields, "error", platform.ErrorString(err))
+		}
+		log.Warn("Webhook 被拒绝：未知仓库", logFields...)
 		return hookFail(http.StatusUnauthorized, "未知仓库或签名无效")
 	}
 	// Verify signature for each candidate binding with matching platform credential.
@@ -89,9 +147,18 @@ func (w *WebhookService) Handle(ctx context.Context, headers http.Header, rawQue
 		}
 	}
 	if len(verified) == 0 {
+		log.Warn("Webhook 被拒绝：签名校验失败",
+			"event", "webhook.rejected",
+			"platform", platformName,
+			"repo", repoFull,
+			"eventName", eventName,
+			"deliveryId", deliveryID,
+			"reason", "bad_signature",
+			"ip", clientIP,
+			"requestId", requestID,
+		)
 		return hookFail(http.StatusUnauthorized, "签名校验失败")
 	}
-	deliveryID := extractDeliveryID(platformName, headers)
 	after, before := extractCommits(payload)
 	ignoreMsg := ""
 	for _, b := range verified {
@@ -164,23 +231,60 @@ func (w *WebhookService) Handle(ctx context.Context, headers http.Header, rawQue
 		}
 		if err := w.Store.CreateDeployTask(task); err != nil {
 			if err == store.ErrDuplicateDelivery || store.IsUniqueErr(err) {
+				log.Info("Webhook 重复投递，已忽略",
+					"event", "webhook.duplicate",
+					"platform", platformName,
+					"repo", repoFull,
+					"eventName", eventName,
+					"deliveryId", deliveryID,
+					"requestId", requestID,
+				)
 				return hookOK("Duplicate delivery")
 			}
-			if w.Log != nil {
-				w.Log.Error("创建部署任务失败", "error", err)
-			}
+			log.Error("创建部署任务失败",
+				"event", "webhook.enqueue_failed",
+				"platform", platformName,
+				"repo", repoFull,
+				"eventName", eventName,
+				"deliveryId", deliveryID,
+				"requestId", requestID,
+				"error", platform.ErrorString(err),
+			)
 			return hookFail(http.StatusInternalServerError, "创建部署任务失败")
 		}
-		writeAudit(w.Store, "", "webhook", "deploy.enqueue", owner+"/"+repo+"@"+branch, "success", clientIP, "task="+task.ID+" event="+taskEvent)
+		writeAuditCtx(ctx, w.Store, "", "webhook", "deploy.enqueue", owner+"/"+repo+"@"+branch, "success", clientIP, "task="+task.ID+" event="+taskEvent)
+		log.Info("Webhook 已入队部署任务",
+			"event", "webhook.enqueued",
+			"platform", platformName,
+			"repo", repoFull,
+			"eventName", eventName,
+			"taskId", task.ID,
+			"branch", branch,
+			"tag", tag,
+			"commit", after,
+			"deliveryId", deliveryID,
+			"ip", clientIP,
+			"requestId", requestID,
+		)
 		if w.Deploy != nil {
 			w.Deploy.Notify()
 		}
 		return hookOK("")
 	}
-	if ignoreMsg != "" {
-		return hookOK("Ignore: " + ignoreMsg)
+	if ignoreMsg == "" {
+		ignoreMsg = "no matching branch"
 	}
-	return hookOK("Ignore: no matching branch")
+	log.Info("Webhook 已忽略",
+		"event", "webhook.ignored",
+		"platform", platformName,
+		"repo", repoFull,
+		"eventName", eventName,
+		"deliveryId", deliveryID,
+		"reason", ignoreMsg,
+		"ip", clientIP,
+		"requestId", requestID,
+	)
+	return hookOK("Ignore: " + ignoreMsg)
 }
 
 func detectPlatformEvent(h http.Header) (platformName, eventName string) {

@@ -6,9 +6,11 @@ import (
 	"time"
 
 	"gitage/internal/model"
+	"gitage/internal/platform"
 )
 
-// AppendAudit inserts an audit log row.
+// AppendAudit inserts an audit log row. Write failures are logged for visibility
+// but never returned to callers (auditing must not block business flows).
 func (s *Store) AppendAudit(a *model.AuditLog) error {
 	if a.ID == "" {
 		a.ID = "aud_" + time.Now().UTC().Format("20060102150405.000000000")
@@ -21,7 +23,34 @@ func (s *Store) AppendAudit(a *model.AuditLog) error {
 	}
 	_, err := s.DB.Exec(`INSERT INTO audit_log (id, actor_user_id, actor_username, action, target, result, ip, detail, created_at) VALUES (?,?,?,?,?,?,?,?,?)`,
 		a.ID, a.ActorUserID, a.ActorUsername, a.Action, a.Target, a.Result, a.IP, a.Detail, timeStr(a.CreatedAt))
+	if err != nil && s.Log != nil {
+		s.Log.Error("审计日志写入失败",
+			"event", "audit.write_failed",
+			"component", "audit",
+			"action", a.Action,
+			"target", a.Target,
+			"result", a.Result,
+			"error", platform.ErrorString(err),
+		)
+	}
 	return err
+}
+
+// WriteAudit is the unified audit write entry used by services and handlers.
+// It records actor information, ignores the returned error after logging it.
+func (s *Store) WriteAudit(actorID, actorName, action, target, result, ip, detail string) {
+	if s == nil {
+		return
+	}
+	_ = s.AppendAudit(&model.AuditLog{
+		ActorUserID:   actorID,
+		ActorUsername: actorName,
+		Action:        action,
+		Target:        target,
+		Result:        result,
+		IP:            ip,
+		Detail:        detail,
+	})
 }
 
 // AuditFilter filters audit log listings.

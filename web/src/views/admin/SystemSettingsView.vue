@@ -146,6 +146,15 @@
             <el-input-number v-model="form.auditRetentionDays" :min="0" :max="3650" />
             <div class="faint field-hint">对应 audit.retention_days（0 表示永久保留），后台定时清理。</div>
           </el-form-item>
+          <el-form-item label="应用日志级别">
+            <el-select v-model="form.logLevel" style="width: 160px">
+              <el-option label="debug" value="debug" />
+              <el-option label="info" value="info" />
+              <el-option label="warn" value="warn" />
+              <el-option label="error" value="error" />
+            </el-select>
+            <div class="faint field-hint">对应 log.level：保存后通过 LevelVar 立即生效并持久化，重启后继续保持；访问日志开关/独立文件/轮转参数在 config.yaml 的 log 段配置。</div>
+          </el-form-item>
           <el-form-item>
             <el-button type="primary" :loading="savingSection === 'deploy'" :disabled="readonly || !deployDirty" @click="saveSection('deploy')">保存部署与运维配置</el-button>
             <span v-if="deployDirty" class="dirty-hint" role="status">有未保存的修改</span>
@@ -394,6 +403,7 @@ const form = reactive({
   notifyUrl: '',
   userFeaturesEnabled: true,
   auditRetentionDays: 180,
+  logLevel: 'info',
 })
 
 const authForm = reactive({
@@ -529,6 +539,7 @@ function applyRuntimeForm(cfg: Record<string, any>) {
   form.notifyUrl = notify.deployFailureWebhookUrl || ''
   form.userFeaturesEnabled = platformCfg.userFeaturesEnabled !== false
   form.auditRetentionDays = Number(audit.retentionDays ?? 180)
+  form.logLevel = String(cfg.log?.effectiveLevel || cfg.log?.level || 'info')
 }
 
 function applyAuthForm(cfg: Record<string, any>) {
@@ -656,6 +667,7 @@ function buildDeployPatch(): Record<string, unknown> {
   diffString(patch, 'notify.deploy_failure_webhook_url', form.notifyUrl, cfgNow.notify?.deployFailureWebhookUrl || '')
   diffBool(patch, 'platform.user_features_enabled', form.userFeaturesEnabled, cfgNow.platform?.userFeaturesEnabled !== false)
   diffNumber(patch, 'audit.retention_days', form.auditRetentionDays, cfgNow.audit?.retentionDays)
+  diffString(patch, 'log.level', form.logLevel, cfgNow.log?.level || 'info')
   return patch
 }
 

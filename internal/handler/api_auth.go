@@ -274,7 +274,16 @@ func (h *Handler) apiAuthLogout(c *gin.Context) {
 	var actor *model.User = u
 	h.Auth.Logout(raw)
 	if actor != nil {
-		writeAudit(h.Store, actor, "auth.logout", actor.Username, "success", clientIP(c), "")
+		writeAuditCtx(c, h.Store, actor, "auth.logout", actor.Username, "success", clientIP(c), "")
+		if h.Log != nil {
+			h.Log.With("component", "auth").Info("用户已登出",
+				"event", "auth.logout.success",
+				"userId", actor.ID,
+				"username", actor.Username,
+				"ip", clientIP(c),
+				"requestId", requestID(c),
+			)
+		}
 	}
 	h.clearSessionCookie(c)
 	c.Status(http.StatusNoContent)

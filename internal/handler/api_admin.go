@@ -1,7 +1,11 @@
 package handler
 
 import (
+	"errors"
+	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -59,6 +63,7 @@ func (h *Handler) registerAdminRoutes(g *gin.RouterGroup) {
 	g.GET("/audit-logs", h.apiAdminAuditList)
 	g.GET("/audit-logs/export", h.apiAdminAuditExport)
 	g.GET("/health", h.apiAdminHealth)
+	g.GET("/logs/tail", h.apiAdminLogTail)
 	g.POST("/cache/rebuild", h.apiAdminCacheRebuild)
 }
 
@@ -336,7 +341,7 @@ func (h *Handler) apiAdminAuditExport(c *gin.Context) {
 	if items == nil {
 		items = []model.AuditLog{}
 	}
-	writeAudit(h.Store, currentUser(c), "audit.export", "audit_log", "success", clientIP(c), "count="+strconv.Itoa(len(items)))
+	writeAuditCtx(c, h.Store, currentUser(c), "audit.export", "audit_log", "success", clientIP(c), "count="+strconv.Itoa(len(items)))
 	c.JSON(http.StatusOK, gin.H{
 		"items":        items,
 		"total":        len(items),
@@ -348,6 +353,108 @@ func (h *Handler) apiAdminAuditExport(c *gin.Context) {
 
 func (h *Handler) apiAdminHealth(c *gin.Context) {
 	c.JSON(http.StatusOK, h.Admin.Health())
+}
+
+func (h *Handler) apiAdminLogTail(c *gin.Context) {
+	u := currentUser(c)
+	if u == nil || u.Role != model.RoleAdmin {
+		respondError(c, model.ErrForbidden("仅管理员可查看服务端日志"))
+		return
+	}
+	which := strings.ToLower(strings.TrimSpace(c.DefaultQuery("file", "main")))
+	switch which {
+	case "main", "gitage":
+		which = "main"
+	case "access":
+	default:
+		respondError(c, model.NewValidation("file 仅支持 main 或 access", map[string]any{"field": "file"}))
+		return
+	}
+	maxLines := queryInt(c, "lines", 200)
+	if maxLines < 1 {
+		maxLines = 1
+	}
+	if maxLines > 1000 {
+		maxLines = 1000
+	}
+	name := "gitage.log"
+	if which == "access" {
+		name = "access.log"
+	}
+	logDir := filepath.Clean(h.Cfg.Paths.LogDir)
+	full := filepath.Clean(filepath.Join(logDir, name))
+	if logDir == "" || !strings.HasPrefix(full, logDir+string(os.PathSeparator)) {
+		respondError(c, model.NewValidation("日志文件路径非法", nil))
+		return
+	}
+	lines, exists, truncated, err := tailLogFile(full, maxLines)
+	if err != nil {
+		respondError(c, model.ErrInternal(err))
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"file":      which,
+		"path":      full,
+		"exists":    exists,
+		"lines":     lines,
+		"lineCount": len(lines),
+		"maxLines":  maxLines,
+		"truncated": truncated,
+	})
+}
+
+// tailLogFile reads at most the last 2 MiB of a server log file and returns up
+// to maxLines trailing lines (defensively redacted).
+func tailLogFile(path string, maxLines int) (lines []string, exists bool, truncated bool, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return []string{}, false, false, nil
+		}
+		return nil, false, false, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, true, false, err
+	}
+	const maxBytes = 2 << 20
+	size := info.Size()
+	start := int64(0)
+	if size > maxBytes {
+		start = size - maxBytes
+		truncated = true
+	}
+	if start > 0 {
+		if _, err := f.Seek(start, io.SeekStart); err != nil {
+			return nil, true, false, err
+		}
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, true, truncated, err
+	}
+	text := string(data)
+	if start > 0 {
+		if idx := strings.IndexByte(text, '\n'); idx >= 0 {
+			text = text[idx+1:]
+		} else {
+			text = ""
+		}
+	}
+	text = strings.TrimRight(text, "\r\n")
+	if text == "" {
+		return []string{}, true, truncated, nil
+	}
+	lines = strings.Split(text, "\n")
+	if len(lines) > maxLines {
+		lines = lines[len(lines)-maxLines:]
+		truncated = true
+	}
+	for i := range lines {
+		lines[i] = platform.RedactString(strings.TrimRight(lines[i], "\r"))
+	}
+	return lines, true, truncated, nil
 }
 
 func (h *Handler) apiAdminCacheRebuild(c *gin.Context) {

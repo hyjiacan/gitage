@@ -32,6 +32,16 @@ type APIError struct {
 	Message    string         `json:"message"`
 	Details    map[string]any `json:"details,omitempty"`
 	HTTPStatus int            `json:"-"`
+	// Cause preserves the underlying error chain for logging only (never serialized).
+	Cause error `json:"-"`
+}
+
+// Unwrap exposes the underlying cause to errors.Is/As and error-chain loggers.
+func (e *APIError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Cause
 }
 
 func (e *APIError) Error() string {
@@ -78,7 +88,7 @@ func ErrInternal(err error) *APIError {
 	if err == nil {
 		return NewError(http.StatusInternalServerError, CodeInternal, "服务器内部错误")
 	}
-	return &APIError{Code: CodeInternal, Message: "服务器内部错误", Details: map[string]any{"cause": sanitizeInternal(err.Error())}, HTTPStatus: http.StatusInternalServerError}
+	return &APIError{Code: CodeInternal, Message: "服务器内部错误", Details: map[string]any{"cause": sanitizeInternal(err.Error())}, HTTPStatus: http.StatusInternalServerError, Cause: err}
 }
 
 func sanitizeInternal(s string) string {

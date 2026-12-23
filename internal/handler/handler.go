@@ -7,7 +7,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"gitage/internal/model"
 	"gitage/internal/platform"
 	"gitage/internal/service"
 	"gitage/internal/store"
@@ -54,12 +53,8 @@ func (h *Handler) Router() *gin.Engine {
 	r.HandleMethodNotAllowed = false
 	_ = r.SetTrustedProxies(nil)
 
-	r.Use(gin.CustomRecovery(func(c *gin.Context, rec any) {
-		if h.Log != nil {
-			h.Log.Error("panic recovered", "path", c.Request.URL.Path, "panic", rec)
-		}
-		c.AbortWithStatusJSON(http.StatusInternalServerError, model.ErrorEnvelope{Error: model.NewError(http.StatusInternalServerError, model.CodeInternal, "服务器内部错误")})
-	}))
+	r.Use(h.requestIDMiddleware())
+	r.Use(h.panicRecoveryMiddleware())
 	r.Use(h.securityHeadersMiddleware())
 	r.Use(h.requestLogMiddleware())
 	r.Use(h.csrfMiddleware())

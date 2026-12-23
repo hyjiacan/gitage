@@ -138,9 +138,54 @@
             <tr><th>时间与访问</th><td>时区 {{ config.site?.timezone || '服务器本地' }} · 下载{{ config.content?.allowDownload ? '允许' : '禁止' }} · 匿名访问{{ config.content?.allowAnonymous !== false ? '允许' : '关闭' }} · 默认可见性 {{ visibilityLabel(config.content?.defaultVisibility) }}</td></tr>
             <tr><th>文件元信息模式</th><td>{{ fileInfoModeLabel(config.fileInfo?.mode) }}</td></tr>
             <tr><th>首次索引范围</th><td>最近 {{ config.fileInfo?.initialScanDays }} 天 / 最多 {{ config.fileInfo?.initialScanMaxCommits }} 个提交</td></tr>
-            <tr><th>日志级别 / 文件</th><td>{{ config.log?.level }} / {{ config.log?.file ? '写入文件' : '仅 stdout' }}</td></tr>
+            <tr><th>日志级别 / 文件</th><td>{{ config.log?.effectiveLevel || config.log?.level }} / {{ config.log?.file ? '写入文件' : '仅 stdout' }}（source {{ config.log?.source ? '开启' : '关闭' }}）</td></tr>
+            <tr>
+              <th>访问日志</th>
+              <td>
+                {{ config.log?.access?.enabled ? '启用' : '关闭' }}
+                <span v-if="config.log?.access?.enabled"> · {{ config.log?.access?.separateFile ? '独立文件 access.log' : '合并到主日志' }}</span>
+                <span v-if="config.log?.access?.enabled" class="faint">
+                  · healthz {{ config.log?.access?.skipHealth ? '降级 debug' : '正常记录' }}
+                  · 静态资源 {{ config.log?.access?.skipStatic ? '降级 debug' : '正常记录' }}
+                </span>
+              </td>
+            </tr>
+            <tr>
+              <th>日志轮转</th>
+              <td>
+                单文件 {{ config.log?.rotation?.maxSizeMb ?? 50 }} MB · 保留 {{ config.log?.rotation?.maxBackups ?? 5 }} 个 ·
+                {{ config.log?.rotation?.maxAgeDays ?? 30 }} 天 · 压缩{{ config.log?.rotation?.compress !== false ? '开启' : '关闭' }}
+                <span v-if="health?.log?.writeFailures" class="faint"> · 写入失败 {{ health.log.writeFailures }} 次</span>
+              </td>
+            </tr>
           </table>
         </div>
+      </div>
+
+      <div v-if="auth.isAdmin" class="admin-section">
+        <div class="section-head-row">
+          <h2>最近日志</h2>
+          <div class="actions-row">
+            <el-select v-model="logFile" size="small" style="width: 150px" @change="loadLogTail">
+              <el-option label="主日志 gitage.log" value="main" />
+              <el-option label="访问日志 access.log" value="access" />
+            </el-select>
+            <el-input-number v-model="logLineLimit" size="small" :min="20" :max="1000" :step="50" />
+            <el-button size="small" :loading="logLoading" @click="loadLogTail">刷新日志</el-button>
+          </div>
+        </div>
+        <p class="faint health-note">
+          只读展示服务端最近日志尾部（最多 1000 行，单次读取末尾 2 MiB），路径：<span class="mono-text">{{ logMeta?.path || (logFile === 'access' ? health?.log?.accessFile : health?.log?.mainFile) || '—' }}</span>
+          <span v-if="logMeta && !logMeta.exists" class="faint">（文件尚不存在或未启用文件日志）</span>
+          <span v-if="logMeta?.truncated" class="faint">（已截断）</span>
+        </p>
+        <div v-if="logError" class="error-alert" role="alert">
+          <span>日志加载失败：{{ logError }}</span>
+          <el-button size="small" @click="loadLogTail">重试</el-button>
+        </div>
+        <div v-if="logLoading && logLines.length === 0" class="loading-block">正在加载日志…</div>
+        <pre v-else-if="logLines.length > 0" class="log-tail">{{ logLines.join('\n') }}</pre>
+        <div v-else-if="!logError" class="hint">暂无日志行。</div>
       </div>
 
       <div class="admin-section">
@@ -255,9 +300,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { adminGetConfig, adminHealth, adminListSessions, adminRebuildCache, adminRevokeSession } from '@/api'
+import { adminGetConfig, adminHealth, adminListSessions, adminRebuildCache, adminRevokeSession, adminTailLogs } from '@/api'
 import { errorMessage } from '@/api/client'
-import type { AdminSessionItem, DiskDirMetrics, DiskFilesystemMetrics, HealthResponse } from '@/types'
+import type { AdminSessionItem, DiskDirMetrics, DiskFilesystemMetrics, HealthResponse, LogTailResponse } from '@/types'
 import { absoluteTime } from '@/utils/time'
 import { useAuthStore } from '@/stores/auth'
 
@@ -273,6 +318,13 @@ const config = ref<Record<string, any> | null>(null)
 const configError = ref('')
 const rebuilding = ref(false)
 const healthUpdatedAt = ref('')
+
+const logFile = ref<'main' | 'access'>('main')
+const logLineLimit = ref(200)
+const logLines = ref<string[]>([])
+const logMeta = ref<LogTailResponse | null>(null)
+const logLoading = ref(false)
+const logError = ref('')
 
 const diskBreakdown = computed<DiskDirMetrics[]>(() => {
   const disk = health.value?.disk
@@ -477,8 +529,23 @@ async function revokeSession(row: AdminSessionItem) {
   }
 }
 
+async function loadLogTail() {
+  if (!auth.isAdmin) return
+  logLoading.value = true
+  logError.value = ''
+  try {
+    const res = await adminTailLogs({ file: logFile.value, lines: logLineLimit.value })
+    logMeta.value = res
+    logLines.value = res.lines || []
+  } catch (e) {
+    logError.value = errorMessage(e)
+  } finally {
+    logLoading.value = false
+  }
+}
+
 async function refreshAll() {
-  await Promise.all([loadHealth(), loadConfig(), loadSessions()])
+  await Promise.all([loadHealth(), loadConfig(), loadSessions(), loadLogTail()])
 }
 
 async function rebuild() {
@@ -646,6 +713,20 @@ onMounted(refreshAll)
 }
 .key-id-text {
   margin-left: 6px;
+}
+.log-tail {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 480px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .current-session-badge {
   margin-left: 6px;

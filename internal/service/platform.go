@@ -362,6 +362,7 @@ func (s *PlatformService) credClient(c *model.PlatformCredential) (*platform.Hos
 		return nil, "", fmt.Errorf("解密凭据失败（请检查主密钥）: %w", err)
 	}
 	client := platform.NewHostClient(c.Platform, c.BaseURL, c.AuthType, c.Username, secret)
+	client.Logger = s.Log.ForComponent(componentPlatform)
 	if !s.credentialOwnerIsAdmin(c) {
 		client.RestrictRedirects = true
 	}
@@ -705,7 +706,7 @@ func (s *PlatformService) DeleteBinding(actor *model.User, ip, id string, delete
 		// Hook auto-sync: remove the platform hook when the binding is deleted.
 		if derr := s.deletePlatformHook(b); derr != nil {
 			if s.Log != nil {
-				s.Log.Warn("自动清理平台 Hook 失败", "binding", b.ID, "error", platform.RedactString(derr.Error()))
+				s.Log.ForComponent(componentPlatform).Warn("自动清理平台 Hook 失败", "event", "platform.hook_delete_failed", "bindingId", b.ID, "repo", b.Owner+"/"+b.Repo, "error", platform.ErrorString(derr))
 			}
 			writeAudit(s.Store, actor.ID, actor.Username, "hook.delete", b.ID, "failure", ip, "auto-sync")
 		} else {

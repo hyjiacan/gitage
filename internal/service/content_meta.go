@@ -295,7 +295,25 @@ func parseGitLogNameStatus(output string) []gitMetaEvent {
 }
 
 // IndexBranch incrementally updates the SQLite metadata index for a branch using a single git log process.
-func (c *ContentService) IndexBranch(ctx context.Context, owner, repo, branchKey string) error {
+func (c *ContentService) IndexBranch(ctx context.Context, owner, repo, branchKey string) (err error) {
+	start := time.Now()
+	branchLabel := owner + "/" + repo + "/" + branchKey
+	log := c.Log.ForComponent(componentContent)
+	log.Debug("开始更新分支元信息索引",
+		"event", "content.index_start",
+		"branch", branchLabel,
+		"durationMs", int64(0),
+	)
+	defer func() {
+		if err != nil {
+			log.Warn("增量索引失败",
+				"event", "content.index_failed",
+				"branch", branchLabel,
+				"durationMs", time.Since(start).Milliseconds(),
+				"error", platform.ErrorString(err),
+			)
+		}
+	}()
 	worktree := c.worktreeDir(owner, repo, branchKey)
 	unlock := c.LockWorktree(owner, repo, branchKey)
 	defer unlock()
@@ -356,7 +374,11 @@ func (c *ContentService) IndexBranch(ctx context.Context, owner, repo, branchKey
 	if err != nil && incremental {
 		// History rewritten or commit unknown: rebuild this branch index from scratch (bounded).
 		if c.Log != nil {
-			c.Log.Warn("增量索引失败，重建分支元信息索引", "branch", owner+"/"+repo+"/"+branchKey, "error", err)
+			c.Log.ForComponent(componentContent).Warn("增量索引失败，重建分支元信息索引",
+				"event", "content.index_rebuild",
+				"branch", branchLabel,
+				"error", platform.ErrorString(err),
+			)
 		}
 		_ = c.Store.ClearFileMetaForBranch(owner, repo, branchKey)
 		out, err = runLog(false)
@@ -409,6 +431,14 @@ func (c *ContentService) IndexBranch(ctx context.Context, owner, repo, branchKey
 		return err
 	}
 	c.Cache.Bump(c.metaGenKey(&branchInfo{Owner: owner, Repo: repo, BranchKey: branchKey}))
+	log.Info("分支元信息索引完成",
+		"event", "content.index_complete",
+		"branch", branchLabel,
+		"records", len(records),
+		"deleted", len(deleted),
+		"incremental", incremental,
+		"durationMs", time.Since(start).Milliseconds(),
+	)
 	return nil
 }
 
@@ -417,18 +447,40 @@ func (c *ContentService) BackfillIndexed(ctx context.Context) {
 	if c.Cfg.FileInfo.Mode != model.FileInfoIndexed {
 		return
 	}
+	start := time.Now()
+	log := c.Log.ForComponent(componentContent)
 	snap := c.snapshot()
+	indexed, failed := 0, 0
+	log.Info("开始后台元信息索引回填",
+		"event", "content.backfill_start",
+		"branches", len(snap.Projects),
+	)
 	for _, p := range snap.Projects {
 		if ctx.Err() != nil {
-			return
+			break
 		}
 		if !platform.DirExists(filepath.Join(c.worktreeDir(p.Owner, p.Repo, p.BranchKey), ".git")) {
 			continue
 		}
-		if err := c.IndexBranch(ctx, p.Owner, p.Repo, p.BranchKey); err != nil && c.Log != nil {
-			c.Log.Warn("后台索引分支失败", "branch", p.Owner+"/"+p.Repo+"/"+p.BranchKey, "error", err)
+		if err := c.IndexBranch(ctx, p.Owner, p.Repo, p.BranchKey); err != nil {
+			failed++
+			if c.Log != nil {
+				log.Warn("后台索引分支失败",
+					"event", "content.index_failed",
+					"branch", p.Owner+"/"+p.Repo+"/"+p.BranchKey,
+					"error", platform.ErrorString(err),
+				)
+			}
+		} else {
+			indexed++
 		}
 	}
+	log.Info("后台元信息索引回填完成",
+		"event", "content.backfill_complete",
+		"indexed", indexed,
+		"failed", failed,
+		"durationMs", time.Since(start).Milliseconds(),
+	)
 }
 
 // ClearFileMetaAndRebuild clears derived metadata and invalidates caches.

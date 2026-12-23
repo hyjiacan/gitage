@@ -68,9 +68,67 @@ type DatabaseConfig struct {
 }
 
 type LogConfig struct {
-	Level string `yaml:"level"`
-	File  bool   `yaml:"file"`
+	Level    string            `yaml:"level"`
+	File     bool              `yaml:"file"`
+	Source   bool              `yaml:"source"`
+	Access   LogAccessConfig   `yaml:"access"`
+	Rotation LogRotationConfig `yaml:"rotation"`
 }
+
+// LogAccessConfig controls HTTP access logging.
+type LogAccessConfig struct {
+	Enabled      *bool `yaml:"enabled"`
+	SeparateFile *bool `yaml:"separate_file"`
+	SkipHealth   *bool `yaml:"skip_health"`
+	SkipStatic   *bool `yaml:"skip_static"`
+}
+
+// LogRotationConfig controls lumberjack log rotation for application and access logs.
+type LogRotationConfig struct {
+	MaxSizeMB  int   `yaml:"max_size_mb"`
+	MaxBackups int   `yaml:"max_backups"`
+	MaxAgeDays int   `yaml:"max_age_days"`
+	Compress   *bool `yaml:"compress"`
+}
+
+// AccessEnabled reports whether HTTP access logging is enabled (default true).
+func (l LogConfig) AccessEnabled() bool { return BoolValue(l.Access.Enabled, true) }
+
+// AccessSeparateFile reports whether access logs go to logs/access.log (default true).
+func (l LogConfig) AccessSeparateFile() bool { return BoolValue(l.Access.SeparateFile, true) }
+
+// SkipHealth reports whether /healthz access logs are downgraded to debug (default true).
+func (l LogConfig) SkipHealth() bool { return BoolValue(l.Access.SkipHealth, true) }
+
+// SkipStatic reports whether static asset access logs are downgraded to debug (default true).
+func (l LogConfig) SkipStatic() bool { return BoolValue(l.Access.SkipStatic, true) }
+
+// Normalized fills rotation defaults for zero/invalid values.
+func (r LogRotationConfig) Normalized() LogRotationConfig {
+	out := r
+	if out.MaxSizeMB <= 0 {
+		out.MaxSizeMB = 50
+	}
+	if out.MaxSizeMB > 1024 {
+		out.MaxSizeMB = 1024
+	}
+	if out.MaxBackups <= 0 {
+		out.MaxBackups = 5
+	}
+	if out.MaxBackups > 100 {
+		out.MaxBackups = 100
+	}
+	if out.MaxAgeDays <= 0 {
+		out.MaxAgeDays = 30
+	}
+	if out.MaxAgeDays > 3650 {
+		out.MaxAgeDays = 3650
+	}
+	return out
+}
+
+// CompressValue reports whether rotated files are gzip-compressed (default true).
+func (r LogRotationConfig) CompressValue() bool { return BoolValue(r.Compress, true) }
 
 type PreviewConfig struct {
 	KKFileViewURL string `yaml:"kkfileview_url"`
@@ -211,7 +269,23 @@ func DefaultConfig() *Config {
 			LogDir:       "logs",
 			DataDir:      "data",
 		},
-		Log:      LogConfig{Level: "info", File: true},
+		Log: LogConfig{
+			Level:  "info",
+			File:   true,
+			Source: false,
+			Access: LogAccessConfig{
+				Enabled:      boolPtr(true),
+				SeparateFile: boolPtr(true),
+				SkipHealth:   boolPtr(true),
+				SkipStatic:   boolPtr(true),
+			},
+			Rotation: LogRotationConfig{
+				MaxSizeMB:  50,
+				MaxBackups: 5,
+				MaxAgeDays: 30,
+				Compress:   boolPtr(true),
+			},
+		},
 		Security: SecurityConfig{CookieSecure: &secure, SessionTTLHours: 168, LoginRateLimit: 10},
 		Auth: AuthConfig{
 			Local: LocalAuthConfig{
@@ -399,9 +473,22 @@ func (c *Config) NormalizeAndValidate() error {
 	if c.Preview.KKFileViewURL != "" {
 		c.Preview.KKFileViewURL = strings.TrimRight(c.Preview.KKFileViewURL, "/")
 	}
-	c.Log.Level = strings.ToLower(strings.TrimSpace(c.Log.Level))
-	if c.Log.Level == "" {
-		c.Log.Level = "info"
+	c.Log.Level = NormalizeLevel(c.Log.Level)
+	if c.Log.Access.Enabled == nil {
+		c.Log.Access.Enabled = boolPtr(true)
+	}
+	if c.Log.Access.SeparateFile == nil {
+		c.Log.Access.SeparateFile = boolPtr(true)
+	}
+	if c.Log.Access.SkipHealth == nil {
+		c.Log.Access.SkipHealth = boolPtr(true)
+	}
+	if c.Log.Access.SkipStatic == nil {
+		c.Log.Access.SkipStatic = boolPtr(true)
+	}
+	c.Log.Rotation = c.Log.Rotation.Normalized()
+	if c.Log.Rotation.Compress == nil {
+		c.Log.Rotation.Compress = boolPtr(true)
 	}
 	// Ensure nullable defaults survive YAML zero values.
 	if c.Content.AllowAnonymous == nil {
@@ -607,6 +694,22 @@ func (c *Config) ServerSnapshot() ServerConfig {
 	mu.RLock()
 	defer mu.RUnlock()
 	return cloneServerConfig(c.Server)
+}
+
+// SetLogLevel updates the runtime log level stored on the config.
+func (c *Config) SetLogLevel(level string) {
+	mu, _ := c.locks()
+	mu.Lock()
+	c.Log.Level = NormalizeLevel(level)
+	mu.Unlock()
+}
+
+// LogLevel returns the effective configured log level.
+func (c *Config) LogLevel() string {
+	mu, _ := c.locks()
+	mu.RLock()
+	defer mu.RUnlock()
+	return NormalizeLevel(c.Log.Level)
 }
 
 // SecuritySnapshot returns a copy of the current security configuration.

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"gitage/internal/model"
+	"gitage/internal/platform"
 )
 
 // visBinding is the access-relevant projection of a repository binding.
@@ -32,7 +33,10 @@ func (c *ContentService) visibilityChecker() *visibilityChecker {
 		// Fail closed is too aggressive for infrastructure errors on legacy
 		// content; treat as "no binding" (public legacy) but log.
 		if c.Log != nil {
-			c.Log.Warn("读取仓库可见性配置失败，按公开兼容处理", "error", err)
+			c.Log.ForComponent(componentContent).Warn("读取仓库可见性配置失败，按公开兼容处理",
+				"event", "content.visibility_load_failed",
+				"error", platform.ErrorString(err),
+			)
 		}
 		return vc
 	}

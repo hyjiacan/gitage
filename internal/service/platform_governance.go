@@ -254,7 +254,14 @@ func (s *PlatformService) scheduleAutoSyncBinding(bindingID string, actor *model
 	}
 	go func() {
 		if err := s.syncBindingHookByID(bindingID, actorID, actorName, ip); err != nil && s.Log != nil {
-			s.Log.Warn("自动同步平台 Hook 失败", "binding", bindingID, "error", platform.RedactString(err.Error()))
+			s.Log.ForComponent(componentPlatform).Warn("自动同步平台 Hook 失败",
+				"event", "platform.hook_sync_failed",
+				"bindingId", bindingID,
+				"actorId", actorID,
+				"actor", actorName,
+				"ip", ip,
+				"error", platform.ErrorString(err),
+			)
 		}
 	}()
 }
@@ -270,6 +277,13 @@ func (s *PlatformService) scheduleAutoSyncForCredential(credentialID string, act
 	go func() {
 		bindings, err := s.Store.ListBindings("", "", "")
 		if err != nil {
+			if s.Log != nil {
+				s.Log.ForComponent(componentPlatform).Warn("自动同步平台 Hook 失败：读取仓库绑定失败",
+					"event", "platform.hook_sync_failed",
+					"credentialId", credentialID,
+					"error", platform.ErrorString(err),
+				)
+			}
 			return
 		}
 		for _, b := range bindings {
@@ -277,7 +291,15 @@ func (s *PlatformService) scheduleAutoSyncForCredential(credentialID string, act
 				continue
 			}
 			if err := s.syncBindingHookByID(b.ID, actorID, actorName, ip); err != nil && s.Log != nil {
-				s.Log.Warn("自动同步平台 Hook 失败", "binding", b.ID, "error", platform.RedactString(err.Error()))
+				s.Log.ForComponent(componentPlatform).Warn("自动同步平台 Hook 失败",
+					"event", "platform.hook_sync_failed",
+					"bindingId", b.ID,
+					"repo", b.Owner+"/"+b.Repo,
+					"actorId", actorID,
+					"actor", actorName,
+					"ip", ip,
+					"error", platform.ErrorString(err),
+				)
 			}
 		}
 	}()
@@ -353,7 +375,10 @@ func (s *PlatformService) SyncAllHooks(ctx context.Context, actor *model.User, i
 	if s.Cfg.PublicURL() == "" {
 		summary.Skipped++
 		if s.Log != nil {
-			s.Log.Info("未配置 server.public_url，跳过 Webhook 自动维护")
+			s.Log.ForComponent(componentPlatform).Info("未配置 server.public_url，跳过 Webhook 自动维护",
+				"event", "platform.hook_sync_skipped",
+				"requestId", reqIDFromContext(ctx),
+			)
 		}
 		return summary
 	}
@@ -364,6 +389,13 @@ func (s *PlatformService) SyncAllHooks(ctx context.Context, actor *model.User, i
 	bindings, err := s.Store.ListBindings("", "", "")
 	if err != nil {
 		summary.Failed++
+		if s.Log != nil {
+			s.Log.ForComponent(componentPlatform).Error("自动维护平台 Hook 失败：读取仓库绑定失败",
+				"event", "platform.hook_sync_failed",
+				"requestId", reqIDFromContext(ctx),
+				"error", platform.ErrorString(err),
+			)
+		}
 		return summary
 	}
 	for _, b := range bindings {
@@ -376,7 +408,13 @@ func (s *PlatformService) SyncAllHooks(ctx context.Context, actor *model.User, i
 		if err := s.syncBindingHookByID(b.ID, actorID, actorName, ip); err != nil {
 			summary.Failed++
 			if s.Log != nil {
-				s.Log.Warn("自动维护平台 Hook 失败", "binding", b.ID, "repo", b.Owner+"/"+b.Repo, "error", platform.RedactString(err.Error()))
+				s.Log.ForComponent(componentPlatform).Warn("自动维护平台 Hook 失败",
+					"event", "platform.hook_sync_failed",
+					"bindingId", b.ID,
+					"repo", b.Owner+"/"+b.Repo,
+					"requestId", reqIDFromContext(ctx),
+					"error", platform.ErrorString(err),
+				)
 			}
 			continue
 		}

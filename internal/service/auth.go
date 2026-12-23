@@ -28,15 +28,10 @@ import (
 // Audit helper.
 
 func writeAudit(st *store.Store, actorID, actorName, action, target, result, ip, detail string) {
-	_ = st.AppendAudit(&model.AuditLog{
-		ActorUserID:   actorID,
-		ActorUsername: actorName,
-		Action:        action,
-		Target:        target,
-		Result:        result,
-		IP:            ip,
-		Detail:        detail,
-	})
+	if st == nil {
+		return
+	}
+	st.WriteAudit(actorID, actorName, action, target, result, ip, detail)
 }
 
 func actorOf(u *model.User) (string, string) {
@@ -264,6 +259,16 @@ func (l *LoginRateLimiter) SetLimit(limit int) {
 	l.mu.Unlock()
 }
 
+// Limit returns the effective attempt limit.
+func (l *LoginRateLimiter) Limit() int {
+	if l == nil {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.limit
+}
+
 func (l *LoginRateLimiter) Allowed(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -380,7 +385,8 @@ func NewAuthService(st *store.Store, cfg *platform.Config, box *platform.SecretB
 	a.Providers = a.buildProviders()
 	a.ApplyRateLimits()
 	if a.RegistrationEnabled() && log != nil {
-		log.Warn("本地自助注册已开启：任何可访问站点的人都可以注册账号；自助注册账号默认不可使用平台凭据、仓库绑定或手动部署功能")
+		log.With("component", componentAuth).Warn("本地自助注册已开启：任何可访问站点的人都可以注册账号；自助注册账号默认不可使用平台凭据、仓库绑定或手动部署功能",
+			"event", "auth.register.enabled")
 	}
 	return a
 }
@@ -605,6 +611,13 @@ func (a *AuthService) RegisterLocal(username, password, displayName, email, ip, 
 	}
 	key := "register|" + ip
 	if !a.RegisterLimiter.Allowed(key) {
+		a.Log.ForComponent(componentAuth).Warn("注册请求被限流",
+			"event", "auth.rate_limited",
+			"ip", ip,
+			"username", strings.TrimSpace(username),
+			"scope", "register",
+			"limit", a.RegisterLimiter.Limit(),
+		)
 		return nil, "", model.NewError(429, model.CodeRateLimited, "注册请求过于频繁，请稍后再试")
 	}
 	// Count every accepted attempt (including validation failures) because each
@@ -612,13 +625,31 @@ func (a *AuthService) RegisterLocal(username, password, displayName, email, ip, 
 	a.RegisterLimiter.Fail(key)
 	username = strings.TrimSpace(username)
 	if err := ValidateUsername(username); err != nil {
+		a.Log.ForComponent(componentAuth).Warn("注册失败",
+			"event", "auth.register.failure",
+			"username", username,
+			"ip", ip,
+			"reason", "invalid_username",
+		)
 		return nil, "", err
 	}
 	if err := a.ValidatePassword(password); err != nil {
+		a.Log.ForComponent(componentAuth).Warn("注册失败",
+			"event", "auth.register.failure",
+			"username", username,
+			"ip", ip,
+			"reason", "weak_password",
+		)
 		return nil, "", err
 	}
 	email = strings.TrimSpace(email)
 	if err := ValidateEmail(email); err != nil {
+		a.Log.ForComponent(componentAuth).Warn("注册失败",
+			"event", "auth.register.failure",
+			"username", username,
+			"ip", ip,
+			"reason", "invalid_email",
+		)
 		return nil, "", err
 	}
 	existing, err := a.Store.GetUserByUsername(username)
@@ -626,6 +657,12 @@ func (a *AuthService) RegisterLocal(username, password, displayName, email, ip, 
 		return nil, "", err
 	}
 	if existing != nil {
+		a.Log.ForComponent(componentAuth).Warn("注册失败",
+			"event", "auth.register.failure",
+			"username", username,
+			"ip", ip,
+			"reason", "username_exists",
+		)
 		return nil, "", model.ErrConflict("用户名已存在")
 	}
 	hash, err := HashPassword(password)
@@ -651,6 +688,13 @@ func (a *AuthService) RegisterLocal(username, password, displayName, email, ip, 
 	}
 	if err := a.Store.CreateUser(u); err != nil {
 		writeAudit(a.Store, "", username, "auth.register", username, "failure", ip, "")
+		a.Log.ForComponent(componentAuth).Warn("注册失败",
+			"event", "auth.register.failure",
+			"username", username,
+			"ip", ip,
+			"reason", "create_user_failed",
+			"error", platform.ErrorString(err),
+		)
 		if strings.Contains(err.Error(), "已存在") {
 			return nil, "", model.ErrConflict("用户名已存在")
 		}
@@ -660,6 +704,13 @@ func (a *AuthService) RegisterLocal(username, password, displayName, email, ip, 
 		// Account is created but disabled until an administrator approves it;
 		// no session is issued.
 		writeAudit(a.Store, u.ID, u.Username, "auth.register", u.Username, "success", ip, "pending_approval")
+		a.Log.ForComponent(componentAuth).Info("用户注册成功，等待管理员审批",
+			"event", "auth.register.success",
+			"userId", u.ID,
+			"username", u.Username,
+			"ip", ip,
+			"pendingApproval", true,
+		)
 		return u, "", nil
 	}
 	token, err := a.createSession(u, ip, userAgent)
@@ -667,6 +718,13 @@ func (a *AuthService) RegisterLocal(username, password, displayName, email, ip, 
 		return nil, "", err
 	}
 	writeAudit(a.Store, u.ID, u.Username, "auth.register", u.Username, "success", ip, "")
+	a.Log.ForComponent(componentAuth).Info("用户注册成功",
+		"event", "auth.register.success",
+		"userId", u.ID,
+		"username", u.Username,
+		"ip", ip,
+		"pendingApproval", false,
+	)
 	return u, token, nil
 }
 
@@ -694,6 +752,12 @@ func (a *AuthService) setupInitialAdmin(username, password, displayName, email, 
 	}
 	key := "setup|" + ip
 	if !a.SetupLimiter.Allowed(key) {
+		a.Log.ForComponent(componentAuth).Warn("初始化请求被限流",
+			"event", "auth.rate_limited",
+			"ip", ip,
+			"scope", "setup",
+			"limit", a.SetupLimiter.Limit(),
+		)
 		return nil, "", model.NewError(429, model.CodeRateLimited, "初始化请求过于频繁，请稍后再试")
 	}
 	a.SetupLimiter.Fail(key)
@@ -744,6 +808,12 @@ func (a *AuthService) setupInitialAdmin(username, password, displayName, email, 
 		return nil, "", err
 	}
 	writeAudit(a.Store, u.ID, u.Username, "user.init_admin", username, "success", ip, "username="+username)
+	a.Log.ForComponent(componentAuth).Info("初始管理员已创建",
+		"event", "auth.setup.success",
+		"userId", u.ID,
+		"username", u.Username,
+		"ip", ip,
+	)
 	return u, sessionToken, nil
 }
 
@@ -756,13 +826,31 @@ func (a *AuthService) LoginLocal(ctx context.Context, username, password, ip, us
 		return nil, "", model.ErrNoAdmin
 	}
 	a.ApplyRateLimits()
+	log := a.Log.ForComponent(componentAuth)
 	key := "local|" + ip + "|" + strings.ToLower(strings.TrimSpace(username))
 	ipKey := "local-ip|" + ip
 	if !a.Limiter.Allowed(key) || (a.IPLimiter != nil && !a.IPLimiter.Allowed(ipKey)) {
+		log.Warn("登录尝试被限流",
+			"event", "auth.rate_limited",
+			"ip", ip,
+			"username", strings.TrimSpace(username),
+			"scope", "local",
+			"limit", a.Limiter.Limit(),
+			"ipLimit", a.IPLimiter.Limit(),
+			"requestId", reqIDFromContext(ctx),
+		)
 		return nil, "", model.NewError(429, model.CodeRateLimited, "登录尝试过于频繁，请稍后再试")
 	}
 	u, err := a.Store.GetUserByUsername(strings.TrimSpace(username))
 	if err != nil {
+		log.Error("查询用户失败",
+			"event", "auth.login.error",
+			"provider", "local",
+			"username", strings.TrimSpace(username),
+			"ip", ip,
+			"requestId", reqIDFromContext(ctx),
+			"error", platform.ErrorString(err),
+		)
 		return nil, "", err
 	}
 	if u == nil || u.PasswordHash == "" || !VerifyPassword(u.PasswordHash, password) {
@@ -771,7 +859,16 @@ func (a *AuthService) LoginLocal(ctx context.Context, username, password, ip, us
 			a.IPLimiter.Fail(ipKey)
 		}
 		au, an := actorOf(u)
-		writeAudit(a.Store, au, an, "auth.login", username, "failure", ip, "invalid credentials")
+		target := strings.TrimSpace(username)
+		writeAuditCtx(ctx, a.Store, au, an, "auth.login", target, "failure", ip, "invalid credentials")
+		log.Warn("登录失败：用户名或密码错误",
+			"event", "auth.login.failure",
+			"provider", "local",
+			"username", target,
+			"ip", ip,
+			"reason", "invalid_credentials",
+			"requestId", reqIDFromContext(ctx),
+		)
 		return nil, "", model.ErrUnauthorized("用户名或密码错误")
 	}
 	if !u.Enabled {
@@ -780,7 +877,20 @@ func (a *AuthService) LoginLocal(ctx context.Context, username, password, ip, us
 			a.IPLimiter.Fail(ipKey)
 		}
 		au, an := actorOf(u)
-		writeAudit(a.Store, au, an, "auth.login", username, "failure", ip, "account disabled or pending approval")
+		writeAuditCtx(ctx, a.Store, au, an, "auth.login", username, "failure", ip, "account disabled or pending approval")
+		reason := "disabled"
+		if u.PendingApproval {
+			reason = "pending_approval"
+		}
+		log.Warn("登录失败：账号不可用",
+			"event", "auth.login.failure",
+			"provider", "local",
+			"userId", u.ID,
+			"username", u.Username,
+			"ip", ip,
+			"reason", reason,
+			"requestId", reqIDFromContext(ctx),
+		)
 		if u.PendingApproval {
 			return nil, "", model.NewError(http.StatusForbidden, model.CodeForbidden, "账号正在等待管理员审批，审批通过后方可登录")
 		}
@@ -792,9 +902,26 @@ func (a *AuthService) LoginLocal(ctx context.Context, username, password, ip, us
 	}
 	token, err := a.createSession(u, ip, userAgent)
 	if err != nil {
+		log.Error("创建会话失败",
+			"event", "auth.login.error",
+			"provider", "local",
+			"userId", u.ID,
+			"username", u.Username,
+			"ip", ip,
+			"requestId", reqIDFromContext(ctx),
+			"error", platform.ErrorString(err),
+		)
 		return nil, "", err
 	}
-	writeAudit(a.Store, u.ID, u.Username, "auth.login", u.Username, "success", ip, "")
+	writeAuditCtx(ctx, a.Store, u.ID, u.Username, "auth.login", u.Username, "success", ip, "")
+	log.Info("登录成功",
+		"event", "auth.login.success",
+		"provider", "local",
+		"userId", u.ID,
+		"username", u.Username,
+		"ip", ip,
+		"requestId", reqIDFromContext(ctx),
+	)
 	return u, token, nil
 }
 
@@ -810,7 +937,16 @@ func (a *AuthService) LoginLDAP(ctx context.Context, username, password, ip, use
 	}
 	key := "ldap|" + ip + "|" + strings.ToLower(strings.TrimSpace(username))
 	ipKey := "ldap-ip|" + ip
+	log := a.Log.ForComponent(componentAuth)
 	if !a.Limiter.Allowed(key) || (a.IPLimiter != nil && !a.IPLimiter.Allowed(ipKey)) {
+		log.Warn("登录尝试被限流",
+			"event", "auth.rate_limited",
+			"ip", ip,
+			"username", strings.TrimSpace(username),
+			"scope", "ldap",
+			"limit", a.Limiter.Limit(),
+			"requestId", reqIDFromContext(ctx),
+		)
 		return nil, "", model.NewError(429, model.CodeRateLimited, "登录尝试过于频繁，请稍后再试")
 	}
 	ident, err := p.Authenticate(ctx, username, password)
@@ -819,7 +955,16 @@ func (a *AuthService) LoginLDAP(ctx context.Context, username, password, ip, use
 		if a.IPLimiter != nil {
 			a.IPLimiter.Fail(ipKey)
 		}
-		writeAudit(a.Store, "", "", "auth.login", "ldap:"+username, "failure", ip, "")
+		writeAuditCtx(ctx, a.Store, "", "", "auth.login", "ldap:"+username, "failure", ip, "")
+		log.Warn("登录失败：LDAP 认证未通过",
+			"event", "auth.login.failure",
+			"provider", "ldap",
+			"username", username,
+			"ip", ip,
+			"reason", "invalid_credentials",
+			"requestId", reqIDFromContext(ctx),
+			"error", platform.ErrorString(err),
+		)
 		return nil, "", model.ErrUnauthorized("用户名或密码错误")
 	}
 	a.Limiter.Reset(key)
@@ -829,6 +974,15 @@ func (a *AuthService) LoginLDAP(ctx context.Context, username, password, ip, use
 	authCfg := a.Cfg.AuthSnapshot()
 	u, err := a.resolveExternalIdentity("ldap", ident, authCfg.LDAP.AllowedEmailDomains)
 	if err != nil {
+		log.Warn("外部身份映射失败",
+			"event", "auth.login.failure",
+			"provider", "ldap",
+			"username", username,
+			"ip", ip,
+			"reason", "identity_rejected",
+			"requestId", reqIDFromContext(ctx),
+			"error", platform.ErrorString(err),
+		)
 		return nil, "", err
 	}
 	token, err := a.createSession(u, ip, userAgent)
@@ -836,6 +990,14 @@ func (a *AuthService) LoginLDAP(ctx context.Context, username, password, ip, use
 		return nil, "", err
 	}
 	a.auditExternalLogin("ldap", u, ident, ip)
+	log.Info("登录成功",
+		"event", "auth.login.success",
+		"provider", "ldap",
+		"userId", u.ID,
+		"username", u.Username,
+		"ip", ip,
+		"requestId", reqIDFromContext(ctx),
+	)
 	return u, token, nil
 }
 
@@ -862,9 +1024,11 @@ func (a *AuthService) BeginExternal(providerName, redirectURI string) (authURL, 
 	}
 	authURL, err = p.BeginLogin(context.Background(), state, nonce, verifier, redirectURI)
 	if err != nil {
-		if a.Log != nil {
-			a.Log.Warn("外部登录提供方初始化失败", "provider", providerName, "error", providerErrorText(err))
-		}
+		a.Log.ForComponent(componentAuth).Warn("外部登录提供方初始化失败",
+			"event", "auth.provider.init_failed",
+			"provider", providerName,
+			"error", platform.ErrorString(err),
+		)
 		return "", "", model.NewError(503, model.CodeServiceUnavailable, "外部登录提供方初始化失败，请稍后重试或检查系统配置")
 	}
 	a.pendingMu.Lock()
@@ -895,12 +1059,25 @@ func (a *AuthService) FinishExternal(providerName, state, code, ip, userAgent st
 	}
 	a.pendingMu.Unlock()
 	if !found || pending.provider != providerName || time.Now().After(pending.expires) {
+		a.Log.ForComponent(componentAuth).Warn("外部登录回调被拒绝：状态无效或已过期",
+			"event", "auth.login.failure",
+			"provider", providerName,
+			"ip", ip,
+			"reason", "invalid_state",
+		)
 		return nil, "", "", model.ErrForbidden("登录状态无效或已过期，请重新登录")
 	}
 	redirectURI := a.redirectURI(providerName)
 	ident, err := p.HandleCallback(context.Background(), code, pending.nonce, pending.verifier, redirectURI)
 	if err != nil {
 		writeAudit(a.Store, "", "", "auth.login", providerName+":callback", "failure", ip, "")
+		a.Log.ForComponent(componentAuth).Warn("外部登录回调失败",
+			"event", "auth.login.failure",
+			"provider", providerName,
+			"ip", ip,
+			"reason", "callback_failed",
+			"error", platform.ErrorString(err),
+		)
 		return nil, "", "", model.ErrUnauthorized("外部登录校验失败")
 	}
 	var domains []string
@@ -914,13 +1091,34 @@ func (a *AuthService) FinishExternal(providerName, state, code, ip, userAgent st
 	_ = redirectURI
 	u, err := a.resolveExternalIdentity(providerName, ident, domains)
 	if err != nil {
+		a.Log.ForComponent(componentAuth).Warn("外部身份映射失败",
+			"event", "auth.login.failure",
+			"provider", providerName,
+			"ip", ip,
+			"reason", "identity_rejected",
+			"error", platform.ErrorString(err),
+		)
 		return nil, "", "", err
 	}
 	token, err := a.createSession(u, ip, userAgent)
 	if err != nil {
+		a.Log.ForComponent(componentAuth).Error("创建外部登录会话失败",
+			"event", "auth.login.error",
+			"provider", providerName,
+			"userId", u.ID,
+			"ip", ip,
+			"error", platform.ErrorString(err),
+		)
 		return nil, "", "", err
 	}
 	a.auditExternalLogin(providerName, u, ident, ip)
+	a.Log.ForComponent(componentAuth).Info("登录成功",
+		"event", "auth.login.success",
+		"provider", providerName,
+		"userId", u.ID,
+		"username", u.Username,
+		"ip", ip,
+	)
 	return u, token, "", nil
 }
 
@@ -968,7 +1166,7 @@ func (a *AuthService) resolveExternalIdentity(provider string, ident *model.Auth
 			existing.Email = ident.Email
 			existing.DisplayName = ident.DisplayName
 			if err := a.Store.UpdateIdentityAttributes(existing.ID, existing.Email, existing.DisplayName); err != nil && a.Log != nil {
-				a.Log.Warn("更新外部身份属性失败", "identity", existing.ID, "error", err)
+				a.Log.ForComponent(componentAuth).Warn("更新外部身份属性失败", "identity", existing.ID, "error", platform.ErrorString(err))
 			}
 		}
 		return u, nil
@@ -1165,12 +1363,22 @@ func (a *AuthService) Logout(raw string) {
 	if raw == "" {
 		return
 	}
-	_ = a.Store.DeleteSession(platform.HashSessionID(raw))
+	if err := a.Store.DeleteSession(platform.HashSessionID(raw)); err != nil && a.Log != nil {
+		a.Log.ForComponent(componentAuth).Warn("登出时删除会话失败",
+			"event", "auth.logout.error",
+			"error", platform.ErrorString(err),
+		)
+	}
 }
 
 // ChangePassword verifies the current password and updates the hash.
 func (a *AuthService) ChangePassword(userID, current, newPassword string) error {
 	if err := a.ValidatePassword(newPassword); err != nil {
+		a.Log.ForComponent(componentAuth).Warn("修改密码失败",
+			"event", "auth.password_change.failure",
+			"userId", userID,
+			"reason", "policy_rejected",
+		)
 		return err
 	}
 	u, err := a.Store.GetUser(userID)
@@ -1181,6 +1389,12 @@ func (a *AuthService) ChangePassword(userID, current, newPassword string) error 
 		return model.ErrNotFound("用户不存在")
 	}
 	if u.PasswordHash != "" && !VerifyPassword(u.PasswordHash, current) {
+		a.Log.ForComponent(componentAuth).Warn("修改密码失败：当前密码错误",
+			"event", "auth.password_change.failure",
+			"userId", userID,
+			"username", u.Username,
+			"reason", "invalid_current_password",
+		)
 		return model.ValidationField("currentPassword", "当前密码不正确")
 	}
 	if u.PasswordHash == "" && current != "" {
@@ -1191,9 +1405,21 @@ func (a *AuthService) ChangePassword(userID, current, newPassword string) error 
 		return err
 	}
 	if err := a.Store.UpdatePasswordHash(userID, hash); err != nil {
+		a.Log.ForComponent(componentAuth).Error("修改密码失败：写入失败",
+			"event", "auth.password_change.failure",
+			"userId", userID,
+			"username", u.Username,
+			"reason", "store_error",
+			"error", platform.ErrorString(err),
+		)
 		return err
 	}
 	// Invalidate other sessions except current is handled by caller if desired.
+	a.Log.ForComponent(componentAuth).Info("密码已修改",
+		"event", "auth.password_change.success",
+		"userId", u.ID,
+		"username", u.Username,
+	)
 	return nil
 }
 

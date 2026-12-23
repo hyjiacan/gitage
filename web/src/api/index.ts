@@ -16,6 +16,7 @@ import type {
   FileContentResponse,
   FileMeta,
   HealthResponse,
+  LogTailResponse,
   ListResponse,
   MetaInfo,
   MetaItem,
@@ -181,5 +182,7 @@ export const adminExportAudit = (params: { action?: string; actor?: string; resu
   apiGet<AuditExportResponse>('/admin/audit-logs/export', params)
 export const adminHealth = () => apiGet<HealthResponse>('/admin/health')
 export const adminRebuildCache = () => apiPost<Record<string, any>>('/admin/cache/rebuild')
+export const adminTailLogs = (params: { file?: 'main' | 'access'; lines?: number }) =>
+  apiGet<LogTailResponse>('/admin/logs/tail', params)
 
 export type { FileMeta }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -80,6 +81,8 @@ type HostClient struct {
 	// RestrictRedirects restricts redirects to the original origin and blocks
 	// loopback/private/link-local targets (used for non-admin credentials).
 	RestrictRedirects bool
+	// Logger optionally receives redacted platform API failure logs.
+	Logger *slog.Logger
 }
 
 // NewHostClient creates a HostClient with a bounded HTTP timeout.
@@ -244,13 +247,41 @@ func (c *HostClient) doWithHeaders(ctx context.Context, method, path string, bod
 		req.Header.Set("Content-Type", "application/json")
 	}
 	c.authHeaders(req)
+	start := time.Now()
 	resp, err := c.HTTP.Do(req)
+	durationMs := time.Since(start).Milliseconds()
+	host := req.URL.Host
 	if err != nil {
-		return nil, 0, nil, fmt.Errorf("请求平台失败: %s", RedactString(err.Error(), c.Secret))
+		redacted := RedactString(err.Error(), c.Secret)
+		if c.Logger != nil {
+			c.Logger.Warn("平台 API 请求失败",
+				"event", "platform.api.failed",
+				"component", "platform",
+				"method", method,
+				"host", host,
+				"path", RedactString(path),
+				"status", 0,
+				"durationMs", durationMs,
+				"error", ErrorString(err, c.Secret),
+			)
+		}
+		return nil, 0, nil, fmt.Errorf("请求平台失败: %s: %w", redacted, err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
+		if c.Logger != nil {
+			c.Logger.Warn("平台 API 响应读取失败",
+				"event", "platform.api.failed",
+				"component", "platform",
+				"method", method,
+				"host", host,
+				"path", RedactString(path),
+				"status", resp.StatusCode,
+				"durationMs", time.Since(start).Milliseconds(),
+				"error", ErrorString(err, c.Secret),
+			)
+		}
 		return nil, resp.StatusCode, resp.Header, err
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
@@ -261,6 +292,23 @@ func (c *HostClient) doWithHeaders(ctx context.Context, method, path string, bod
 		msg = msg[:300]
 	}
 	msg = RedactString(msg, c.Secret)
+	if c.Logger != nil {
+		level := slog.LevelWarn
+		if resp.StatusCode >= 500 {
+			level = slog.LevelError
+		}
+		c.Logger.Log(ctx, level, "平台 API 返回非成功状态",
+			"event", "platform.api.failed",
+			"component", "platform",
+			"method", method,
+			"host", host,
+			"path", RedactString(path),
+			"status", resp.StatusCode,
+			"durationMs", time.Since(start).Milliseconds(),
+			"error", RedactString(fmt.Sprintf("HTTP %d: %s", resp.StatusCode, msg), c.Secret),
+			"response", msg,
+		)
+	}
 	return data, resp.StatusCode, resp.Header, &hostError{status: resp.StatusCode, body: msg}
 }
 

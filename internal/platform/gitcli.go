@@ -3,7 +3,9 @@ package platform
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,6 +26,8 @@ type GitCredential struct {
 type GitRunner struct {
 	AskpassPath string
 	Timeout     time.Duration
+	// Log optionally receives structured git execution logs (never env/credentials).
+	Log *slog.Logger
 }
 
 // DefaultAskpassPath returns the path to use for GIT_ASKPASS.
@@ -124,18 +128,59 @@ func (r *GitRunner) Run(ctx context.Context, dir string, cred *GitCredential, ar
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	start := time.Now()
 	err := cmd.Run()
+	durationMs := time.Since(start).Milliseconds()
+	verb := firstGitVerb(args)
+	var secrets []string
+	if cred != nil && cred.Password != "" {
+		secrets = append(secrets, cred.Password)
+	}
 	if err != nil {
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
 			msg = err.Error()
 		}
-		secret := ""
-		if cred != nil {
-			secret = cred.Password
+		msg = SanitizeErrorSummary(msg, secrets...)
+		timedOut := errors.Is(cctx.Err(), context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded)
+		exitCode := 0
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			exitCode = exitErr.ExitCode()
+		} else if _, ok := err.(*exec.Error); ok {
+			exitCode = -1
 		}
-		msg = SanitizeErrorSummary(msg, secret)
-		return stdout.String(), fmt.Errorf("git %s 失败: %s", firstGitVerb(args), msg)
+		if r.Log != nil {
+			redactedArgs := RedactString(strings.Join(args, " "), secrets...)
+			r.Log.Warn("git 命令失败",
+				"event", "git.exec",
+				"component", "git",
+				"verb", verb,
+				"args", TruncateString(redactedArgs, 500),
+				"dir", dir,
+				"exitCode", exitCode,
+				"timeout", timedOut,
+				"durationMs", durationMs,
+				"stderr", TruncateString(msg, 1000),
+				"error", ErrorString(fmt.Errorf("%s: %w", msg, err), secrets...),
+			)
+		}
+		cause := err
+		if timedOut {
+			cause = fmt.Errorf("timeout after %s: %w", timeout, err)
+		}
+		return stdout.String(), fmt.Errorf("git %s 失败: %s: %w", verb, msg, cause)
+	}
+	if r.Log != nil {
+		redactedArgs := RedactString(strings.Join(args, " "), secrets...)
+		r.Log.Debug("git 命令完成",
+			"event", "git.exec",
+			"component", "git",
+			"verb", verb,
+			"args", TruncateString(redactedArgs, 500),
+			"dir", dir,
+			"durationMs", durationMs,
+		)
 	}
 	return stdout.String(), nil
 }

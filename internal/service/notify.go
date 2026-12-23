@@ -118,7 +118,12 @@ func (d *DeployService) notifyDeployFailure(task model.DeployTask, msg string) {
 	if err := ValidateDeployNotifyURL(target); err != nil {
 		if !d.NotifyAllowLoopbackForTest || platform.ValidatePublicHTTPURL(target) != nil {
 			if d.Log != nil {
-				d.Log.Warn("部署失败通知地址不合法，已跳过", "error", err)
+				d.Log.ForComponent(componentDeploy).Warn("部署失败通知地址不合法，已跳过",
+					"event", "deploy.notify_failed",
+					"taskId", task.ID,
+					"repo", task.Owner+"/"+task.Repo,
+					"error", platform.ErrorString(err),
+				)
 			}
 			writeAudit(d.Store, "", "system", "deploy.notify", task.Owner+"/"+task.Repo+"@"+task.Branch, "failure", "", "task="+task.ID+" invalid url")
 			return
@@ -182,7 +187,13 @@ func (d *DeployService) notifyDeployFailure(task model.DeployTask, msg string) {
 			}
 		}
 		if d.Log != nil && lastErr != nil {
-			d.Log.Warn("部署失败通知发送失败", "task", taskID, "repo", targetRepo, "error", platform.RedactString(lastErr.Error()))
+			d.Log.ForComponent(componentDeploy).Warn("部署失败通知发送失败",
+				"event", "deploy.notify_failed",
+				"taskId", taskID,
+				"repo", targetRepo,
+				"attempt", notifyAttempts,
+				"error", platform.ErrorString(lastErr),
+			)
 		}
 		writeAudit(d.Store, "", "system", "deploy.notify", targetRepo, "failure", "", "task="+taskID)
 	}()

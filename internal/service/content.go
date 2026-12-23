@@ -541,7 +541,11 @@ func (c *ContentService) loadBranch(owner, repo, branchKey string) (*branchInfo,
 		if parsed, perr := ParseBranchConfig(raw); perr == nil {
 			cfg = parsed
 		} else if c.Log != nil {
-			c.Log.Warn("gitage.config.json 解析失败，使用默认配置模板", "branch", owner+"/"+repo+"/"+branchKey, "error", perr)
+			c.Log.ForComponent(componentContent).Warn("gitage.config.json 解析失败，使用默认配置模板",
+				"event", "content.config_parse_failed",
+				"branch", owner+"/"+repo+"/"+branchKey,
+				"error", platform.ErrorString(perr),
+			)
 		}
 	}
 	page := buildPageConfig(dir, cfg)
@@ -653,7 +657,11 @@ func (c *ContentService) buildSnapshot() *listingSnapshot {
 	owners, err := os.ReadDir(root)
 	if err != nil {
 		if c.Log != nil {
-			c.Log.Warn("扫描项目目录失败", "root", root, "error", err)
+			c.Log.ForComponent(componentContent).Warn("扫描项目目录失败",
+				"event", "content.scan_failed",
+				"root", root,
+				"error", platform.ErrorString(err),
+			)
 		}
 		return snap
 	}
@@ -694,7 +702,11 @@ func (c *ContentService) buildSnapshot() *listingSnapshot {
 				push, err := readPushPayload(dir)
 				if err != nil {
 					if c.Log != nil {
-						c.Log.Warn("跳过无法读取 gitage.push.json 的分支", "path", dir, "error", err)
+						c.Log.ForComponent(componentContent).Warn("跳过无法读取 gitage.push.json 的分支",
+							"event", "content.push_parse_failed",
+							"path", dir,
+							"error", platform.ErrorString(err),
+						)
 					}
 					continue
 				}
@@ -735,6 +747,10 @@ func (c *ContentService) snapshot() *listingSnapshot {
 
 // RebuildIndex clears derived caches and re-scans.
 func (c *ContentService) RebuildIndex() (projects, branches int, err error) {
+	start := time.Now()
+	c.Log.ForComponent(componentContent).Info("开始重建内容索引",
+		"event", "content.rebuild_start",
+	)
 	c.Cache.Clear()
 	c.Cache.Bump("global")
 	snap := c.snapshot()
@@ -742,7 +758,14 @@ func (c *ContentService) RebuildIndex() (projects, branches int, err error) {
 	for _, p := range snap.Projects {
 		projectsSet[p.Owner+"/"+p.Repo] = true
 	}
-	return len(projectsSet), len(snap.Projects), nil
+	projects, branches = len(projectsSet), len(snap.Projects)
+	c.Log.ForComponent(componentContent).Info("内容索引重建完成",
+		"event", "content.rebuild_complete",
+		"projects", projects,
+		"branches", branches,
+		"durationMs", time.Since(start).Milliseconds(),
+	)
+	return projects, branches, nil
 }
 
 // ListProjects returns paginated project branch items (anonymous viewer).

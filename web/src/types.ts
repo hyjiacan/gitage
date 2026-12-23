@@ -408,8 +408,36 @@ export interface HealthResponse {
     mode: string
     indexedBranches: number
   }
+  log?: {
+    level: string
+    file: boolean
+    source: boolean
+    accessEnabled: boolean
+    accessSeparateFile: boolean
+    skipHealth: boolean
+    skipStatic: boolean
+    rotation?: {
+      maxSizeMb: number
+      maxBackups: number
+      maxAgeDays: number
+      compress: boolean
+    }
+    mainFile?: string
+    accessFile?: string
+    writeFailures?: number
+  }
   process?: ProcessMetrics
   disk?: DiskMetrics
   version?: string
   uptimeSeconds?: number
+}
+
+export interface LogTailResponse {
+  file: string
+  path: string
+  exists: boolean
+  lines: string[]
+  lineCount: number
+  maxLines: number
+  truncated: boolean
 }

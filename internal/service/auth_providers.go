@@ -94,7 +94,11 @@ func (p *oidcProvider) initLoop() {
 			return
 		}
 		if p.log != nil {
-			p.log.Warn("OIDC provider 初始化失败，将自动重试", "error", providerErrorText(err))
+			p.log.With("component", componentAuth).Warn("OIDC provider 初始化失败，将自动重试",
+				"event", "auth.provider.init_failed",
+				"provider", "oidc",
+				"error", platform.ErrorString(err),
+			)
 		}
 		timer := time.NewTimer(oidcRetryInterval)
 		select {
@@ -161,7 +165,7 @@ func (p *oidcProvider) discover() error {
 	close(wait)
 	p.mu.Unlock()
 	if p.log != nil {
-		p.log.Info("OIDC provider 初始化成功")
+		p.log.Info("OIDC provider 初始化成功", "event", "auth.provider.ready", "provider", "oidc")
 	}
 	return nil
 }

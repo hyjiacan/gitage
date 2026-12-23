@@ -4,6 +4,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,11 +15,13 @@ import (
 
 // Store wraps the SQLite database.
 type Store struct {
-	DB *sql.DB
+	DB  *sql.DB
+	Log *slog.Logger
 }
 
 // Open opens (creating if needed) the SQLite database at path and runs embedded migrations.
-func Open(path string) (*Store, error) {
+// An optional slog.Logger receives migration version and audit write failure logs.
+func Open(path string, logs ...*slog.Logger) (*Store, error) {
 	if path != ":memory:" {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return nil, fmt.Errorf("创建数据目录失败: %w", err)
@@ -46,11 +49,24 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("连接数据库失败: %w", err)
 	}
 	s := &Store{DB: db}
+	for _, l := range logs {
+		if l != nil {
+			s.Log = l
+			break
+		}
+	}
 	if err := s.migrate(); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return s, nil
+}
+
+// SetLogger configures the logger used for audit write failure visibility.
+func (s *Store) SetLogger(l *slog.Logger) {
+	if s != nil {
+		s.Log = l
+	}
 }
 
 // Close closes the database.
@@ -257,6 +273,7 @@ func (s *Store) migrate() error {
 	if err := s.DB.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&current); err != nil {
 		return fmt.Errorf("读取迁移版本失败: %w", err)
 	}
+	applied := 0
 	for i := current; i < len(migrations); i++ {
 		tx, err := s.DB.Begin()
 		if err != nil {
@@ -274,6 +291,24 @@ func (s *Store) migrate() error {
 		}
 		if err := tx.Commit(); err != nil {
 			return err
+		}
+		applied++
+	}
+	if s.Log != nil {
+		if applied > 0 {
+			s.Log.Info("数据库迁移完成",
+				"event", "db.migrated",
+				"component", "store",
+				"fromVersion", current,
+				"toVersion", len(migrations),
+				"applied", applied,
+			)
+		} else {
+			s.Log.Debug("数据库结构已是最新",
+				"event", "db.migrated",
+				"component", "store",
+				"version", current,
+			)
 		}
 	}
 	return nil
