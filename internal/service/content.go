@@ -461,13 +461,29 @@ func detectPushPlatform(push map[string]any, repoURL string) string {
 	return ""
 }
 
-// encodeBranchPath percent-encodes each slash-separated branch segment while preserving '/'.
-func encodeBranchPath(branch string) string {
-	parts := strings.Split(branch, "/")
+// encodePathSegments percent-encodes each slash-separated segment while preserving '/'.
+func encodePathSegments(p string) string {
+	parts := strings.Split(p, "/")
 	for i, part := range parts {
 		parts[i] = url.PathEscape(part)
 	}
 	return strings.Join(parts, "/")
+}
+
+// encodeBranchPath percent-encodes each slash-separated branch segment while preserving '/'.
+func encodeBranchPath(branch string) string {
+	return encodePathSegments(branch)
+}
+
+// repoURLFromBinding derives the repository browser URL from the binding's
+// credential base URL and owner/repo. It is used when the stored push payload
+// has no repository.html_url (for example manual deployments).
+func repoURLFromBinding(baseURL, owner, repo string) string {
+	base := sanitizeRepoURL(baseURL)
+	if base == "" || owner == "" || repo == "" {
+		return ""
+	}
+	return base + "/" + encodePathSegments(owner) + "/" + encodePathSegments(repo)
 }
 
 func branchURLFor(platformName, repoURL, branch string) string {
@@ -506,7 +522,7 @@ func editURLBaseFor(platformName, repoURL, branch, contentRoot string) string {
 		return ""
 	}
 	if contentRoot != "" {
-		base += contentRoot + "/"
+		base += encodePathSegments(contentRoot) + "/"
 	}
 	return base
 }
@@ -585,15 +601,24 @@ func (c *ContentService) Overview(owner, repo, branchKey string) (*model.BranchO
 func (c *ContentService) overviewFromInfo(bi *branchInfo) *model.BranchOverview {
 	repoURL := repoURLFromPush(bi.Push)
 	platformName := ""
+	credentialBaseURL := ""
 	// Prefer the real platform from the repository binding/credential; fall back
 	// to the push marker/heuristics for legacy deployments without a binding.
 	if c.Store != nil {
-		if p, err := c.Store.BindingPlatformForBranch(bi.Owner, bi.Repo, bi.BranchKey); err == nil && model.ValidPlatform(p) {
-			platformName = p
+		if p, base, err := c.Store.BindingSourceForBranch(bi.Owner, bi.Repo, bi.BranchKey); err == nil {
+			if model.ValidPlatform(p) {
+				platformName = p
+			}
+			credentialBaseURL = base
 		}
 	}
 	if platformName == "" {
 		platformName = detectPushPlatform(bi.Push, repoURL)
+	}
+	if repoURL == "" {
+		// Manual deployments and legacy payloads may lack repository.html_url;
+		// derive it from the bound credential so source/edit links still work.
+		repoURL = repoURLFromBinding(credentialBaseURL, bi.Owner, bi.Repo)
 	}
 	return &model.BranchOverview{
 		Owner:       bi.Owner,

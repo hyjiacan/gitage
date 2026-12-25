@@ -296,6 +296,58 @@ func TestContentOverviewPrefersBindingPlatform(t *testing.T) {
 	}
 }
 
+func TestContentOverviewFallsBackToBindingRepoURL(t *testing.T) {
+	f := setupContentFixture(t)
+	root := f.cfg.Paths.ProjectRoot
+	// Manual deployments may store a push payload without repository.html_url.
+	dir := filepath.Join(root, "bob", "book", "master")
+	writeFile(t, filepath.Join(dir, "gitage.config.json"), `{"type":"markdown","path":"文档 目录/sub"}`)
+	writeFile(t, filepath.Join(dir, "gitage.push.json"), `{"gitage_platform":"gogs","ref":"refs/heads/master","repository":{"name":"book","full_name":"bob/book"}}`)
+	writeFile(t, filepath.Join(dir, "文档 目录", "sub", "index.md"), "# hi")
+
+	// Without a binding there is no repository URL; the UI hides repo/edit links.
+	ov, err := f.content.Overview("bob", "book", "master")
+	if err != nil {
+		t.Fatalf("overview without binding: %v", err)
+	}
+	if ov.RepoURL != "" || ov.EditURLBase != "" {
+		t.Errorf("expected empty URLs without binding/url, got repo=%q edit=%q", ov.RepoURL, ov.EditURLBase)
+	}
+
+	// With a binding the URL is derived from the credential base URL, and the
+	// content root is percent-encoded segment by segment.
+	cred := &model.PlatformCredential{ID: "cred_fallback", Platform: model.PlatformGitLab, BaseURL: "https://gitlab.example.com/", AuthType: "token", SecretEnc: "enc", Name: "gitlab", OwnerUserID: f.actor.ID}
+	if err := f.st.CreateCredential(cred); err != nil {
+		t.Fatal(err)
+	}
+	binding := &model.RepositoryBinding{ID: "bind_fallback", CredentialID: cred.ID, Owner: "bob", Repo: "book", Branch: "master", BranchKey: "master", Enabled: true, OwnerUserID: f.actor.ID}
+	if err := f.st.CreateBinding(binding); err != nil {
+		t.Fatal(err)
+	}
+	ov, err = f.content.Overview("bob", "book", "master")
+	if err != nil {
+		t.Fatalf("overview with binding: %v", err)
+	}
+	if ov.RepoURL != "https://gitlab.example.com/bob/book" {
+		t.Errorf("fallback repoUrl = %q", ov.RepoURL)
+	}
+	if ov.BranchURL != "https://gitlab.example.com/bob/book/-/tree/master" {
+		t.Errorf("fallback branchUrl = %q", ov.BranchURL)
+	}
+	wantEdit := "https://gitlab.example.com/bob/book/-/edit/master/%E6%96%87%E6%A1%A3%20%E7%9B%AE%E5%BD%95/sub/"
+	if ov.EditURLBase != wantEdit {
+		t.Errorf("fallback editUrlBase = %q, want %q", ov.EditURLBase, wantEdit)
+	}
+
+	// Binding owner paths may be GitLab subgroups; every segment is preserved.
+	if got := repoURLFromBinding("https://gitlab.example.com/", "group/sub", "book"); got != "https://gitlab.example.com/group/sub/book" {
+		t.Errorf("subgroup repo url = %q", got)
+	}
+	if got := repoURLFromBinding("javascript:alert(1)", "bob", "book"); got != "" {
+		t.Errorf("non-http base should be rejected, got %q", got)
+	}
+}
+
 func TestContentTreeAndCatalog(t *testing.T) {
 	f := setupContentFixture(t)
 	// Tree root.
