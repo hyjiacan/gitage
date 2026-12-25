@@ -125,7 +125,7 @@
   border-collapse: collapse;
   margin: 1em 0;
   width: 100%;
-  max-width: 100%;
+  max-width: none;
   font-size: 14px;
 }
 
@@ -137,6 +137,7 @@
 
 .markdown-body th,
 .markdown-body td {
+  min-width: 120px;
   border: 1px solid var(--border);
   padding: 6px 10px;
   text-align: left;
