@@ -336,7 +336,13 @@ type RepositoryBinding struct {
 	WebhookSecretEnc string `json:"-"`
 	HookURL          string `json:"hookUrl"`
 	WebhookID        string `json:"webhookId"`
-	Enabled          bool   `json:"enabled"`
+	// HookName is the user-specified platform hook name; empty means the
+	// auto-generated default name (see EffectiveHookName).
+	HookName string `json:"hookName,omitempty"`
+	// HookNameEffective is the read-only effective hook name (custom name when
+	// set, otherwise the auto default name) computed by the backend.
+	HookNameEffective string `json:"hookNameEffective"`
+	Enabled           bool   `json:"enabled"`
 	// Visibility controls who can view the published content: public (default),
 	// logged_in, restricted (owner + admins + explicitly allowed users), admin_only.
 	Visibility string `json:"visibility"`

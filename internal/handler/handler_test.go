@@ -580,6 +580,7 @@ type fakePlatform struct {
 	hookID     string
 	hookURL    string
 	hookSec    string
+	hookName   string
 	creates    int
 	deletes    int
 	updates    int
@@ -611,6 +612,7 @@ func newFakePlatform(t *testing.T) *fakePlatform {
 			fp.hookID = "42"
 			fp.hookURL = cfgMap["url"].(string)
 			fp.hookSec = cfgMap["secret"].(string)
+			fp.hookName, _ = body["name"].(string)
 			fp.creates++
 			fp.lastEvents = body["events"].([]any)
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 42})
@@ -620,6 +622,7 @@ func newFakePlatform(t *testing.T) *fakePlatform {
 			cfgMap := body["config"].(map[string]any)
 			fp.hookURL = cfgMap["url"].(string)
 			fp.hookSec = cfgMap["secret"].(string)
+			fp.hookName, _ = body["name"].(string)
 			fp.updates++
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 42})
 		case r.Method == "DELETE" && strings.HasSuffix(r.URL.Path, "/hooks/42"):

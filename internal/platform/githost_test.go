@@ -64,11 +64,11 @@ func TestHostClientGitea(t *testing.T) {
 	if err != nil || len(hooks) != 1 || hooks[0].URL != "http://old/hook/" || hooks[0].ID != "1" {
 		t.Fatalf("list hooks: %+v %v", hooks, err)
 	}
-	id, err := client.CreateHook(ctx, "o", "r", "http://new/hook/", "sec", []string{"push", "create"})
+	id, err := client.CreateHook(ctx, "o", "r", "http://new/hook/", "sec", "gitage-o/r-master", []string{"push", "create"})
 	if err != nil || id != "2" {
 		t.Fatalf("create hook: %q %v", id, err)
 	}
-	if err := client.UpdateHook(ctx, "o", "r", "1", "http://new/hook/", "sec2", nil); err != nil {
+	if err := client.UpdateHook(ctx, "o", "r", "1", "http://new/hook/", "sec2", "gitage-o/r-master-renamed", nil); err != nil {
 		t.Fatalf("update hook: %v", err)
 	}
 	if err := client.DeleteHook(ctx, "o", "r", "2"); err != nil {
@@ -82,21 +82,29 @@ func TestHostClientGitea(t *testing.T) {
 	if err != nil || !strings.Contains(string(data), "markdown") {
 		t.Fatalf("get file: %q %v", data, err)
 	}
-	// Verify hook body.
-	foundCreate := false
+	// Verify hook bodies for create and update (both carry the effective name).
+	foundCreate, foundUpdate := false, false
 	for _, r := range reqs {
 		if r.Method == "POST" && strings.HasSuffix(r.Path, "/hooks") {
 			foundCreate = true
 			var body map[string]any
 			_ = json.Unmarshal([]byte(r.Body), &body)
 			cfg := body["config"].(map[string]any)
-			if cfg["secret"] != "sec" || cfg["url"] != "http://new/hook/" || body["type"] != "gitea" {
+			if cfg["secret"] != "sec" || cfg["url"] != "http://new/hook/" || body["type"] != "gitea" || body["name"] != "gitage-o/r-master" {
 				t.Fatalf("unexpected gitea hook body: %s", r.Body)
 			}
 		}
+		if r.Method == "PATCH" && strings.HasSuffix(r.Path, "/hooks/1") {
+			foundUpdate = true
+			var body map[string]any
+			_ = json.Unmarshal([]byte(r.Body), &body)
+			if body["name"] != "gitage-o/r-master-renamed" {
+				t.Fatalf("unexpected gitea hook update body: %s", r.Body)
+			}
+		}
 	}
-	if !foundCreate {
-		t.Fatal("create hook request not recorded")
+	if !foundCreate || !foundUpdate {
+		t.Fatalf("hook requests not recorded: create=%v update=%v", foundCreate, foundUpdate)
 	}
 }
 
@@ -117,8 +125,16 @@ func TestHostClientGitLab(t *testing.T) {
 			if body["token"] != "sec" || body["push_events"] != true || body["tag_push_events"] != true {
 				t.Errorf("unexpected gitlab hook body: %v", body)
 			}
+			if _, hasName := body["name"]; hasName {
+				t.Errorf("gitlab hook body must not contain name: %v", body)
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 8})
 		case r.Method == "PUT" && r.URL.EscapedPath() == "/api/v4/projects/o%2Fr/hooks/8":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if _, hasName := body["name"]; hasName {
+				t.Errorf("gitlab hook update body must not contain name: %v", body)
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 8})
 		case r.Method == "GET" && strings.HasPrefix(r.URL.EscapedPath(), "/api/v4/projects/o%2Fr/repository/files/"):
 			_, _ = w.Write([]byte(`{"type":"markdown"}`))
@@ -137,11 +153,11 @@ func TestHostClientGitLab(t *testing.T) {
 	if err != nil || len(hooks) != 1 || hooks[0].ID != "7" {
 		t.Fatalf("gitlab list hooks: %+v %v", hooks, err)
 	}
-	id, err := client.CreateHook(ctx, "o", "r", "http://h/hook/", "sec", nil)
+	id, err := client.CreateHook(ctx, "o", "r", "http://h/hook/", "sec", "ignored-name", nil)
 	if err != nil || id != "8" {
 		t.Fatalf("gitlab create hook: %q %v", id, err)
 	}
-	if err := client.UpdateHook(ctx, "o", "r", "8", "http://h/hook/", "sec", nil); err != nil {
+	if err := client.UpdateHook(ctx, "o", "r", "8", "http://h/hook/", "sec", "ignored-name", nil); err != nil {
 		t.Fatalf("gitlab update hook: %v", err)
 	}
 	data, err := client.GetFile(ctx, "o", "r", "main", "gitage.config.json")
@@ -168,6 +184,11 @@ func TestHostClientGitHubAndGogs(t *testing.T) {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 11})
 		case r.Method == "PATCH" && r.URL.Path == "/repos/o/r/hooks/11":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["name"] != "web" || body["config"].(map[string]any)["secret"] != "sec" {
+				t.Errorf("unexpected github hook update body: %v", body)
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 11})
 		default:
 			w.WriteHeader(404)
@@ -179,11 +200,11 @@ func TestHostClientGitHubAndGogs(t *testing.T) {
 	if err != nil || u != "carol" {
 		t.Fatalf("github connection: %q %v", u, err)
 	}
-	id, err := ghc.CreateHook(context.Background(), "o", "r", "http://h/hook/", "sec", nil)
+	id, err := ghc.CreateHook(context.Background(), "o", "r", "http://h/hook/", "sec", "gitage-o/r-master", nil)
 	if err != nil || id != "11" {
 		t.Fatalf("github create hook: %q %v", id, err)
 	}
-	if err := ghc.UpdateHook(context.Background(), "o", "r", "11", "http://h/hook/", "sec", nil); err != nil {
+	if err := ghc.UpdateHook(context.Background(), "o", "r", "11", "http://h/hook/", "sec", "gitage-o/r-master", nil); err != nil {
 		t.Fatalf("github update hook: %v", err)
 	}
 
@@ -197,6 +218,18 @@ func TestHostClientGitHubAndGogs(t *testing.T) {
 		case r.Method == "GET" && r.URL.Path == "/api/v1/repos/o/r/hooks":
 			_ = json.NewEncoder(w).Encode([]map[string]any{})
 		case r.Method == "POST" && r.URL.Path == "/api/v1/repos/o/r/hooks":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["name"] != "gitage-o/r-master" || body["type"] != "gogs" {
+				t.Errorf("unexpected gogs hook body: %v", body)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 3})
+		case r.Method == "PATCH" && r.URL.Path == "/api/v1/repos/o/r/hooks/3":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["name"] != "gitage-o/r-master-renamed" {
+				t.Errorf("unexpected gogs hook update body: %v", body)
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"id": 3})
 		default:
 			w.WriteHeader(404)
@@ -212,9 +245,12 @@ func TestHostClientGitHubAndGogs(t *testing.T) {
 	if err != nil || !strings.Contains(string(data), "markdown") {
 		t.Fatalf("gogs get file: %q %v", data, err)
 	}
-	id, err = gc.CreateHook(context.Background(), "o", "r", "http://h/hook/?secret=abc", "sec", nil)
+	id, err = gc.CreateHook(context.Background(), "o", "r", "http://h/hook/?secret=abc", "sec", "gitage-o/r-master", nil)
 	if err != nil || id != "3" {
 		t.Fatalf("gogs create hook: %q %v", id, err)
+	}
+	if err := gc.UpdateHook(context.Background(), "o", "r", "3", "http://h/hook/?secret=abc", "sec", "gitage-o/r-master-renamed", nil); err != nil {
+		t.Fatalf("gogs update hook: %v", err)
 	}
 }
 

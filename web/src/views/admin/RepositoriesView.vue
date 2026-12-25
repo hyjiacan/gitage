@@ -83,6 +83,12 @@
             <span v-else class="status-pill" :title="'Webhook 未配置'"><span class="dot"></span>未配置</span>
           </template>
         </el-table-column>
+        <el-table-column label="Hook 名称" min-width="190" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span v-if="row.hookName" class="mono-text" :title="row.hookName">{{ row.hookName }}</span>
+            <span v-else class="faint" :title="row.hookNameEffective || ''">自动（{{ row.hookNameEffective || '—' }}）</span>
+          </template>
+        </el-table-column>
         <el-table-column label="可见性" width="110">
           <template #default="{ row }">
             <span class="badge" :class="visibilityBadge(row.visibility)" :title="visibilityHint(row.visibility)">{{ visibilityLabel(row.visibility) }}</span>
@@ -302,6 +308,12 @@
           </el-form-item>
         </template>
 
+        <el-form-item label="Hook 名称" :error="createErrors.hookName">
+          <el-input v-model="createForm.hookName" clearable :placeholder="createHookNamePlaceholder" />
+          <div class="faint source-hint">
+            可选；留空使用自动默认名。名称不超过 100 个字符，不能包含换行/制表符等控制字符；修改名称后需重新注册 Hook 以同步到平台。
+          </div>
+        </el-form-item>
         <el-form-item label="内容可见性">
           <el-select v-model="createForm.visibility" style="width: 100%">
             <el-option label="公开（所有人）" value="public" />
@@ -363,6 +375,12 @@
             <el-button size="small" @click="loadEditBranches">重试</el-button>
           </div>
           <div v-else class="faint source-hint">支持直接输入多级分支，例如 feature/x。</div>
+        </el-form-item>
+        <el-form-item label="Hook 名称" :error="editErrors.hookName">
+          <el-input v-model="editForm.hookName" clearable :placeholder="editHookNamePlaceholder" />
+          <div class="faint source-hint">
+            留空恢复自动默认名；名称不超过 100 个字符，不能包含控制字符。保存后若有效名称变化，需重新注册 Hook 以同步到平台。
+          </div>
         </el-form-item>
         <el-form-item>
           <el-checkbox v-model="editForm.enabled">启用该仓库绑定（禁用后 Webhook 不会入队）</el-checkbox>
@@ -625,6 +643,7 @@ const createForm = reactive({
   registerHook: true,
   visibility: 'public' as Visibility,
   autoDeploy: true,
+  hookName: '',
 })
 
 const selectedRepoFullName = ref('')
@@ -692,7 +711,14 @@ function onRepoUrlInput() {
 const editOpen = ref(false)
 const editId = ref('')
 const editTarget = ref<Binding | null>(null)
-const editForm = reactive({ credentialId: '', branch: '', enabled: true, autoDeploy: true, visibility: 'public' as Visibility })
+const editForm = reactive({
+  credentialId: '',
+  branch: '',
+  enabled: true,
+  autoDeploy: true,
+  visibility: 'public' as Visibility,
+  hookName: '',
+})
 const editBranches = ref<CredentialBranch[]>([])
 const editBranchesLoading = ref(false)
 const editBranchesError = ref('')
@@ -706,6 +732,46 @@ const editBranchOptions = computed(() => {
   return options
 })
 
+// Keeps the preview formula in sync with the backend for display only; names
+// over 100 runes are left to the backend truncation+hash algorithm.
+function normalizeHookNamePreview(s: string): string {
+  return Array.from(s)
+    .map((ch) => (/[A-Za-z0-9/._-]/.test(ch) ? ch : '-'))
+    .join('')
+}
+
+function defaultHookNamePreview(owner: string, repo: string, branch: string): string {
+  const o = owner.trim()
+  const r = repo.trim()
+  const b = branch.trim()
+  if (!o || !r || !b) return ''
+  const name = `gitage-${normalizeHookNamePreview(`${o}/${r}-${b}`)}`
+  if (Array.from(name).length > 100) return ''
+  return name
+}
+
+function hookNameValidationError(raw: string): string {
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(raw)) return 'Hook 名称不能包含控制字符（如换行、制表符）'
+  if (Array.from(raw.trim()).length > 100) return 'Hook 名称不能超过 100 个字符'
+  return ''
+}
+
+const createHookNamePlaceholder = computed(() => {
+  const preview = defaultHookNamePreview(createForm.owner, createForm.repo, createForm.branch)
+  return preview ? `自动：${preview}` : '自动：留空使用默认名（超长时由服务端截断并加哈希）'
+})
+
+const editHookNamePlaceholder = computed(() => {
+  const target = editTarget.value
+  if (!target) return '自动：留空使用默认名'
+  const preview = defaultHookNamePreview(target.owner, target.repo, editForm.branch)
+  if (preview) return `自动：${preview}`
+  if (!target.hookName && editForm.branch.trim() === target.branch && target.hookNameEffective) {
+    return `自动：${target.hookNameEffective}`
+  }
+  return '自动：留空使用默认名（超长时由服务端截断并加哈希）'
+})
+
 const createErrors = computed<Record<string, string>>(() => {
   const errs: Record<string, string> = {}
   if (!createForm.credentialId) errs.credentialId = '请选择平台凭据'
@@ -714,6 +780,8 @@ const createErrors = computed<Record<string, string>>(() => {
   const branch = createForm.branch.trim()
   if (!branch) errs.branch = '请选择或输入分支'
   else if (/\s/.test(branch)) errs.branch = '分支名不能包含空白字符'
+  const hookErr = hookNameValidationError(createForm.hookName)
+  if (hookErr) errs.hookName = hookErr
   return errs
 })
 
@@ -723,6 +791,8 @@ const editErrors = computed<Record<string, string>>(() => {
   const branch = editForm.branch.trim()
   if (!branch) errs.branch = '请选择或输入分支'
   else if (/\s/.test(branch)) errs.branch = '分支名不能包含空白字符'
+  const hookErr = hookNameValidationError(editForm.hookName)
+  if (hookErr) errs.hookName = hookErr
   return errs
 })
 
@@ -817,6 +887,7 @@ function openCreate() {
   createForm.branch = 'master'
   createForm.registerHook = true
   createForm.visibility = 'public'
+  createForm.hookName = ''
   createForm.autoDeploy = meta.info.features?.deployAutoDefault !== false
   createOpen.value = true
   if (createForm.credentialId) loadRepos('')
@@ -990,6 +1061,7 @@ async function submitCreate() {
       registerHook: createForm.registerHook,
       visibility: createForm.visibility,
       autoDeploy: createForm.autoDeploy,
+      hookName: createForm.hookName.trim(),
     })
     createOpen.value = false
     if (res.webhookSecret) {
@@ -1044,6 +1116,7 @@ function openEdit(row: Binding) {
   editForm.enabled = row.enabled
   editForm.autoDeploy = row.autoDeploy !== false
   editForm.visibility = row.visibility || 'public'
+  editForm.hookName = row.hookName || ''
   editOpen.value = true
   loadEditBranches()
 }
@@ -1057,15 +1130,31 @@ async function submitEdit() {
   }
   saving.value = true
   try {
-    await updateBinding(props.scope, editId.value, {
+    const target = editTarget.value
+    const oldEffective = target
+      ? target.hookNameEffective || defaultHookNamePreview(target.owner, target.repo, target.branch)
+      : ''
+    const oldWebhookId = target?.webhookId || ''
+    const updated = await updateBinding(props.scope, editId.value, {
       credentialId: editForm.credentialId,
       branch: editForm.branch.trim(),
       enabled: editForm.enabled,
       autoDeploy: editForm.autoDeploy,
       visibility: editForm.visibility,
+      hookName: editForm.hookName.trim(),
     })
     editOpen.value = false
-    ElMessage.success('仓库绑定已更新')
+    const newEffective = updated?.hookNameEffective || ''
+    if (oldWebhookId && oldEffective && newEffective && oldEffective !== newEffective) {
+      ElMessage({
+        type: 'warning',
+        duration: 8000,
+        showClose: true,
+        message: 'Hook 名称已变更，需重新注册 Hook 以同步名称：请在操作列选择「更新 Webhook」。',
+      })
+    } else {
+      ElMessage.success('仓库绑定已更新')
+    }
     await load()
   } catch (e) {
     ElMessage.error(errorMessage(e))

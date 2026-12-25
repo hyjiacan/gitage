@@ -134,7 +134,7 @@ deploy:
   max_tasks: 1000               # 终态部署任务最大保留条数（0=不限）
 
 hook:
-  auto_sync: true               # 启动/凭据与绑定变更时幂等自动维护平台 Webhook（hook.auto_sync）
+  auto_sync: true               # 启动/凭据变更/新增绑定与手动注册时幂等维护平台 Webhook；更新绑定仅写库，名称变更需重新注册同步（hook.auto_sync）
 
 notify:
   deploy_failure_webhook_url: "" # 部署失败通知地址（http/https，留空不通知；拒绝本机/链路本地/组播地址，异步有限重试）

@@ -26,7 +26,7 @@ Gitage 是基于 Git 的内网静态站点与文档站点服务：通过 Webhook
 - **部署流水线**：Webhook 强验签（每仓库自动生成 Secret，支持 Gitea/Gogs/GitLab/GitHub）→ SQLite 持久化队列（同 `owner/repo` 串行、跨仓并发、重启恢复）→ staging 构建 + per-fullName 读写锁原子发布（失败保留旧版）
 - **认证与权限**：本地账密（argon2id 哈希，首次管理员通过初始化页面创建，无默认密码）+ 可插拔 OIDC/OAuth2/LDAP；角色 `admin`/`user`/`auditor`（只读审计员），并与角色独立的「可信用户」平台功能授权（管理员创建用户默认可信、自助注册默认不可信）；自助注册可配置审批；可配置密码策略、会话有效期、登录/注册限流与每用户凭据/绑定配额；HttpOnly Session Cookie + CSRF（`X-Requested-With` + `Origin/Referer`）；无管理员 Bearer Token；全部管理写操作写入审计日志
 - **Git 平台凭据**：多平台/多实例 PAT（`token`，默认）或显式 `basic`；AES-256-GCM（`v1:<key_id>:<nonce>:<ciphertext>` + AAD）加密存储，接口脱敏，日志脱敏；凭据仅经 `GIT_ASKPASS` 环境变量注入 git，不出现在 argv/URL/`.git/config`/日志；克隆地址由凭据 `base_url` 推导，不信任载荷 `clone_url`
-- **Hook 自动管理**：按凭据/绑定变更与服务启动幂等自动维护平台 Webhook（`hook.auto_sync` 运行期开关），保留手动注册/更新/删除
+- **Hook 自动管理**：按凭据变更、新增绑定、服务启动与手动注册/更新幂等对齐平台 Webhook（`hook.auto_sync` 运行期开关）；更新绑定仅保存本地配置，Hook 名称变更需重新注册 Hook 同步远端；保留手动注册/更新/删除
 - **内容服务**：首页/项目/用户列表、文档页（markdown-it + highlight.js + mermaid + TOC + 目录树）、目录浏览（排序/筛选/更新高亮）、文件预览分流（Office/Visio/XMind/PPT → kkFileView；PDF → pdfjs-dist；图片/SVG/文本/代码前端原生）；仓库可见性 `public|logged_in|restricted|admin_only`（所有者可维护授权用户），匿名访问开关、下载开关（默认禁止显式下载）、维护模式与站点公告、时区统一展示口径；首次使用引导 Onboarding（公开站点与管理后台可跳过、可重新打开）
 - **系统管理配置体系**：站点/内容/部署/Hook/通知/平台功能/审计保留/时区/公开地址等运行期配置持久化到 SQLite `settings` 表，管理端 `GET/PATCH /api/v1/admin/config` 读写校验并写审计；`server.public_url` 运行期可改并即时影响回调/Webhook 地址；支持在线会话查看与强制下线、仓库归属转移、凭据强制禁用与部署失败通知 Webhook
 - **文件元信息**：`file_info.mode: off | lazy | indexed`（默认 `indexed`）；部署后用单次 `git log --name-status` 增量更新 SQLite 派生索引，首次后台限量初始化，未覆盖回退 lazy；界面展示最近修改相对/绝对时间与提交摘要，24h/7d 高亮
@@ -208,6 +208,14 @@ cd e2e && yarn install && yarn test
 - 系统管理（需 admin）：`/api/v1/admin/users`、`/admin/credentials`、`/admin/repositories`、`/admin/deploy-tasks`、`/admin/config`、`/admin/audit-logs`、`/admin/health`、`/admin/cache/rebuild`
 - 兼容端点：`POST /hook/`、`GET|HEAD /raw/:user/:project/:branchKey/*`（`?download` 需开启 `content.allow_download`，否则 403；`Range`、`ETag`、目录 302）
 - 配置项说明见 `config.example.yaml`；所有运行期配置项（设置键与默认值）亦可在管理后台「系统设置」查看与修改
+
+### 仓库绑定 Hook 名称（`hookName`）
+
+- 创建绑定（`POST /api/v1/me/repositories`、`POST /api/v1/admin/repositories`）可选传 `hookName`；trim 后为空视为未指定，使用自动默认名。
+- 更新绑定（`PUT .../repositories/:id`）的 `hookName` 为三态语义：**缺省/不传 = 不改**；**trim 后为空字符串 = 清除自定义名称、恢复自动默认名**；**非空 = 设置为指定名称**。`trim` 前含换行/制表符等控制字符、或 trim 后超过 100 个 rune 时返回 400 校验错误。
+- 自动默认名公式：`gitage-<owner>/<repo>-<branch>`，保留 ASCII 字母数字及 `/`、`.`、`-`、`_`，其余字符替换为 `-`（纯 ASCII、稳定可复现）。有效名称超过 100 rune 时取前 91 个 rune + `-` + 完整名称 SHA-256 的前 8 位小写十六进制。
+- 绑定响应与列表返回 `hookName`（原值，空表示自动）和只读字段 `hookNameEffective`（后端算好的有效名称）。
+- 保存绑定（`UpdateBinding`）只写数据库、不修改平台远端；Hook 注册/更新时始终把当前有效名称写入 Gitea/Gogs 的 `name` 字段（GitLab 无 name 字段、GitHub 固定 `web` 不变），Hook 复用仍按 URL 归一化匹配而非名称。已注册过 Webhook 的绑定修改名称后，需重新注册 Hook（管理界面会提示）以同步远端名称。
 
 ### 路径参数编码约定
 
