@@ -97,6 +97,46 @@ func TestLDAPStartTLSConfigDefaultAndOverride(t *testing.T) {
 	}
 }
 
+func TestHookVerifySignatureConfigDefaultAndOverride(t *testing.T) {
+	cfg, err := LoadConfig("")
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if !cfg.HookVerifySignature() {
+		t.Fatal("hook.verify_signature should default to true")
+	}
+
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(p, []byte("hook:\n  verify_signature: false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = LoadConfig(p)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if cfg.HookVerifySignature() {
+		t.Fatal("explicit hook.verify_signature false not applied")
+	}
+	// Other hook defaults survive an explicit false.
+	if !cfg.HookAutoSync() {
+		t.Fatal("hook.auto_sync default should remain true")
+	}
+
+	// A file that omits verify_signature keeps the secure default.
+	p2 := filepath.Join(dir, "config2.yaml")
+	if err := os.WriteFile(p2, []byte("hook:\n  auto_sync: false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = LoadConfig(p2)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if !cfg.HookVerifySignature() || cfg.HookAutoSync() {
+		t.Fatalf("hook defaults wrong: verify=%v autoSync=%v", cfg.HookVerifySignature(), cfg.HookAutoSync())
+	}
+}
+
 func TestSecretBox(t *testing.T) {
 	box, err := NewSecretBox("test-master-key")
 	if err != nil {

@@ -66,6 +66,7 @@ const (
 	settingDeployRetentionDays      = "deploy.retention_days"
 	settingDeployMaxTasks           = "deploy.max_tasks"
 	settingHookAutoSync             = "hook.auto_sync"
+	settingHookVerifySignature      = "hook.verify_signature"
 	settingNotifyDeployFailureURL   = "notify.deploy_failure_webhook_url"
 	settingPlatformUserFeatures     = "platform.user_features_enabled"
 	settingAuditRetentionDays       = "audit.retention_days"
@@ -134,6 +135,7 @@ var runtimeConfigKeys = []string{
 	settingDeployRetentionDays,
 	settingDeployMaxTasks,
 	settingHookAutoSync,
+	settingHookVerifySignature,
 	settingNotifyDeployFailureURL,
 	settingPlatformUserFeatures,
 	settingAuditRetentionDays,
@@ -317,6 +319,7 @@ func loadRuntimeOverrides(st *store.Store, cfg *platform.Config, box *platform.S
 	loadInt(settingDeployRetentionDays, &deploy.RetentionDays)
 	loadInt(settingDeployMaxTasks, &deploy.MaxTasks)
 	loadBool(settingHookAutoSync, &hook.AutoSync)
+	loadBool(settingHookVerifySignature, &hook.VerifySignature)
 	loadStr(settingNotifyDeployFailureURL, &notify.DeployFailureWebhookURL)
 	loadBool(settingPlatformUserFeatures, &platformCfg.UserFeaturesEnabled)
 	loadInt(settingAuditRetentionDays, &audit.RetentionDays)
@@ -1026,7 +1029,8 @@ func (a *AdminService) ConfigView() map[string]any {
 			"defaultIgnore":     nonNilSlice(contentCfg.DefaultIgnore),
 		},
 		"hook": map[string]any{
-			"autoSync": platform.BoolValue(hookCfg.AutoSync, true),
+			"autoSync":        platform.BoolValue(hookCfg.AutoSync, true),
+			"verifySignature": platform.BoolValue(hookCfg.VerifySignature, true),
 		},
 		"notify": map[string]any{
 			"deployFailureWebhookUrl": notifyCfg.DeployFailureWebhookURL,
@@ -1184,7 +1188,7 @@ func (a *AdminService) UpdateRuntimeConfig(actor *model.User, ip string, patch m
 	nextPlatform := a.Cfg.PlatformFeaturesSnapshot()
 	nextAudit := a.Cfg.AuditSnapshot()
 	siteChanged, serverChanged, securityChanged, contentChanged := false, false, false, false
-	deployChanged, hookChanged, notifyChanged, platformChanged, auditChanged := false, false, false, false, false
+	deployChanged, hookChanged, hookAutoSyncChanged, notifyChanged, platformChanged, auditChanged := false, false, false, false, false, false
 
 	var writes []pendingSetting
 	var secrets []pendingSetting
@@ -1418,6 +1422,15 @@ func (a *AdminService) UpdateRuntimeConfig(actor *model.User, ip string, patch m
 				return model.ValidationField(k, "值必须为布尔值")
 			}
 			nextHook.AutoSync = boolPtr(b)
+			hookChanged = true
+			hookAutoSyncChanged = true
+			writes = append(writes, pendingSetting{k, boolStr(b)})
+		case settingHookVerifySignature:
+			b, err := patchBoolValue(v)
+			if err != nil {
+				return model.ValidationField(k, "值必须为布尔值")
+			}
+			nextHook.VerifySignature = boolPtr(b)
 			hookChanged = true
 			writes = append(writes, pendingSetting{k, boolStr(b)})
 		case settingNotifyDeployFailureURL:
@@ -1853,7 +1866,7 @@ func (a *AdminService) UpdateRuntimeConfig(actor *model.User, ip string, patch m
 		a.Content.Cache.Clear()
 		a.Content.BumpGlobal()
 	}
-	if (serverChanged || hookChanged) && a.Cfg.HookAutoSync() && a.Cfg.PublicURL() != "" {
+	if (serverChanged || hookAutoSyncChanged) && a.Cfg.HookAutoSync() && a.Cfg.PublicURL() != "" {
 		ps := a.PlatformService()
 		if ps != nil {
 			go func() {

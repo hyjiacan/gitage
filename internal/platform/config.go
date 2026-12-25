@@ -223,6 +223,9 @@ type DeployConfig struct {
 
 type HookConfig struct {
 	AutoSync *bool `yaml:"auto_sync"`
+	// VerifySignature controls whether incoming webhook signatures are verified.
+	// Defaults to true; only an explicit false skips verification (emergency use).
+	VerifySignature *bool `yaml:"verify_signature"`
 }
 
 type NotifyConfig struct {
@@ -325,7 +328,7 @@ func DefaultConfig() *Config {
 			RetentionDays:      90,
 			MaxTasks:           1000,
 		},
-		Hook:     HookConfig{AutoSync: boolPtr(true)},
+		Hook:     HookConfig{AutoSync: boolPtr(true), VerifySignature: boolPtr(true)},
 		Notify:   NotifyConfig{DeployFailureWebhookURL: ""},
 		Platform: PlatformConfig{UserFeaturesEnabled: boolPtr(true)},
 		Audit:    AuditConfig{RetentionDays: 180},
@@ -503,6 +506,9 @@ func (c *Config) NormalizeAndValidate() error {
 	if c.Hook.AutoSync == nil {
 		c.Hook.AutoSync = boolPtr(true)
 	}
+	if c.Hook.VerifySignature == nil {
+		c.Hook.VerifySignature = boolPtr(true)
+	}
 	if c.Platform.UserFeaturesEnabled == nil {
 		c.Platform.UserFeaturesEnabled = boolPtr(true)
 	}
@@ -642,6 +648,7 @@ func cloneDeployConfig(in DeployConfig) DeployConfig {
 func cloneHookConfig(in HookConfig) HookConfig {
 	out := in
 	out.AutoSync = cloneBoolPtr(in.AutoSync)
+	out.VerifySignature = cloneBoolPtr(in.VerifySignature)
 	return out
 }
 func cloneNotifyConfig(in NotifyConfig) NotifyConfig     { return in }
@@ -978,6 +985,12 @@ func (c *Config) DeployMaxTasks() int {
 
 // HookAutoSync reports whether platform hooks are auto-maintained.
 func (c *Config) HookAutoSync() bool { return BoolValue(c.HookSnapshot().AutoSync, true) }
+
+// HookVerifySignature reports whether incoming webhook signatures are verified.
+// Defaults to true; only an explicit false disables verification.
+func (c *Config) HookVerifySignature() bool {
+	return BoolValue(c.HookSnapshot().VerifySignature, true)
+}
 
 // DeployFailureWebhookURL returns the failure notification URL ("" = disabled).
 func (c *Config) DeployFailureWebhookURL() string {

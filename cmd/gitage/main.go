@@ -268,7 +268,14 @@ func runServe(args []string) int {
 			"logRotateMaxAgeDays", cfg.Log.Rotation.Normalized().MaxAgeDays,
 			"logRotateCompress", cfg.Log.Rotation.CompressValue(),
 			"fileInfoMode", cfg.FileInfo.Mode,
+			"hookVerifySignature", cfg.HookVerifySignature(),
 		)
+		if !cfg.HookVerifySignature() {
+			log.Warn("Webhook 验签已关闭：将跳过所有 Webhook 签名校验，存在伪造请求风险",
+				"event", "webhook.signature_verification_disabled",
+				"component", "webhook",
+			)
+		}
 		log.Info("gitage 启动", "event", "server.ready", "component", "main", "addr", application.server.Addr, "version", Version)
 		if err := application.server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err

@@ -684,6 +684,7 @@ func TestRuntimeConfigNewKeysValidationAndPersistence(t *testing.T) {
 		"deploy.retention_days":             30,
 		"deploy.max_tasks":                  500,
 		"hook.auto_sync":                    false,
+		"hook.verify_signature":             false,
 		"notify.deploy_failure_webhook_url": "https://hooks.example.com/deploy",
 		"platform.user_features_enabled":    false,
 		"security.session_ttl_hours":        24,
@@ -702,7 +703,7 @@ func TestRuntimeConfigNewKeysValidationAndPersistence(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("valid patch failed: %v", err)
 	}
-	if !cfg.AllowDownload() || cfg.AllowAnonymous() || cfg.DefaultVisibility() != "logged_in" || cfg.DeployMaxConcurrent() != 5 || cfg.DeployAutoEnabledDefault() || cfg.DeployRetentionDays() != 30 || cfg.DeployMaxTasks() != 500 || cfg.HookAutoSync() || cfg.UserFeaturesEnabled() || cfg.SessionTTLHours() != 24 || cfg.LoginRateLimitValue() != 7 || cfg.RegistrationApprovalRequired() || cfg.PasswordPolicy().MinLength != 10 || !cfg.PasswordPolicy().RequireUpper || cfg.UserMaxCredentials() != 3 || cfg.UserMaxBindings() != 4 || !cfg.MaintenanceMode() || cfg.MaintenanceMessage() != "维护中" || cfg.Announcement() != "公告内容" || cfg.SiteTimezone() != "Asia/Shanghai" || cfg.PublicURL() != "https://g.example.com" || cfg.AuditRetentionDays() != 60 || cfg.DeployFailureWebhookURL() != "https://hooks.example.com/deploy" {
+	if !cfg.AllowDownload() || cfg.AllowAnonymous() || cfg.DefaultVisibility() != "logged_in" || cfg.DeployMaxConcurrent() != 5 || cfg.DeployAutoEnabledDefault() || cfg.DeployRetentionDays() != 30 || cfg.DeployMaxTasks() != 500 || cfg.HookAutoSync() || cfg.HookVerifySignature() || cfg.UserFeaturesEnabled() || cfg.SessionTTLHours() != 24 || cfg.LoginRateLimitValue() != 7 || cfg.RegistrationApprovalRequired() || cfg.PasswordPolicy().MinLength != 10 || !cfg.PasswordPolicy().RequireUpper || cfg.UserMaxCredentials() != 3 || cfg.UserMaxBindings() != 4 || !cfg.MaintenanceMode() || cfg.MaintenanceMessage() != "维护中" || cfg.Announcement() != "公告内容" || cfg.SiteTimezone() != "Asia/Shanghai" || cfg.PublicURL() != "https://g.example.com" || cfg.AuditRetentionDays() != 60 || cfg.DeployFailureWebhookURL() != "https://hooks.example.com/deploy" {
 		t.Fatalf("runtime config not applied: %+v", cfg.RuntimeSnapshot())
 	}
 	if cfg.DefaultBranchConfig().Path != "site" || len(cfg.DefaultBranchConfig().Ignore) != 2 {
@@ -711,12 +712,12 @@ func TestRuntimeConfigNewKeysValidationAndPersistence(t *testing.T) {
 	// New config instance loads persisted overrides from SQLite.
 	cfg2 := testConfig(t)
 	LoadRuntimeOverridesWithBox(st, cfg2, box)
-	if !cfg2.AllowDownload() || cfg2.DefaultVisibility() != "logged_in" || cfg2.DeployMaxConcurrent() != 5 || !cfg2.MaintenanceMode() || cfg2.SiteTimezone() != "Asia/Shanghai" || cfg2.SessionTTLHours() != 24 {
+	if !cfg2.AllowDownload() || cfg2.DefaultVisibility() != "logged_in" || cfg2.DeployMaxConcurrent() != 5 || !cfg2.MaintenanceMode() || cfg2.SiteTimezone() != "Asia/Shanghai" || cfg2.SessionTTLHours() != 24 || cfg2.HookVerifySignature() {
 		t.Fatalf("persisted overrides not reloaded: %+v", cfg2.RuntimeSnapshot())
 	}
 	// Config view exposes the new values.
 	view := adm.ConfigView()
-	if view["content"].(map[string]any)["allowDownload"] != true || view["server"].(map[string]any)["publicUrl"] != "https://g.example.com" {
+	if view["content"].(map[string]any)["allowDownload"] != true || view["server"].(map[string]any)["publicUrl"] != "https://g.example.com" || view["hook"].(map[string]any)["verifySignature"] != false {
 		t.Fatalf("config view missing new fields: %+v", view)
 	}
 }
