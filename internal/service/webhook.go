@@ -130,10 +130,28 @@ func (w *WebhookService) Handle(ctx context.Context, headers http.Header, rawQue
 		return hookFail(http.StatusUnauthorized, "未知仓库或签名无效")
 	}
 	// Verify signature for each candidate binding with matching platform credential.
+	// Verification is enabled by default; hook.verify_signature: false skips it
+	// for emergency recovery and logs a warning on every webhook that reaches this step.
+	verifySignatureEnabled := w.Cfg == nil || w.Cfg.HookVerifySignature()
+	if !verifySignatureEnabled {
+		log.Warn("Webhook 验签已关闭，已跳过签名校验放行请求",
+			"event", "webhook.signature_skipped",
+			"platform", platformName,
+			"repo", repoFull,
+			"eventName", eventName,
+			"deliveryId", deliveryID,
+			"ip", clientIP,
+			"requestId", requestID,
+		)
+	}
 	var verified []model.RepositoryBinding
 	for _, b := range bindings {
 		cred, cerr := w.Store.GetCredential(b.CredentialID)
 		if cerr != nil || cred == nil || cred.Platform != platformName {
+			continue
+		}
+		if !verifySignatureEnabled {
+			verified = append(verified, b)
 			continue
 		}
 		secret, serr := w.Platform.BindingSecret(&b)

@@ -576,6 +576,130 @@ func TestWebhookGitLabNestedSubgroup(t *testing.T) {
 	}
 }
 
+func TestVerifySignatureGiteaKnownVector(t *testing.T) {
+	// RFC 4231 Test Case 2: HMAC-SHA256("Jefe", "what do ya want for nothing?").
+	body := []byte("what do ya want for nothing?")
+	want := "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+	if got := hmacHex(body, "Jefe"); got != want {
+		t.Fatalf("hmacHex = %s, want %s", got, want)
+	}
+	h := http.Header{}
+	h.Set("X-Gitea-Signature", want)
+	if !verifySignature(model.PlatformGitea, h, nil, body, "Jefe") {
+		t.Fatal("gitea verify should accept RFC 4231 bare lowercase hex HMAC-SHA256")
+	}
+	h.Set("X-Gitea-Signature", strings.ToUpper(want))
+	if !verifySignature(model.PlatformGitea, h, nil, body, "Jefe") {
+		t.Fatal("gitea verify should accept uppercase hex signature")
+	}
+	// A different secret (stale hook secret / wrong binding secret) must fail.
+	if verifySignature(model.PlatformGitea, h, nil, body, "other-secret") {
+		t.Fatal("gitea verify must reject signature computed with another secret")
+	}
+}
+
+func TestWebhookVerifySignatureToggle(t *testing.T) {
+	env := setupWebhookEnv(t, model.PlatformGitea, `{"type":"markdown","path":"docs"}`)
+	log, readLog := newCaptureLogger(t)
+	env.wh.Log = log
+
+	payload := map[string]any{
+		"ref":    "refs/heads/master",
+		"before": "aaa",
+		"after":  "bbb",
+		"repository": map[string]any{
+			"name": "r", "full_name": "o/r", "owner": map[string]any{"login": "o"},
+		},
+	}
+	body, _ := json.Marshal(payload)
+
+	// Default (verification enabled): valid signature passes; bad/missing signatures are rejected.
+	okH := http.Header{}
+	okH.Set("X-Gitea-Event", "push")
+	okH.Set("X-Gitea-Delivery", "toggle-ok")
+	okH.Set("X-Gitea-Signature", giteaSignature(body, env.secret))
+	if res := env.wh.Handle(context.Background(), okH, "", body, "1.2.3.4"); res.Status != 200 || res.Code != "OK" {
+		t.Fatalf("valid signature should pass with verification on: %+v", res)
+	}
+	badH := http.Header{}
+	badH.Set("X-Gitea-Event", "push")
+	badH.Set("X-Gitea-Delivery", "toggle-bad")
+	badH.Set("X-Gitea-Signature", strings.Repeat("0", 64))
+	if res := env.wh.Handle(context.Background(), badH, "", body, "1.2.3.4"); res.Status != 401 {
+		t.Fatalf("bad signature should be rejected with verification on: %+v", res)
+	}
+	noSigH := http.Header{}
+	noSigH.Set("X-Gitea-Event", "push")
+	noSigH.Set("X-Gitea-Delivery", "toggle-nosig")
+	if res := env.wh.Handle(context.Background(), noSigH, "", body, "1.2.3.4"); res.Status != 401 {
+		t.Fatalf("missing signature should be rejected with verification on: %+v", res)
+	}
+
+	// Missing binding secret: rejected while verification is enabled (unchanged behavior).
+	emptySecret := *env.binding
+	emptySecret.WebhookSecretEnc = ""
+	if err := env.st.UpdateBinding(&emptySecret); err != nil {
+		t.Fatalf("clear binding secret: %v", err)
+	}
+	if res := env.wh.Handle(context.Background(), badH, "", body, "1.2.3.4"); res.Status != 401 {
+		t.Fatalf("empty secret should be rejected with verification on: %+v", res)
+	}
+
+	// Explicitly disable verification: requests with missing/bad signatures or no secret
+	// are accepted and each skip emits a WARN with correlation fields.
+	hookCfg := env.cfg.HookSnapshot()
+	off := false
+	hookCfg.VerifySignature = &off
+	env.cfg.ApplyRuntimeUpdate(platform.RuntimeConfigUpdate{Hook: &hookCfg})
+
+	ctxOff := platform.WithRequestID(context.Background(), "req_toggle_off")
+	offH := http.Header{}
+	offH.Set("X-Gitea-Event", "push")
+	offH.Set("X-Gitea-Delivery", "toggle-off-missing-sig")
+	if res := env.wh.Handle(ctxOff, offH, "", body, "1.2.3.4"); res.Status != 200 || res.Code != "OK" {
+		t.Fatalf("missing signature should pass with verification off: %+v", res)
+	}
+	offBad := badH.Clone()
+	offBad.Set("X-Gitea-Delivery", "toggle-off-bad-sig")
+	if res := env.wh.Handle(ctxOff, offBad, "", body, "1.2.3.4"); res.Status != 200 || res.Code != "OK" {
+		t.Fatalf("bad signature should pass with verification off: %+v", res)
+	}
+	offNoSecret := noSigH.Clone()
+	offNoSecret.Set("X-Gitea-Delivery", "toggle-off-no-secret")
+	if res := env.wh.Handle(ctxOff, offNoSecret, "", body, "1.2.3.4"); res.Status != 200 || res.Code != "OK" {
+		t.Fatalf("request without binding secret should pass with verification off: %+v", res)
+	}
+	tasks, total, err := env.st.ListDeployTasks(store.TaskFilter{Page: 1, PageSize: 10})
+	if err != nil || total != 4 {
+		t.Fatalf("tasks total=%d err=%v tasks=%+v", total, err, tasks)
+	}
+	foundOff := false
+	for _, task := range tasks {
+		if task.DeliveryID == "toggle-off-missing-sig" {
+			foundOff = true
+			break
+		}
+	}
+	if !foundOff {
+		t.Fatalf("off-mode task not enqueued: %+v", tasks)
+	}
+
+	text := readLog()
+	assertLogContains(t, text,
+		"level=WARN",
+		"验签已关闭",
+		"event=webhook.signature_skipped",
+		"platform=gitea",
+		"repo=o/r",
+		"eventName=push",
+		"deliveryId=toggle-off-missing-sig",
+		"requestId=req_toggle_off",
+		"ip=1.2.3.4",
+		"component=webhook",
+	)
+	assertLogNotContains(t, text, env.secret)
+}
+
 func TestExtractRepoNestedNamespaceFullName(t *testing.T) {
 	owner, repo := extractRepo(map[string]any{
 		"repository": map[string]any{"full_name": "group/sub/docs"},

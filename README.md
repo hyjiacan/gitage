@@ -23,7 +23,7 @@ Gitage 是基于 Git 的内网静态站点与文档站点服务：通过 Webhook
 - **GitLab 子组**：支持嵌套命名空间 owner（如 `group/sub`），凭据仓库/分支列表、仓库绑定、Webhook 验签与部署、公开内容页、`/raw`、索引/搜索/文件元信息与平台 API 全链路可用
 - **内容格式兼容**：`projects/<owner>/<repo>/<branchKey>/` + `gitage.push.json`（Gitea 兼容结构）+ 分支内容配置 `gitage.config.{json,yml,yaml,toml}`（`type/path/index/branch/tag/ignore`，按 json → yml → yaml → toml 优先级取最高者）；磁盘 owner 目录为编码后的单段名（子组 `group%2Fsub`）
 - **多级分支**：`branchKey` 为分支名的 percent-encoding（如 `feature/x` → `feature%2Fx`）；API 同时返回解码后的 `branch` 与编码后的 `branchKey`
-- **部署流水线**：Webhook 强验签（每仓库自动生成 Secret，支持 Gitea/Gogs/GitLab/GitHub）→ SQLite 持久化队列（同 `owner/repo` 串行、跨仓并发、重启恢复）→ staging 构建 + per-fullName 读写锁原子发布（失败保留旧版）
+- **部署流水线**：Webhook 默认强验签（每仓库自动生成 Secret，支持 Gitea/Gogs/GitLab/GitHub；可用 `hook.verify_signature` 运行期开关应急跳过，见配置说明）→ SQLite 持久化队列（同 `owner/repo` 串行、跨仓并发、重启恢复）→ staging 构建 + per-fullName 读写锁原子发布（失败保留旧版）
 - **认证与权限**：本地账密（argon2id 哈希，首次管理员通过初始化页面创建，无默认密码）+ 可插拔 OIDC/OAuth2/LDAP；角色 `admin`/`user`/`auditor`（只读审计员），并与角色独立的「可信用户」平台功能授权（管理员创建用户默认可信、自助注册默认不可信）；自助注册可配置审批；可配置密码策略、会话有效期、登录/注册限流与每用户凭据/绑定配额；HttpOnly Session Cookie + CSRF（`X-Requested-With` + `Origin/Referer`）；无管理员 Bearer Token；全部管理写操作写入审计日志
 - **Git 平台凭据**：多平台/多实例 PAT（`token`，默认）或显式 `basic`；AES-256-GCM（`v1:<key_id>:<nonce>:<ciphertext>` + AAD）加密存储，接口脱敏，日志脱敏；凭据仅经 `GIT_ASKPASS` 环境变量注入 git，不出现在 argv/URL/`.git/config`/日志；克隆地址由凭据 `base_url` 推导，不信任载荷 `clone_url`
 - **Hook 自动管理**：按凭据变更、新增绑定、服务启动与手动注册/更新幂等对齐平台 Webhook（`hook.auto_sync` 运行期开关）；更新绑定仅保存本地配置，Hook 名称变更需重新注册 Hook 同步远端；保留手动注册/更新/删除
@@ -98,6 +98,8 @@ cp config.example.yaml config.yaml
 健康检查：`GET /healthz`。
 
 > 配置只来自 `config.yaml`，不再通过环境变量覆盖；运行期配置可在管理后台「系统设置」修改并持久化到 SQLite。
+
+> **Webhook 验签开关（应急）**：`hook.verify_signature`（默认 `true`，运行期键同名）控制是否校验 Webhook 签名。仅在应急排障（例如 Webhook Secret 不一致导致 `reason=bad_signature`）时通过 `config.yaml` 或 `PATCH /api/v1/admin/config`（`{"hook.verify_signature": false}`）显式关闭；关闭后所有合法仓库的 Webhook 将跳过签名校验放行，每次放行记录 `event=webhook.signature_skipped` WARN 日志（含 platform/repo/eventName/deliveryId/requestId），存在被伪造请求触发部署的风险，排障完成后请立即恢复为 `true`。
 
 ### 仓库分支内容配置（`gitage.config.*`）
 
@@ -207,7 +209,7 @@ cd e2e && yarn install && yarn test
 - 我的管理（需登录）：`/api/v1/me/profile`、`/me/password`、`/me/sessions`、`/me/credentials`、`/me/repositories`（含 `/hook`、`/deploy`、`/config`）、`/me/deploy-tasks`
 - 系统管理（需 admin）：`/api/v1/admin/users`、`/admin/credentials`、`/admin/repositories`、`/admin/deploy-tasks`、`/admin/config`、`/admin/audit-logs`、`/admin/health`、`/admin/cache/rebuild`
 - 兼容端点：`POST /hook/`、`GET|HEAD /raw/:user/:project/:branchKey/*`（`?download` 需开启 `content.allow_download`，否则 403；`Range`、`ETag`、目录 302）
-- 配置项说明见 `config.example.yaml`；所有运行期配置项（设置键与默认值）亦可在管理后台「系统设置」查看与修改
+- 配置项说明见 `config.example.yaml`；运行期配置项（设置键与默认值）可在管理后台「系统设置」或 `GET/PATCH /api/v1/admin/config` 查看与修改
 
 ### 仓库绑定 Hook 名称（`hookName`）
 
@@ -246,7 +248,7 @@ cd e2e && yarn install && yarn test
 
 - 完全废弃 WET 模板引擎与服务端页面渲染，全部页面由 Vue 3 渲染
 - 旧 `/manage/`、`/api/tokens/*`、`/proxy`、`/static/*`、`/misc/about/` 不再保留旧实现：管理页面由 `/manage/**` 新前端接管，`/api/tokens/*` 返回 JSON 404，`/proxy` 因 SSRF 风险移除
-- 全局固定 Git 账密改为按仓库凭据（AES-256-GCM 加密）；Webhook 从可选变为强制验签
+- 全局固定 Git 账密改为按仓库凭据（AES-256-GCM 加密）；Webhook 从可选变为默认强制验签（`hook.verify_signature: true`，仅应急可显式关闭）
 - 旧 `#pending#` 标记文件不再创建，改用 `deploy_task` 队列与部署状态 API；部署中 `/raw` 返回 503
 - `/raw` 不再对文本转码或包装代码围栏，直接输出磁盘原始字节（仅 `Content-Type` charset 反映探测编码）；Office 等文档不再由后端转换（mammoth/xlsx/emf2png 移除），统一走 kkFileView 或下载
 - 文件元信息由 `ENABLE_FILE_INFO` 布尔项升级为 `file_info.mode: off | lazy | indexed`（SQLite 派生索引）

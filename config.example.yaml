@@ -135,6 +135,10 @@ deploy:
 
 hook:
   auto_sync: true               # 启动/凭据变更/新增绑定与手动注册时幂等维护平台 Webhook；更新绑定仅写库，名称变更需重新注册同步（hook.auto_sync）
+  # 是否校验 Webhook 签名（默认 true；运行期可改：hook.verify_signature）。
+  # 仅在应急排障（如 Secret 不一致）时显式设为 false 跳过验签：关闭后任何来源都可伪造 Webhook 触发部署，
+  # 每次放行都会记录 WARN 日志（webhook.signature_skipped），排障完成后请尽快恢复为 true。
+  verify_signature: true
 
 notify:
   deploy_failure_webhook_url: "" # 部署失败通知地址（http/https，留空不通知；拒绝本机/链路本地/组播地址，异步有限重试）
