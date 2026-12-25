@@ -1,7 +1,7 @@
 <template>
   <div>
-    <AdminToolbar>
-      <template #filters>
+    <div class="admin-toolbar">
+      <div class="inline-form">
         <el-input v-model="filterOwner" clearable placeholder="按 owner 筛选" style="width: 160px" @keyup.enter="applyFilters" @clear="applyFilters" />
         <el-input v-model="filterRepo" clearable placeholder="按 repo 筛选" style="width: 160px" @keyup.enter="applyFilters" @clear="applyFilters" />
         <el-select v-model="filterVisibility" clearable placeholder="可见性" style="width: 140px" @change="onFilterChange">
@@ -18,11 +18,11 @@
         <el-button @click="applyFilters">筛选</el-button>
         <el-button v-if="hasFilters" link type="primary" @click="clearFilters">清除筛选</el-button>
         <span class="faint">共 {{ filteredItems.length }} 条</span>
-      </template>
-      <template #actions>
+      </div>
+      <div class="admin-view-head actions-only">
         <el-button v-if="canMutate" type="primary" @click="openCreate">新增仓库绑定</el-button>
-      </template>
-    </AdminToolbar>
+      </div>
+    </div>
 
     <div v-if="blockedReason" class="warning-alert" role="status">
       <span>{{ blockedReason }}</span>
@@ -483,7 +483,6 @@ import { errorMessage } from '@/api/client'
 import { publicProjectPath } from '@/utils/path'
 import { parseRepoUrl } from '@/utils/repoUrl'
 import { formatSize } from '@/utils/time'
-import AdminToolbar from '@/components/AdminToolbar.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import LoadingState from '@/components/LoadingState.vue'
 import VisibilityDialog from '@/components/VisibilityDialog.vue'

@@ -1,7 +1,7 @@
 <template>
   <div>
-    <AdminToolbar>
-      <template #filters>
+    <div class="admin-toolbar">
+      <div class="inline-form">
         <el-select v-model="statusFilter" clearable placeholder="全部状态" style="width: 150px" @change="reloadFirst">
           <el-option label="排队中" value="queued" />
           <el-option label="执行中" value="running" />
@@ -13,12 +13,14 @@
           <el-input v-model="repoFilter" clearable placeholder="repo" style="width: 150px" @keyup.enter="reloadFirst" @clear="reloadFirst" />
           <el-button @click="reloadFirst">筛选</el-button>
         </template>
-      </template>
-      <template #actions>
-        <el-switch v-model="autoRefresh" active-text="自动刷新" />
-        <el-button :loading="loading" @click="load()">刷新</el-button>
-      </template>
-    </AdminToolbar>
+      </div>
+      <div class="admin-view-head actions-only">
+        <div class="actions-row">
+          <el-switch v-model="autoRefresh" active-text="自动刷新" />
+          <el-button :loading="loading" @click="load()">刷新</el-button>
+        </div>
+      </div>
+    </div>
 
     <div v-if="scope === 'admin' && auth.isAuditor" class="warning-alert" role="status">
       <span>只读审计员当前仅能查看本人名下的部署任务，无法查看其他用户的任务；全量只读查看范围待管理员确认。</span>
@@ -104,7 +106,6 @@ import type { Scope } from '@/api'
 import { listDeployTasks, retryDeployTask } from '@/api'
 import { errorMessage } from '@/api/client'
 import { deployProgressPercent, deployStageLabel } from '@/utils/deploy'
-import AdminToolbar from '@/components/AdminToolbar.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import LoadingState from '@/components/LoadingState.vue'
 import RelativeTime from '@/components/RelativeTime.vue'

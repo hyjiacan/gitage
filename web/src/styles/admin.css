@@ -175,13 +175,14 @@
   margin-bottom: 0;
 }
 
-.admin-toolbar .actions-row {
+.admin-toolbar > .admin-view-head {
   flex: 0 0 auto;
-  justify-content: flex-end;
+  align-items: center;
+  margin-bottom: 0;
   margin-left: auto;
 }
 
-.admin-toolbar .actions-row:empty {
+.admin-toolbar > .admin-view-head:empty {
   display: none;
 }
 

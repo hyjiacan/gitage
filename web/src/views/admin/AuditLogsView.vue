@@ -1,7 +1,7 @@
 <template>
   <div>
-    <AdminToolbar>
-      <template #filters>
+    <div class="admin-toolbar">
+      <div class="inline-form">
         <el-select v-model="actionFilter" clearable filterable placeholder="操作类型" style="width: 180px" @change="reloadFirst">
           <el-option v-for="a in actionOptions" :key="a.value" :label="a.label" :value="a.value" />
         </el-select>
@@ -23,11 +23,11 @@
         <el-button @click="reloadFirst">查询</el-button>
         <el-button v-if="hasFilters" link type="primary" @click="clearFilters">清除筛选</el-button>
         <span class="faint">共 {{ total }} 条</span>
-      </template>
-      <template #actions>
+      </div>
+      <div class="admin-view-head actions-only">
         <el-button :loading="exporting" @click="exportJson">导出当前筛选 (JSON)</el-button>
-      </template>
-    </AdminToolbar>
+      </div>
+    </div>
 
     <div v-if="error" class="error-alert" role="alert">
       <span>加载失败：{{ error }}<template v-if="items.length > 0">（当前显示的是上次加载的数据）</template></span>
@@ -78,7 +78,6 @@ import type { AuditLog } from '@/types'
 import { adminExportAudit, adminListAudit } from '@/api'
 import { errorMessage } from '@/api/client'
 import { absoluteTime } from '@/utils/time'
-import AdminToolbar from '@/components/AdminToolbar.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import LoadingState from '@/components/LoadingState.vue'
 
