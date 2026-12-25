@@ -310,14 +310,24 @@ func (s *Store) CountBindingsByOwner(ownerID string) (int, error) {
 // the binding for owner/repo/branchKey. It returns "" when no binding exists.
 // Enabled bindings are preferred when multiple exist.
 func (s *Store) BindingPlatformForBranch(owner, repo, branchKey string) (string, error) {
-	var p string
-	err := s.DB.QueryRow(`SELECT COALESCE(c.platform, '') FROM repository_binding b LEFT JOIN platform_credential c ON c.id = b.credential_id
-		WHERE b.owner = ? AND b.repo = ? AND b.branch_key = ?
-		ORDER BY b.enabled DESC, b.updated_at DESC LIMIT 1`, owner, repo, branchKey).Scan(&p)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
+	p, _, err := s.BindingSourceForBranch(owner, repo, branchKey)
 	return p, err
+}
+
+// BindingSourceForBranch returns the platform and credential base URL of the
+// binding for owner/repo/branchKey. Both values are empty when no binding or
+// credential exists. Enabled bindings are preferred when multiple exist.
+func (s *Store) BindingSourceForBranch(owner, repo, branchKey string) (platformName, baseURL string, err error) {
+	err = s.DB.QueryRow(`SELECT COALESCE(c.platform, ''), COALESCE(c.base_url, '') FROM repository_binding b LEFT JOIN platform_credential c ON c.id = b.credential_id
+		WHERE b.owner = ? AND b.repo = ? AND b.branch_key = ?
+		ORDER BY b.enabled DESC, b.updated_at DESC LIMIT 1`, owner, repo, branchKey).Scan(&platformName, &baseURL)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	return platformName, baseURL, nil
 }
 
 // ---- Binding visibility authorized users ----
