@@ -1,28 +1,27 @@
 <template>
   <div>
-    <div class="admin-view-head actions-only">
-      <div class="actions-row">
+    <AdminToolbar>
+      <template #filters>
+        <el-select v-model="statusFilter" clearable placeholder="全部状态" style="width: 150px" @change="reloadFirst">
+          <el-option label="排队中" value="queued" />
+          <el-option label="执行中" value="running" />
+          <el-option label="成功" value="success" />
+          <el-option label="失败" value="failed" />
+        </el-select>
+        <template v-if="scope === 'admin'">
+          <el-input v-model="ownerFilter" clearable placeholder="owner" style="width: 150px" @keyup.enter="reloadFirst" @clear="reloadFirst" />
+          <el-input v-model="repoFilter" clearable placeholder="repo" style="width: 150px" @keyup.enter="reloadFirst" @clear="reloadFirst" />
+          <el-button @click="reloadFirst">筛选</el-button>
+        </template>
+      </template>
+      <template #actions>
         <el-switch v-model="autoRefresh" active-text="自动刷新" />
         <el-button :loading="loading" @click="load()">刷新</el-button>
-      </div>
-    </div>
+      </template>
+    </AdminToolbar>
 
     <div v-if="scope === 'admin' && auth.isAuditor" class="warning-alert" role="status">
       <span>只读审计员当前仅能查看本人名下的部署任务，无法查看其他用户的任务；全量只读查看范围待管理员确认。</span>
-    </div>
-
-    <div class="inline-form">
-      <el-select v-model="statusFilter" clearable placeholder="全部状态" style="width: 150px" @change="reloadFirst">
-        <el-option label="排队中" value="queued" />
-        <el-option label="执行中" value="running" />
-        <el-option label="成功" value="success" />
-        <el-option label="失败" value="failed" />
-      </el-select>
-      <template v-if="scope === 'admin'">
-        <el-input v-model="ownerFilter" clearable placeholder="owner" style="width: 150px" @keyup.enter="reloadFirst" @clear="reloadFirst" />
-        <el-input v-model="repoFilter" clearable placeholder="repo" style="width: 150px" @keyup.enter="reloadFirst" @clear="reloadFirst" />
-        <el-button @click="reloadFirst">筛选</el-button>
-      </template>
     </div>
 
     <div v-if="error" class="error-alert" role="alert">
@@ -105,6 +104,7 @@ import type { Scope } from '@/api'
 import { listDeployTasks, retryDeployTask } from '@/api'
 import { errorMessage } from '@/api/client'
 import { deployProgressPercent, deployStageLabel } from '@/utils/deploy'
+import AdminToolbar from '@/components/AdminToolbar.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import LoadingState from '@/components/LoadingState.vue'
 import RelativeTime from '@/components/RelativeTime.vue'
@@ -153,7 +153,7 @@ async function load(silent = false) {
       owner: props.scope === 'admin' ? ownerFilter.value.trim() || undefined : undefined,
       repo: props.scope === 'admin' ? repoFilter.value.trim() || undefined : undefined,
     })
-    items.value = res.items
+    items.value = res.items || []
     total.value = res.total
     syncTimer()
   } catch (e) {

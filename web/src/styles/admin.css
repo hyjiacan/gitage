@@ -160,6 +160,50 @@
   margin-bottom: 12px;
 }
 
+.admin-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.admin-toolbar .inline-form {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.admin-toolbar .actions-row {
+  flex: 0 0 auto;
+  justify-content: flex-end;
+  margin-left: auto;
+}
+
+.admin-toolbar .actions-row:empty {
+  display: none;
+}
+
+.admin-toolbar-filters > * {
+  max-width: 100%;
+}
+
+@media (max-width: 767px) {
+  .admin-toolbar .el-button {
+    min-height: 44px;
+  }
+  .admin-toolbar .el-input__wrapper,
+  .admin-toolbar .el-select__wrapper,
+  .admin-toolbar .el-date-editor.el-range-editor {
+    min-height: 44px;
+    height: 44px;
+  }
+  .admin-toolbar .el-switch {
+    height: 44px;
+  }
+}
+
 .hint {
   font-size: 12px;
   color: var(--text-muted);

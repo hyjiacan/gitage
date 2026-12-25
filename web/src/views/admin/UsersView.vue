@@ -1,27 +1,28 @@
 <template>
   <div>
-    <div class="admin-view-head actions-only">
-      <el-button v-if="auth.canWriteAdmin" type="primary" @click="openCreate">新增用户</el-button>
-    </div>
+    <AdminToolbar>
+      <template #filters>
+        <el-input v-model="q" clearable placeholder="搜索用户名 / 显示名 / 邮箱" style="max-width: 260px" @keyup.enter="reloadFirst" @clear="reloadFirst" />
+        <el-select v-model="statusFilter" clearable placeholder="账号状态" style="width: 140px" @change="reloadFirst">
+          <el-option label="待审批" value="pending" />
+          <el-option label="已启用" value="enabled" />
+          <el-option label="已禁用" value="disabled" />
+        </el-select>
+        <el-select v-model="trustedFilter" clearable placeholder="可信状态" style="width: 140px" @change="reloadFirst">
+          <el-option label="可信用户" value="trusted" />
+          <el-option label="不可信用户" value="untrusted" />
+        </el-select>
+        <el-button @click="reloadFirst">搜索</el-button>
+        <el-button v-if="hasFilters" link type="primary" @click="clearFilters">清除筛选</el-button>
+        <span class="faint">共 {{ total }} 个用户</span>
+      </template>
+      <template #actions>
+        <el-button v-if="auth.canWriteAdmin" type="primary" @click="openCreate">新增用户</el-button>
+      </template>
+    </AdminToolbar>
 
     <div v-if="auth.isAuditor" class="warning-alert" role="status">
       <span>只读审计员仅可查看用户列表，不能创建、编辑、重置密码、禁用或删除用户。</span>
-    </div>
-
-    <div class="inline-form">
-      <el-input v-model="q" clearable placeholder="搜索用户名 / 显示名 / 邮箱" style="max-width: 260px" @keyup.enter="reloadFirst" @clear="reloadFirst" />
-      <el-select v-model="statusFilter" clearable placeholder="账号状态" style="width: 140px" @change="reloadFirst">
-        <el-option label="待审批" value="pending" />
-        <el-option label="已启用" value="enabled" />
-        <el-option label="已禁用" value="disabled" />
-      </el-select>
-      <el-select v-model="trustedFilter" clearable placeholder="可信状态" style="width: 140px" @change="reloadFirst">
-        <el-option label="可信用户" value="trusted" />
-        <el-option label="不可信用户" value="untrusted" />
-      </el-select>
-      <el-button @click="reloadFirst">搜索</el-button>
-      <el-button v-if="hasFilters" link type="primary" @click="clearFilters">清除筛选</el-button>
-      <span class="faint">共 {{ total }} 个用户</span>
     </div>
 
     <div v-if="error" class="error-alert" role="alert">
@@ -232,6 +233,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useMetaStore } from '@/stores/meta'
 import { absoluteTime } from '@/utils/time'
 import { passwordPolicyHint, validatePassword } from '@/utils/password'
+import AdminToolbar from '@/components/AdminToolbar.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import LoadingState from '@/components/LoadingState.vue'
 

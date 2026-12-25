@@ -1,30 +1,31 @@
 <template>
   <div>
-    <div class="admin-view-head actions-only">
-      <el-button v-if="canMutate" type="primary" @click="openCreate">新增凭据</el-button>
-    </div>
+    <AdminToolbar>
+      <template #filters>
+        <el-input v-model="keyword" clearable placeholder="搜索名称 / 地址 / 用户名" style="max-width: 220px" />
+        <el-select v-model="platformFilter" clearable placeholder="平台" style="width: 130px">
+          <el-option label="Gitea" value="gitea" />
+          <el-option label="Gogs" value="gogs" />
+          <el-option label="GitLab" value="gitlab" />
+          <el-option label="GitHub" value="github" />
+        </el-select>
+        <el-select v-model="statusFilter" clearable placeholder="状态" style="width: 120px">
+          <el-option label="启用" value="enabled" />
+          <el-option label="已禁用" value="disabled" />
+        </el-select>
+        <el-button v-if="hasFilters" link type="primary" @click="clearFilters">清除筛选</el-button>
+        <span class="faint">共 {{ filteredItems.length }} 条</span>
+      </template>
+      <template #actions>
+        <el-button v-if="canMutate" type="primary" @click="openCreate">新增凭据</el-button>
+      </template>
+    </AdminToolbar>
 
     <div v-if="blockedReason" class="warning-alert" role="status">
       <span>{{ blockedReason }}</span>
     </div>
     <div v-if="auditorScopeNote" class="warning-alert" role="status">
       <span>{{ auditorScopeNote }}</span>
-    </div>
-
-    <div class="inline-form">
-      <el-input v-model="keyword" clearable placeholder="搜索名称 / 地址 / 用户名" style="max-width: 220px" />
-      <el-select v-model="platformFilter" clearable placeholder="平台" style="width: 130px">
-        <el-option label="Gitea" value="gitea" />
-        <el-option label="Gogs" value="gogs" />
-        <el-option label="GitLab" value="gitlab" />
-        <el-option label="GitHub" value="github" />
-      </el-select>
-      <el-select v-model="statusFilter" clearable placeholder="状态" style="width: 120px">
-        <el-option label="启用" value="enabled" />
-        <el-option label="已禁用" value="disabled" />
-      </el-select>
-      <el-button v-if="hasFilters" link type="primary" @click="clearFilters">清除筛选</el-button>
-      <span class="faint">共 {{ filteredItems.length }} 条</span>
     </div>
 
     <div v-if="error" class="error-alert" role="alert">
@@ -134,6 +135,7 @@ import type { Credential } from '@/types'
 import type { Scope } from '@/api'
 import { adminToggleCredential, createCredential, deleteCredential, listCredentials, testCredential, updateCredential } from '@/api'
 import { errorMessage } from '@/api/client'
+import AdminToolbar from '@/components/AdminToolbar.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import LoadingState from '@/components/LoadingState.vue'
 import { useAuthStore } from '@/stores/auth'

@@ -1,32 +1,33 @@
 <template>
   <div>
-    <div class="admin-view-head actions-only">
-      <el-button :loading="exporting" @click="exportJson">导出当前筛选 (JSON)</el-button>
-    </div>
-
-    <div class="inline-form">
-      <el-select v-model="actionFilter" clearable filterable placeholder="操作类型" style="width: 220px" @change="reloadFirst">
-        <el-option v-for="a in actionOptions" :key="a.value" :label="a.label" :value="a.value" />
-      </el-select>
-      <el-input v-model="actorFilter" clearable placeholder="操作者（留空查看全部用户）" style="width: 210px" @keyup.enter="reloadFirst" @clear="reloadFirst" />
-      <el-select v-model="resultFilter" clearable placeholder="结果" style="width: 110px" @change="reloadFirst">
-        <el-option label="成功" value="success" />
-        <el-option label="失败" value="failure" />
-      </el-select>
-      <el-date-picker
-        v-model="timeRange"
-        type="datetimerange"
-        range-separator="至"
-        start-placeholder="开始时间"
-        end-placeholder="结束时间"
-        value-format="YYYY-MM-DDTHH:mm:ss"
-        style="width: 340px"
-        @change="reloadFirst"
-      />
-      <el-button @click="reloadFirst">查询</el-button>
-      <el-button v-if="hasFilters" link type="primary" @click="clearFilters">清除筛选</el-button>
-      <span class="faint">共 {{ total }} 条</span>
-    </div>
+    <AdminToolbar>
+      <template #filters>
+        <el-select v-model="actionFilter" clearable filterable placeholder="操作类型" style="width: 180px" @change="reloadFirst">
+          <el-option v-for="a in actionOptions" :key="a.value" :label="a.label" :value="a.value" />
+        </el-select>
+        <el-input v-model="actorFilter" clearable placeholder="操作者（留空查看全部用户）" style="width: 200px" @keyup.enter="reloadFirst" @clear="reloadFirst" />
+        <el-select v-model="resultFilter" clearable placeholder="结果" style="width: 100px" @change="reloadFirst">
+          <el-option label="成功" value="success" />
+          <el-option label="失败" value="failure" />
+        </el-select>
+        <el-date-picker
+          v-model="timeRange"
+          type="datetimerange"
+          range-separator="至"
+          start-placeholder="开始时间"
+          end-placeholder="结束时间"
+          value-format="YYYY-MM-DDTHH:mm:ss"
+          style="width: 300px"
+          @change="reloadFirst"
+        />
+        <el-button @click="reloadFirst">查询</el-button>
+        <el-button v-if="hasFilters" link type="primary" @click="clearFilters">清除筛选</el-button>
+        <span class="faint">共 {{ total }} 条</span>
+      </template>
+      <template #actions>
+        <el-button :loading="exporting" @click="exportJson">导出当前筛选 (JSON)</el-button>
+      </template>
+    </AdminToolbar>
 
     <div v-if="error" class="error-alert" role="alert">
       <span>加载失败：{{ error }}<template v-if="items.length > 0">（当前显示的是上次加载的数据）</template></span>
@@ -77,6 +78,7 @@ import type { AuditLog } from '@/types'
 import { adminExportAudit, adminListAudit } from '@/api'
 import { errorMessage } from '@/api/client'
 import { absoluteTime } from '@/utils/time'
+import AdminToolbar from '@/components/AdminToolbar.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import LoadingState from '@/components/LoadingState.vue'
 

@@ -1,33 +1,34 @@
 <template>
   <div>
-    <div class="admin-view-head actions-only">
-      <el-button v-if="canMutate" type="primary" @click="openCreate">新增仓库绑定</el-button>
-    </div>
+    <AdminToolbar>
+      <template #filters>
+        <el-input v-model="filterOwner" clearable placeholder="按 owner 筛选" style="width: 160px" @keyup.enter="applyFilters" @clear="applyFilters" />
+        <el-input v-model="filterRepo" clearable placeholder="按 repo 筛选" style="width: 160px" @keyup.enter="applyFilters" @clear="applyFilters" />
+        <el-select v-model="filterVisibility" clearable placeholder="可见性" style="width: 140px" @change="onFilterChange">
+          <el-option label="公开" value="public" />
+          <el-option label="登录可见" value="logged_in" />
+          <el-option label="指定用户" value="restricted" />
+          <el-option label="仅管理员" value="admin_only" />
+        </el-select>
+        <el-select v-model="filterStatus" clearable placeholder="状态" style="width: 130px" @change="onFilterChange">
+          <el-option label="启用" value="enabled" />
+          <el-option label="禁用" value="disabled" />
+          <el-option label="凭据禁用" value="credential_disabled" />
+        </el-select>
+        <el-button @click="applyFilters">筛选</el-button>
+        <el-button v-if="hasFilters" link type="primary" @click="clearFilters">清除筛选</el-button>
+        <span class="faint">共 {{ filteredItems.length }} 条</span>
+      </template>
+      <template #actions>
+        <el-button v-if="canMutate" type="primary" @click="openCreate">新增仓库绑定</el-button>
+      </template>
+    </AdminToolbar>
 
     <div v-if="blockedReason" class="warning-alert" role="status">
       <span>{{ blockedReason }}</span>
     </div>
     <div v-if="auditorScopeNote" class="warning-alert" role="status">
       <span>{{ auditorScopeNote }}</span>
-    </div>
-
-    <div class="inline-form">
-      <el-input v-model="filterOwner" clearable placeholder="按 owner 筛选" style="width: 160px" @keyup.enter="applyFilters" @clear="applyFilters" />
-      <el-input v-model="filterRepo" clearable placeholder="按 repo 筛选" style="width: 160px" @keyup.enter="applyFilters" @clear="applyFilters" />
-      <el-select v-model="filterVisibility" clearable placeholder="可见性" style="width: 140px" @change="onFilterChange">
-        <el-option label="公开" value="public" />
-        <el-option label="登录可见" value="logged_in" />
-        <el-option label="指定用户" value="restricted" />
-        <el-option label="仅管理员" value="admin_only" />
-      </el-select>
-      <el-select v-model="filterStatus" clearable placeholder="状态" style="width: 130px" @change="onFilterChange">
-        <el-option label="启用" value="enabled" />
-        <el-option label="禁用" value="disabled" />
-        <el-option label="凭据禁用" value="credential_disabled" />
-      </el-select>
-      <el-button @click="applyFilters">筛选</el-button>
-      <el-button v-if="hasFilters" link type="primary" @click="clearFilters">清除筛选</el-button>
-      <span class="faint">共 {{ filteredItems.length }} 条</span>
     </div>
 
     <div v-if="error" class="error-alert" role="alert">
@@ -482,6 +483,7 @@ import { errorMessage } from '@/api/client'
 import { publicProjectPath } from '@/utils/path'
 import { parseRepoUrl } from '@/utils/repoUrl'
 import { formatSize } from '@/utils/time'
+import AdminToolbar from '@/components/AdminToolbar.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import LoadingState from '@/components/LoadingState.vue'
 import VisibilityDialog from '@/components/VisibilityDialog.vue'
