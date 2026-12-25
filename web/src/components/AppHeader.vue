@@ -35,11 +35,18 @@
       <div class="header-right">
         <ThemeToggle />
         <OnboardingGuide scope="public" button-class="header-guide-btn" trigger-text="使用引导" />
-        <template v-if="auth.user">
-          <span class="header-user" :title="userTitle" :aria-label="`当前登录用户：${displayName}`">{{ displayName }}</span>
-          <a class="manage-link" href="/manage/profile">管理后台</a>
-          <button type="button" class="header-logout-btn" @click="logout">退出登录</button>
-        </template>
+        <el-dropdown v-if="auth.user" trigger="click" placement="bottom-end" @command="onUserCommand">
+          <button type="button" class="header-user-btn" :title="userTitle" :aria-label="`当前登录用户：${displayName}，打开账号菜单`">
+            <span class="header-user">{{ displayName }}</span>
+            <span class="header-user-caret" aria-hidden="true">▾</span>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="manage">管理后台</el-dropdown-item>
+              <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
         <a v-else class="manage-link" href="/manage/login">登录 / 注册</a>
       </div>
     </div>
@@ -64,6 +71,14 @@ const userTitle = computed(() => {
   const account = auth.user.username && auth.user.username !== name ? `（${auth.user.username}）` : ''
   return `当前登录用户：${name}${account}`
 })
+
+function onUserCommand(command: string) {
+  if (command === 'manage') {
+    window.location.href = '/manage/profile'
+  } else if (command === 'logout') {
+    void logout()
+  }
+}
 
 async function logout() {
   await auth.logout()
@@ -157,6 +172,25 @@ async function logout() {
   color: var(--primary);
   text-decoration: none;
 }
+.header-user-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.header-user-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
 .header-user {
   max-width: 150px;
   overflow: hidden;
@@ -164,9 +198,14 @@ async function logout() {
   white-space: nowrap;
   font-size: 13px;
   font-weight: 600;
-  color: var(--text);
+  color: inherit;
 }
-.header-logout-btn,
+.header-user-caret {
+  flex: none;
+  color: var(--text-faint);
+  font-size: 11px;
+  line-height: 1;
+}
 .nav-logout-btn {
   display: inline-flex;
   align-items: center;
@@ -182,7 +221,6 @@ async function logout() {
   cursor: pointer;
   white-space: nowrap;
 }
-.header-logout-btn:hover,
 .nav-logout-btn:hover {
   border-color: var(--danger);
   color: var(--danger);

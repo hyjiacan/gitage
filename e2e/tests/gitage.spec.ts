@@ -79,7 +79,9 @@ test('1. 公开站点：首页、项目列表、用户页与文档渲染', async
   await page.goto('/projects/teamcity/docs/master/')
   await expect(page.locator('.branch-ident')).toContainText('teamcity')
   await expect(page.locator('.branch-ident')).toContainText('master')
-  await expect(page.locator('.branch-meta')).toContainText('fix typo in guide')
+  await expect(page.locator('.file-ident')).toContainText('index.md')
+  await expect(page.locator('.file-ident')).toContainText('initial docs import')
+  await expect(page.locator('.file-ident .file-author')).toContainText('Alice Zhang')
   const md = page.locator('.markdown-body')
   await expect(md.locator('h1')).toHaveText('项目文档')
   await expect(md).toContainText('欢迎使用 Gitage 文档站点')
@@ -167,7 +169,7 @@ test('2. 目录浏览、文件元信息与预览分流', async ({ page }) => {
 
   // Office 文档 → kkFileView sandbox iframe（标准 Base64 + encodeURIComponent）
   await page.goto('/projects/teamcity/docs/master/spec.docx')
-  await expect(page.locator('h1.page-title')).toHaveText('spec.docx')
+  await expect(page.locator('.file-ident')).toContainText('spec.docx')
   const iframe = page.locator('iframe.kk-frame')
   await expect(iframe).toBeVisible()
   const src = await iframe.getAttribute('src')
@@ -336,8 +338,9 @@ test('3. 管理后台：登录、凭据、仓库 Hook、手动部署与发布验
   await expect(repoRow).toBeVisible()
   await expect(repoRow).toContainText('未注册')
 
-  // 手动部署
-  await repoRow.getByRole('button', { name: '手动部署' }).click()
+  // 手动部署（更多操作菜单）
+  await repoRow.getByRole('button', { name: /更多操作/ }).click()
+  await page.locator('.el-dropdown-menu__item', { hasText: '手动部署' }).click()
   await expect(page.getByText(/已创建手动部署任务/)).toBeVisible()
 
   // 我的部署任务：等待成功

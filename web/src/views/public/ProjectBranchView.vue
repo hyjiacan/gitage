@@ -29,10 +29,10 @@
     </div>
 
     <template v-if="overview && !notFound && !forbidden && !unauthorized">
-      <!-- Branch header (in file mode it also carries the current file's title and actions) -->
+      <!-- Branch header. In file mode, repo identity, file metadata and file actions share one row. -->
       <div ref="branchBarEl" class="branch-bar">
         <div class="branch-bar-inner">
-          <div class="branch-bar-row branch-context">
+          <div v-if="mode !== 'file'" class="branch-bar-row branch-context">
             <div class="branch-ident">
               <router-link class="repo-name" :to="publicUserPath(owner)" :title="owner">{{ owner }}</router-link>
               <span class="sep" aria-hidden="true">/</span>
@@ -55,20 +55,30 @@
             </div>
           </div>
 
-          <div v-if="mode === 'file'" class="branch-bar-row file-context">
+          <div v-else class="branch-bar-row file-context">
             <div class="file-ident">
-              <h1 class="page-title file-title" :title="file?.name || currentPath">{{ file?.name || currentPath }}</h1>
-              <div class="file-sub faint">
-                <span class="mono-text current-path-text" :title="currentPath">{{ currentPath }}</span>
+              <div class="branch-ident file-branch-ident">
+                <router-link class="repo-name" :to="publicUserPath(owner)" :title="owner">{{ owner }}</router-link>
+                <span class="sep" aria-hidden="true">/</span>
+                <span class="repo-name strong" :title="repo">{{ repo }}</span>
+                <span class="branch-tag mono-text" :title="overview.branch">{{ overview.branch }}</span>
+              </div>
+              <span class="file-divider" aria-hidden="true">/</span>
+              <div class="file-sub">
+                <span class="mono-text current-path-text file-path" :title="currentPath">{{ currentPath }}</span>
                 <template v-if="file?.meta?.date">
-                  <span aria-hidden="true">·</span>
+                  <span class="meta-sep" aria-hidden="true">·</span>
                   <RelativeTime :date="file.meta.date" />
                   <UpdateBadge :date="file.meta.date" />
-                  <span class="commit-inline" :title="file.meta.message">{{ file.meta.message }}</span>
+                  <span class="meta-sep" aria-hidden="true">·</span>
+                  <span class="file-author" :title="`更新用户：${file.meta.user || '未知作者'}`">{{ file.meta.user || '未知作者' }}</span>
+                  <span class="meta-sep" aria-hidden="true">·</span>
+                  <span class="commit-inline" :title="file.meta.message">{{ file.meta.message || '（无提交信息）' }}</span>
                 </template>
               </div>
             </div>
             <div class="file-actions">
+              <router-link class="el-button el-button--small file-branch-action" :to="publicProjectPath(owner, repo, branchKey) + '?view=dir'">目录浏览</router-link>
               <router-link v-if="!docLayout" class="el-button el-button--small" :to="parentDirLink">返回目录</router-link>
               <a v-if="currentEditUrl && !fileNotFound" class="el-button el-button--small" :href="currentEditUrl" target="_blank" rel="noopener noreferrer">在 Git 平台编辑</a>
               <a v-if="allowDownload && !fileNotFound" class="el-button el-button--small" :href="currentDownloadUrl">下载</a>
@@ -80,6 +90,16 @@
               >
                 {{ expanded ? '退出放大' : '放大' }}
               </el-button>
+              <el-dropdown class="file-branch-action" trigger="click" placement="bottom-end" @command="onFileMoreCommand">
+                <el-button size="small">更多 ▾</el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="recent">最近更新</el-dropdown-item>
+                    <el-dropdown-item v-if="manageableBinding" command="visibility">仓库设置</el-dropdown-item>
+                    <el-dropdown-item v-if="sourceUrl" command="source">源码仓库 ↗</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
             </div>
           </div>
         </div>
@@ -391,6 +411,7 @@ const docLayout = computed(() => {
 })
 
 const contentRoot = computed(() => overview.value?.pageConfig.contentRoot || '')
+const sourceUrl = computed(() => overview.value?.branchUrl || overview.value?.repoUrl || '')
 
 const latestCommit = computed(() => {
   const push = overview.value?.push
@@ -850,6 +871,12 @@ async function openRecent() {
   }
 }
 
+function onFileMoreCommand(command: string) {
+  if (command === 'recent') void openRecent()
+  else if (command === 'visibility') visibilityOpen.value = true
+  else if (command === 'source' && sourceUrl.value) window.open(sourceUrl.value, '_blank', 'noopener,noreferrer')
+}
+
 function openRecentItem(item: RecentItem) {
   recentDrawer.value = false
   router.push(publicProjectPath(owner.value, repo.value, branchKey.value, item.path))
@@ -954,7 +981,10 @@ watch(
   z-index: calc(var(--z-expanded, 100) + 1);
   box-shadow: 0 2px 10px rgba(24, 24, 27, 0.08);
 }
-.branch-page.is-doc-expanded .branch-context {
+.branch-page.is-doc-expanded .branch-context,
+.branch-page.is-doc-expanded .file-branch-ident,
+.branch-page.is-doc-expanded .file-divider,
+.branch-page.is-doc-expanded .file-branch-action {
   display: none;
 }
 .branch-bar-inner {
@@ -975,9 +1005,8 @@ watch(
   padding: 6px 24px;
 }
 .file-context {
-  padding: 10px 24px 12px;
-  gap: 8px 20px;
-  border-top: 1px solid var(--border);
+  padding: 8px 24px;
+  gap: 8px 16px;
 }
 .branch-ident {
   display: flex;
@@ -1058,26 +1087,29 @@ watch(
 }
 .file-ident {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  flex: 1 1 320px;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
   min-width: 0;
 }
-.file-title {
-  font-size: 20px;
-  line-height: 1.35;
-  margin: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.file-branch-ident {
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+}
+.file-divider {
+  flex: none;
+  color: var(--text-faint);
+  font-size: 14px;
 }
 .file-sub {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex: 1 1 auto;
   min-width: 0;
   font-size: 12px;
   line-height: 1.5;
+  color: var(--text-muted);
 }
 .file-sub > * {
   flex: none;
@@ -1089,9 +1121,21 @@ watch(
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.file-sub .file-path {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
 .file-sub .commit-inline {
   flex: 0 1 auto;
   min-width: 0;
+}
+.file-author {
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+.meta-sep {
+  color: var(--text-faint);
 }
 .current-path-text {
   max-width: 100%;
@@ -1538,14 +1582,23 @@ watch(
     max-width: 100%;
   }
   .file-context {
-    padding: 10px 16px;
+    padding: 8px 16px;
     gap: 8px 12px;
   }
   .file-ident {
     flex-basis: 100%;
+    flex-wrap: wrap;
   }
-  .file-title {
-    font-size: 18px;
+  .file-divider {
+    display: none;
+  }
+  .file-sub {
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .file-sub .commit-inline {
+    max-width: 100%;
   }
   .file-actions {
     width: 100%;

@@ -112,17 +112,7 @@
         <el-table-column label="操作" width="160" fixed="right">
           <template #default="{ row }">
             <div class="row-actions">
-              <el-button
-                v-if="canMutate"
-                size="small"
-                type="primary"
-                plain
-                :loading="deployingId === row.id"
-                :disabled="!!deployingId || !row.enabled || row.credentialEnabled === false"
-                @click="onDeploy(row)"
-              >
-                手动部署
-              </el-button>
+              <el-button size="small" type="primary" plain @click="openProjectPage(row)">打开站点</el-button>
               <el-dropdown trigger="click" @command="(cmd: string) => onRowCommand(cmd, row)">
                 <el-button size="small" :aria-label="`仓库 ${row.owner}/${row.repo} 的更多操作`">更多 ▾</el-button>
                 <template #dropdown>
@@ -132,7 +122,13 @@
                     </el-dropdown-item>
                     <el-dropdown-item v-if="row.webhookId && canMutate" command="delete-hook" :disabled="busyId === row.id">删除 Webhook</el-dropdown-item>
                     <el-dropdown-item command="config">查看配置</el-dropdown-item>
-                    <el-dropdown-item command="open">打开站点</el-dropdown-item>
+                    <el-dropdown-item
+                      v-if="canMutate"
+                      command="deploy"
+                      :disabled="!!deployingId || !row.enabled || row.credentialEnabled === false"
+                    >
+                      {{ deployingId === row.id ? '部署中…' : '手动部署' }}
+                    </el-dropdown-item>
                     <el-dropdown-item v-if="canManageVisibility(row)" command="visibility">可见性</el-dropdown-item>
                     <el-dropdown-item v-if="canMutate" command="edit" divided>编辑</el-dropdown-item>
                     <el-dropdown-item v-if="scope === 'admin' && auth.canWriteAdmin" command="transfer">转移归属</el-dropdown-item>
@@ -1261,7 +1257,7 @@ function onRowCommand(cmd: string, row: Binding) {
   if (cmd === 'hook') onRegisterHook(row)
   else if (cmd === 'delete-hook') onDeleteHook(row)
   else if (cmd === 'config') onViewConfig(row)
-  else if (cmd === 'open') openProjectPage(row)
+  else if (cmd === 'deploy') void onDeploy(row)
   else if (cmd === 'visibility') openVisibility(row)
   else if (cmd === 'edit') openEdit(row)
   else if (cmd === 'transfer') openTransfer(row)
