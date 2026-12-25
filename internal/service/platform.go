@@ -512,15 +512,29 @@ type BindingInput struct {
 	RegisterHook bool   `json:"registerHook"`
 	Visibility   string `json:"visibility"`
 	AutoDeploy   *bool  `json:"autoDeploy"`
+	// HookName optionally names the platform hook. It is trimmed; an empty
+	// value after trimming means "use the auto-generated default name".
+	HookName string `json:"hookName,omitempty"`
 }
 
 // BindingUpdateInput updates mutable binding fields.
+//
+// HookName uses three-state pointer semantics:
+//   - nil / omitted: leave the stored hook name unchanged;
+//   - non-nil and empty after trimming: clear the custom name, reverting to the
+//     auto-generated default name;
+//   - non-nil and non-empty after trimming: set the custom hook name.
+//
+// UpdateBinding only persists binding settings and never mutates the platform
+// hook. RegisterHook (or SyncAllHooks) pushes the current effective hook name
+// to the platform; callers must re-register the hook to sync a renamed hook.
 type BindingUpdateInput struct {
 	CredentialID string  `json:"credentialId"`
 	Branch       string  `json:"branch"`
 	Enabled      *bool   `json:"enabled"`
 	Visibility   *string `json:"visibility"`
 	AutoDeploy   *bool   `json:"autoDeploy"`
+	HookName     *string `json:"hookName,omitempty"`
 }
 
 func (s *PlatformService) canManageBinding(actor *model.User, b *model.RepositoryBinding) bool {
@@ -552,6 +566,10 @@ func (s *PlatformService) CreateBinding(actor *model.User, ip string, in Binding
 		in.Branch = "master"
 	}
 	if err := model.ValidateBranchName(in.Branch); err != nil {
+		return nil, "", err
+	}
+	hookName, err := model.ValidateHookName(in.HookName)
+	if err != nil {
 		return nil, "", err
 	}
 	if !s.Box.Enabled() {
@@ -596,6 +614,7 @@ func (s *PlatformService) CreateBinding(actor *model.User, ip string, in Binding
 		Branch:           in.Branch,
 		BranchKey:        model.EncodeBranchKey(in.Branch),
 		WebhookSecretEnc: secretEnc,
+		HookName:         hookName,
 		Enabled:          true,
 		Visibility:       visibility,
 		AutoDeploy:       autoDeploy,
@@ -659,7 +678,11 @@ func (s *PlatformService) ListBindings(actor *model.User, all bool, owner, repo 
 	return list, nil
 }
 
-// UpdateBinding updates branch/credential/enabled.
+// UpdateBinding updates branch/credential/enabled/visibility/auto-deploy and
+// the optional hook name. It only persists binding settings in the database and
+// never calls the platform API; changing the hook name (or the default name via
+// branch/owner/repo changes) does not rename an existing remote hook until
+// RegisterHook or SyncAllHooks runs.
 func (s *PlatformService) UpdateBinding(actor *model.User, ip, id string, in BindingUpdateInput) (*model.RepositoryBinding, error) {
 	b, err := s.GetBindingForActor(actor, id)
 	if err != nil {
@@ -678,6 +701,13 @@ func (s *PlatformService) UpdateBinding(actor *model.User, ip, id string, in Bin
 		}
 		b.Branch = in.Branch
 		b.BranchKey = model.EncodeBranchKey(in.Branch)
+	}
+	if in.HookName != nil {
+		hookName, err := model.ValidateHookName(*in.HookName)
+		if err != nil {
+			return nil, err
+		}
+		b.HookName = hookName
 	}
 	if in.Enabled != nil {
 		b.Enabled = *in.Enabled
@@ -701,7 +731,6 @@ func (s *PlatformService) UpdateBinding(actor *model.User, ip, id string, in Bin
 		return nil, err
 	}
 	writeAudit(s.Store, actor.ID, actor.Username, "repository.update", b.ID, "success", ip, "visibility="+b.Visibility)
-	s.scheduleAutoSyncBinding(b.ID, actor, ip)
 	return s.Store.GetBinding(id)
 }
 
@@ -759,6 +788,29 @@ func hookPublicURL(s *PlatformService, override string) string {
 	return strings.TrimRight(s.Cfg.PublicURL(), "/")
 }
 
+// hookAuditNameMaxRunes bounds hook names recorded in audit details.
+const hookAuditNameMaxRunes = 64
+
+// truncateHookAuditName shortens a hook name for audit details without
+// splitting UTF-8 runes.
+func truncateHookAuditName(name string) string {
+	runes := []rune(name)
+	if len(runes) <= hookAuditNameMaxRunes {
+		return name
+	}
+	return string(runes[:hookAuditNameMaxRunes]) + "…"
+}
+
+// hookRegisterAuditDetail formats the non-secret audit detail for hook.register
+// records. The hook name is truncated; the webhook secret is never included.
+func hookRegisterAuditDetail(hookID, hookName string) string {
+	detail := "name=" + truncateHookAuditName(hookName)
+	if hookID != "" {
+		detail = "hookId=" + hookID + " " + detail
+	}
+	return detail
+}
+
 // RegisterHook idempotently creates or updates the platform hook for a binding.
 // It returns the updated binding and the plaintext webhook secret (shown once).
 func (s *PlatformService) RegisterHook(actor *model.User, ip, id, publicURLOverride string) (*model.RepositoryBinding, string, error) {
@@ -790,6 +842,11 @@ func (s *PlatformService) registerHookCore(b *model.RepositoryBinding, actor *mo
 	if !b.Enabled {
 		return nil, "", model.ErrConflict("仓库绑定已禁用，无法注册 Hook")
 	}
+	// Always push the current effective hook name (custom name or auto default)
+	// so re-registering after a rename (or after clearing a custom name) updates
+	// the remote hook name even though matching/reuse is still URL-based.
+	hookName := model.EffectiveHookName(b.HookName, b.Owner, b.Repo, b.Branch)
+	auditDetail := hookRegisterAuditDetail("", hookName)
 	publicURL := hookPublicURL(s, publicURLOverride)
 	if publicURL == "" {
 		return nil, "", model.NewError(412, model.CodePreconditionFailed, "未配置 server.public_url，无法确定 Webhook 回调地址")
@@ -825,7 +882,7 @@ func (s *PlatformService) registerHookCore(b *model.RepositoryBinding, actor *mo
 	}
 	hooks, err := client.ListHooks(ctx, b.Owner, b.Repo)
 	if err != nil {
-		writeAudit(s.Store, actorID, actorName, "hook.register", b.ID, "failure", ip, "")
+		writeAudit(s.Store, actorID, actorName, "hook.register", b.ID, "failure", ip, auditDetail)
 		return nil, "", model.NewError(502, model.CodeInternal, "列出平台 Hook 失败: "+platform.RedactString(err.Error(), secret))
 	}
 	existingID := ""
@@ -838,14 +895,14 @@ func (s *PlatformService) registerHookCore(b *model.RepositoryBinding, actor *mo
 	}
 	hookID := existingID
 	if existingID != "" {
-		if err := client.UpdateHook(ctx, b.Owner, b.Repo, existingID, platformHookURL, secret, []string{"push", "create"}); err != nil {
-			writeAudit(s.Store, actorID, actorName, "hook.register", b.ID, "failure", ip, "")
+		if err := client.UpdateHook(ctx, b.Owner, b.Repo, existingID, platformHookURL, secret, hookName, []string{"push", "create"}); err != nil {
+			writeAudit(s.Store, actorID, actorName, "hook.register", b.ID, "failure", ip, auditDetail)
 			return nil, "", model.NewError(502, model.CodeInternal, "更新平台 Hook 失败: "+platform.RedactString(err.Error(), secret))
 		}
 	} else {
-		hookID, err = client.CreateHook(ctx, b.Owner, b.Repo, platformHookURL, secret, []string{"push", "create"})
+		hookID, err = client.CreateHook(ctx, b.Owner, b.Repo, platformHookURL, secret, hookName, []string{"push", "create"})
 		if err != nil {
-			writeAudit(s.Store, actorID, actorName, "hook.register", b.ID, "failure", ip, "")
+			writeAudit(s.Store, actorID, actorName, "hook.register", b.ID, "failure", ip, auditDetail)
 			return nil, "", model.NewError(502, model.CodeInternal, "创建平台 Hook 失败: "+platform.RedactString(err.Error(), secret))
 		}
 		if hookID == "" {
@@ -865,7 +922,7 @@ func (s *PlatformService) registerHookCore(b *model.RepositoryBinding, actor *mo
 	if err := s.Store.UpdateBinding(b); err != nil {
 		return nil, "", err
 	}
-	writeAudit(s.Store, actorID, actorName, "hook.register", b.ID, "success", ip, "hookId="+hookID)
+	writeAudit(s.Store, actorID, actorName, "hook.register", b.ID, "success", ip, hookRegisterAuditDetail(hookID, hookName))
 	updated, err := s.Store.GetBinding(b.ID)
 	if err != nil {
 		return nil, "", err

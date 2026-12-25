@@ -117,6 +117,7 @@ export interface BindingInput {
   registerHook?: boolean
   visibility?: Visibility
   autoDeploy?: boolean
+  hookName?: string
 }
 export const listBindings = (scope: Scope, params?: { owner?: string; repo?: string }) =>
   apiGet<{ items: Binding[]; total: number }>(`${scopeBase(scope)}/repositories`, params)
@@ -124,7 +125,7 @@ export const createBinding = (scope: Scope, data: BindingInput) => apiPost<Bindi
 export const updateBinding = (
   scope: Scope,
   id: string,
-  data: { credentialId?: string; branch?: string; enabled?: boolean; visibility?: Visibility; autoDeploy?: boolean },
+  data: { credentialId?: string; branch?: string; enabled?: boolean; visibility?: Visibility; autoDeploy?: boolean; hookName?: string },
 ) => apiPut<Binding>(`${scopeBase(scope)}/repositories/${encodeURIComponent(id)}`, data)
 export const getBindingVisibility = (scope: Scope, id: string) =>
   apiGet<BindingVisibility>(`${scopeBase(scope)}/repositories/${encodeURIComponent(id)}/visibility`)

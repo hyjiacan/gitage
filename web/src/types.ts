@@ -208,6 +208,8 @@ export interface Binding {
   branchKey: string
   hookUrl: string
   webhookId: string
+  hookName?: string
+  hookNameEffective?: string
   enabled: boolean
   visibility: Visibility
   autoDeploy: boolean

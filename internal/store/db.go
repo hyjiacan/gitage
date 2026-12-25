@@ -276,6 +276,11 @@ var migrations = [][]string{
 		 SET progress_stage = 'failed'
 		 WHERE status = 'failed' AND progress_stage <> 'failed'`,
 	},
+	// Version 7: optional custom platform hook name per repository binding.
+	// Empty value means the auto-generated default name.
+	{
+		`ALTER TABLE repository_binding ADD COLUMN hook_name TEXT NOT NULL DEFAULT ''`,
+	},
 }
 
 func (s *Store) migrate() error {

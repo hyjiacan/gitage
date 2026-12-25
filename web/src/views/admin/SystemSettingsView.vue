@@ -132,7 +132,7 @@
           </el-form-item>
           <el-form-item label="Webhook 自动维护">
             <el-switch v-model="form.hookAutoSync" />
-            <div class="faint field-hint">对应 hook.auto_sync：服务启动及凭据/绑定变更时幂等对齐平台 Webhook；失败仅记录日志/审计，不阻断主流程。</div>
+            <div class="faint field-hint">对应 hook.auto_sync：服务启动、凭据变更、新增绑定与手动注册时幂等对齐平台 Webhook；更新绑定仅写库，Hook 名称变更需重新注册同步；失败仅记录日志/审计，不阻断主流程。</div>
           </el-form-item>
           <el-form-item label="部署失败通知地址">
             <el-input v-model="form.notifyUrl" placeholder="https://hooks.example.com/deploy（留空不通知）" />

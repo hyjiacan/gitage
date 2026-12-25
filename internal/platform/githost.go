@@ -906,7 +906,7 @@ func (c *HostClient) ListBranches(ctx context.Context, owner, repo string) ([]Ho
 	return branches, truncated, nil
 }
 
-func (c *HostClient) hookBody(hookURL, secret string, events []string) map[string]any {
+func (c *HostClient) hookBody(hookURL, secret, hookName string, events []string) map[string]any {
 	if len(events) == 0 {
 		events = []string{"push", "create"}
 	}
@@ -934,6 +934,7 @@ func (c *HostClient) hookBody(hookURL, secret string, events []string) map[strin
 	default: // gitea, gogs
 		return map[string]any{
 			"type":   c.Platform,
+			"name":   hookName,
 			"active": true,
 			"events": events,
 			"config": map[string]any{
@@ -959,26 +960,28 @@ func parseHookID(data []byte) string {
 	return ""
 }
 
-// CreateHook creates a repository hook and returns its id.
-func (c *HostClient) CreateHook(ctx context.Context, owner, repo, hookURL, secret string, events []string) (string, error) {
-	data, _, err := c.do(ctx, http.MethodPost, hookPath(c, owner, repo, ""), c.hookBody(hookURL, secret, events))
+// CreateHook creates a repository hook and returns its id. hookName is sent as
+// the hook name for Gitea/Gogs and ignored by GitLab/GitHub (GitHub keeps the
+// fixed "web" name and GitLab has no name field).
+func (c *HostClient) CreateHook(ctx context.Context, owner, repo, hookURL, secret, hookName string, events []string) (string, error) {
+	data, _, err := c.do(ctx, http.MethodPost, hookPath(c, owner, repo, ""), c.hookBody(hookURL, secret, hookName, events))
 	if err != nil {
 		return "", err
 	}
 	return parseHookID(data), nil
 }
 
-// UpdateHook updates an existing hook.
-func (c *HostClient) UpdateHook(ctx context.Context, owner, repo, id, hookURL, secret string, events []string) error {
+// UpdateHook updates an existing hook. See CreateHook for hookName handling.
+func (c *HostClient) UpdateHook(ctx context.Context, owner, repo, id, hookURL, secret, hookName string, events []string) error {
 	method := http.MethodPatch
 	if c.Platform == model.PlatformGitLab {
 		method = http.MethodPut
 	}
-	_, status, err := c.do(ctx, method, hookPath(c, owner, repo, id), c.hookBody(hookURL, secret, events))
+	_, status, err := c.do(ctx, method, hookPath(c, owner, repo, id), c.hookBody(hookURL, secret, hookName, events))
 	if err != nil && c.Platform == model.PlatformGogs && (status == http.StatusNotFound || status == http.StatusMethodNotAllowed) {
 		// Older Gogs has no update endpoint: delete and recreate.
 		_ = c.DeleteHook(ctx, owner, repo, id)
-		_, err2 := c.CreateHook(ctx, owner, repo, hookURL, secret, events)
+		_, err2 := c.CreateHook(ctx, owner, repo, hookURL, secret, hookName, events)
 		return err2
 	}
 	return err

@@ -164,13 +164,13 @@ func (s *Store) CredentialSecret(id string) (secretEnc string, platform, baseURL
 
 // ---- Repository bindings ----
 
-const bindingCols = `b.id, b.credential_id, COALESCE(c.name,''), COALESCE(c.platform,''), b.owner, b.repo, b.branch, b.branch_key, b.webhook_secret_enc, b.hook_url, b.webhook_id, b.enabled, COALESCE(b.owner_user_id,''), b.visibility, b.auto_deploy, COALESCE(u.username,''), COALESCE(c.enabled, 0), b.created_at, b.updated_at`
+const bindingCols = `b.id, b.credential_id, COALESCE(c.name,''), COALESCE(c.platform,''), b.owner, b.repo, b.branch, b.branch_key, b.webhook_secret_enc, b.hook_url, b.hook_name, b.webhook_id, b.enabled, COALESCE(b.owner_user_id,''), b.visibility, b.auto_deploy, COALESCE(u.username,''), COALESCE(c.enabled, 0), b.created_at, b.updated_at`
 
 func scanBinding(scanner interface{ Scan(...any) error }) (*model.RepositoryBinding, error) {
 	var b model.RepositoryBinding
 	var enabled, autoDeploy, credEnabled int
 	var created, updated string
-	err := scanner.Scan(&b.ID, &b.CredentialID, &b.CredentialName, &b.Platform, &b.Owner, &b.Repo, &b.Branch, &b.BranchKey, &b.WebhookSecretEnc, &b.HookURL, &b.WebhookID, &enabled, &b.OwnerUserID, &b.Visibility, &autoDeploy, &b.OwnerUsername, &credEnabled, &created, &updated)
+	err := scanner.Scan(&b.ID, &b.CredentialID, &b.CredentialName, &b.Platform, &b.Owner, &b.Repo, &b.Branch, &b.BranchKey, &b.WebhookSecretEnc, &b.HookURL, &b.HookName, &b.WebhookID, &enabled, &b.OwnerUserID, &b.Visibility, &autoDeploy, &b.OwnerUsername, &credEnabled, &created, &updated)
 	if err != nil {
 		return nil, err
 	}
@@ -180,6 +180,7 @@ func scanBinding(scanner interface{ Scan(...any) error }) (*model.RepositoryBind
 	if !model.ValidVisibility(b.Visibility) {
 		b.Visibility = model.VisibilityPublic
 	}
+	b.HookNameEffective = model.EffectiveHookName(b.HookName, b.Owner, b.Repo, b.Branch)
 	b.CreatedAt = parseTimeStr(created)
 	b.UpdatedAt = parseTimeStr(updated)
 	return &b, nil
@@ -205,10 +206,13 @@ func (s *Store) CreateBinding(b *model.RepositoryBinding) error {
 	if b.Visibility == "" {
 		b.Visibility = model.VisibilityPublic
 	}
-	_, err := s.DB.Exec(`INSERT INTO repository_binding (id, credential_id, owner, repo, branch, branch_key, webhook_secret_enc, hook_url, webhook_id, enabled, owner_user_id, visibility, auto_deploy, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		b.ID, b.CredentialID, b.Owner, b.Repo, b.Branch, b.BranchKey, b.WebhookSecretEnc, b.HookURL, b.WebhookID, enabled, nullableString(b.OwnerUserID), b.Visibility, autoDeploy, timeStr(b.CreatedAt), timeStr(b.UpdatedAt))
+	_, err := s.DB.Exec(`INSERT INTO repository_binding (id, credential_id, owner, repo, branch, branch_key, webhook_secret_enc, hook_url, hook_name, webhook_id, enabled, owner_user_id, visibility, auto_deploy, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		b.ID, b.CredentialID, b.Owner, b.Repo, b.Branch, b.BranchKey, b.WebhookSecretEnc, b.HookURL, b.HookName, b.WebhookID, enabled, nullableString(b.OwnerUserID), b.Visibility, autoDeploy, timeStr(b.CreatedAt), timeStr(b.UpdatedAt))
 	if err != nil && isUniqueErr(err) {
 		return model.ErrConflict("该仓库分支已绑定")
+	}
+	if err == nil {
+		b.HookNameEffective = model.EffectiveHookName(b.HookName, b.Owner, b.Repo, b.Branch)
 	}
 	return err
 }
@@ -237,10 +241,13 @@ func (s *Store) UpdateBinding(b *model.RepositoryBinding) error {
 	if b.Visibility == "" {
 		b.Visibility = model.VisibilityPublic
 	}
-	_, err := s.DB.Exec(`UPDATE repository_binding SET credential_id=?, owner=?, repo=?, branch=?, branch_key=?, webhook_secret_enc=?, hook_url=?, webhook_id=?, enabled=?, visibility=?, auto_deploy=?, updated_at=? WHERE id=?`,
-		b.CredentialID, b.Owner, b.Repo, b.Branch, b.BranchKey, b.WebhookSecretEnc, b.HookURL, b.WebhookID, enabled, b.Visibility, autoDeploy, timeStr(b.UpdatedAt), b.ID)
+	_, err := s.DB.Exec(`UPDATE repository_binding SET credential_id=?, owner=?, repo=?, branch=?, branch_key=?, webhook_secret_enc=?, hook_url=?, hook_name=?, webhook_id=?, enabled=?, visibility=?, auto_deploy=?, updated_at=? WHERE id=?`,
+		b.CredentialID, b.Owner, b.Repo, b.Branch, b.BranchKey, b.WebhookSecretEnc, b.HookURL, b.HookName, b.WebhookID, enabled, b.Visibility, autoDeploy, timeStr(b.UpdatedAt), b.ID)
 	if err != nil && isUniqueErr(err) {
 		return model.ErrConflict("该仓库分支已绑定")
+	}
+	if err == nil {
+		b.HookNameEffective = model.EffectiveHookName(b.HookName, b.Owner, b.Repo, b.Branch)
 	}
 	return err
 }
