@@ -1,5 +1,5 @@
 <template>
-  <div class="branch-page">
+  <div class="branch-page" :class="{ 'is-doc-expanded': expanded && mode === 'file' }">
     <DeployBanner :status="deployStatus" />
 
     <div v-if="notFound || error || forbidden || unauthorized" class="page-container">
@@ -29,26 +29,58 @@
     </div>
 
     <template v-if="overview && !notFound && !forbidden && !unauthorized">
-      <!-- Branch header -->
+      <!-- Branch header (in file mode it also carries the current file's title and actions) -->
       <div ref="branchBarEl" class="branch-bar">
         <div class="branch-bar-inner">
-          <div class="branch-ident">
-            <router-link class="repo-name" :to="publicUserPath(owner)" :title="owner">{{ owner }}</router-link>
-            <span class="sep">/</span>
-            <span class="repo-name strong" :title="repo">{{ repo }}</span>
-            <span class="branch-tag mono-text" :title="overview.branch">{{ overview.branch }}</span>
-            <a v-if="overview.branchUrl || overview.repoUrl" class="external-link" :href="overview.branchUrl || overview.repoUrl" target="_blank" rel="noopener noreferrer">源码仓库 ↗</a>
+          <div class="branch-bar-row branch-context">
+            <div class="branch-ident">
+              <router-link class="repo-name" :to="publicUserPath(owner)" :title="owner">{{ owner }}</router-link>
+              <span class="sep" aria-hidden="true">/</span>
+              <span class="repo-name strong" :title="repo">{{ repo }}</span>
+              <span class="branch-tag mono-text" :title="overview.branch">{{ overview.branch }}</span>
+              <a v-if="overview.branchUrl || overview.repoUrl" class="external-link" :href="overview.branchUrl || overview.repoUrl" target="_blank" rel="noopener noreferrer">源码仓库 ↗</a>
+            </div>
+            <div class="branch-meta">
+              <span v-if="latestCommit" class="commit-info">
+                <span class="commit-msg" :title="latestCommit.message">{{ latestCommit.message }}</span>
+                <span class="faint commit-author" :title="latestCommit.author">· {{ latestCommit.author }}</span>
+              </span>
+              <RelativeTime :date="overview.updatedAt" />
+              <span class="branch-actions">
+                <router-link v-if="mode === 'explorer'" class="el-button el-button--small" :to="publicProjectPath(owner, repo, branchKey)">文档首页</router-link>
+                <router-link v-else class="el-button el-button--small" :to="publicProjectPath(owner, repo, branchKey) + '?view=dir'">目录浏览</router-link>
+                <el-button size="small" @click="openRecent">最近更新</el-button>
+                <el-button v-if="manageableBinding" size="small" @click="visibilityOpen = true">仓库设置</el-button>
+              </span>
+            </div>
           </div>
-          <div class="branch-meta">
-            <template v-if="latestCommit">
-              <span class="commit-msg" :title="latestCommit.message">{{ latestCommit.message }}</span>
-              <span class="faint commit-author" :title="latestCommit.author">· {{ latestCommit.author }} ·</span>
-            </template>
-            <RelativeTime :date="overview.updatedAt" />
-            <router-link v-if="mode === 'explorer'" class="el-button el-button--small" :to="publicProjectPath(owner, repo, branchKey)">文档首页</router-link>
-            <router-link v-else class="el-button el-button--small" :to="publicProjectPath(owner, repo, branchKey) + '?view=dir'">目录浏览</router-link>
-            <el-button size="small" @click="openRecent">最近更新</el-button>
-            <el-button v-if="manageableBinding" size="small" @click="visibilityOpen = true">仓库设置</el-button>
+
+          <div v-if="mode === 'file'" class="branch-bar-row file-context">
+            <div class="file-ident">
+              <h1 class="page-title file-title" :title="file?.name || currentPath">{{ file?.name || currentPath }}</h1>
+              <div class="file-sub faint">
+                <span class="mono-text current-path-text" :title="currentPath">{{ currentPath }}</span>
+                <template v-if="file?.meta?.date">
+                  <span aria-hidden="true">·</span>
+                  <RelativeTime :date="file.meta.date" />
+                  <UpdateBadge :date="file.meta.date" />
+                  <span class="commit-inline" :title="file.meta.message">{{ file.meta.message }}</span>
+                </template>
+              </div>
+            </div>
+            <div class="file-actions">
+              <router-link v-if="!docLayout" class="el-button el-button--small" :to="parentDirLink">返回目录</router-link>
+              <a v-if="currentEditUrl && !fileNotFound" class="el-button el-button--small" :href="currentEditUrl" target="_blank" rel="noopener noreferrer">在 Git 平台编辑</a>
+              <a v-if="allowDownload && !fileNotFound" class="el-button el-button--small" :href="currentDownloadUrl">下载</a>
+              <el-button
+                size="small"
+                :aria-pressed="expanded"
+                :aria-label="expanded ? '退出放大' : '放大'"
+                @click="toggleExpanded"
+              >
+                {{ expanded ? '退出放大' : '放大' }}
+              </el-button>
+            </div>
           </div>
         </div>
       </div>
@@ -87,33 +119,6 @@
         </div>
 
         <main ref="docMainEl" class="doc-main" :class="{ expanded }">
-          <div ref="docHeadEl" class="doc-file-head">
-            <div class="doc-file-title">
-              <h1 class="page-title" :title="file?.name || currentPath">{{ file?.name || currentPath }}</h1>
-              <div class="doc-file-sub faint">
-                <span class="mono-text current-path-text" :title="currentPath">{{ currentPath }}</span>
-                <template v-if="file?.meta?.date">
-                  <span>·</span>
-                  <RelativeTime :date="file.meta.date" />
-                  <UpdateBadge :date="file.meta.date" />
-                  <span class="commit-inline" :title="file.meta.message">{{ file.meta.message }}</span>
-                </template>
-              </div>
-            </div>
-            <div class="doc-file-actions">
-              <router-link v-if="!docLayout" class="el-button el-button--small" :to="parentDirLink">返回目录</router-link>
-              <a v-if="currentEditUrl && !fileNotFound" class="el-button el-button--small" :href="currentEditUrl" target="_blank" rel="noopener noreferrer">在 Git 平台编辑</a>
-              <a v-if="allowDownload && !fileNotFound" class="el-button el-button--small" :href="currentDownloadUrl">下载</a>
-              <el-button
-                size="small"
-                :aria-pressed="expanded"
-                :aria-label="expanded ? '退出放大' : '放大'"
-                @click="toggleExpanded"
-              >
-                {{ expanded ? '退出放大' : '放大' }}
-              </el-button>
-            </div>
-          </div>
           <details v-if="toc.length > 0" ref="tocDetailsEl" class="toc-mobile">
             <summary>本页目录（{{ toc.length }}）</summary>
             <ul class="toc-list">
@@ -333,7 +338,6 @@ const metaLoadFailed = ref(false)
 
 const branchBarEl = ref<HTMLElement | null>(null)
 const docMainEl = ref<HTMLElement | null>(null)
-const docHeadEl = ref<HTMLElement | null>(null)
 const catalogEl = ref<HTMLElement | null>(null)
 const catalogCloseEl = ref<HTMLButtonElement | null>(null)
 const catalogToggleEl = ref<any>(null)
@@ -580,7 +584,6 @@ async function loadFile(rel: string) {
     // Every preview type keeps the catalog sidebar so users can browse files.
     await loadCatalog()
     nextTick(() => {
-      measureOffsets()
       scrollToInitialHash()
     })
   } catch (e) {
@@ -600,6 +603,8 @@ async function loadFile(rel: string) {
       return
     }
     fileError.value = errorMessage(e)
+  } finally {
+    nextTick(() => measureOffsets())
   }
 }
 
@@ -627,7 +632,6 @@ async function loadExplorer(dir: string, allowNotFound: boolean) {
   try {
     const res = await getTree(owner.value, repo.value, branchKey.value, dir)
     treeItems.value = res.items
-    nextTick(() => measureOffsets())
     // Auto-load metadata for visible rows in batches.
     onMetaNeeded(res.items.filter((i) => i.type === 'file' && !i.meta?.date).map((i) => i.path))
   } catch (e) {
@@ -650,6 +654,7 @@ async function loadExplorer(dir: string, allowNotFound: boolean) {
     treeError.value = errorMessage(e)
   } finally {
     treeLoading.value = false
+    nextTick(() => measureOffsets())
   }
 }
 
@@ -781,8 +786,6 @@ function measureOffsets() {
   const root = document.documentElement
   const barH = branchBarEl.value?.offsetHeight
   if (barH && barH > 0) root.style.setProperty('--branch-bar-height', `${barH}px`)
-  const headH = docHeadEl.value?.offsetHeight
-  if (headH && headH > 0) root.style.setProperty('--expanded-head-height', `${headH}px`)
 }
 
 function onResize() {
@@ -914,7 +917,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', onResize)
   document.body.style.overflow = ''
   document.documentElement.style.removeProperty('--branch-bar-height')
-  document.documentElement.style.removeProperty('--expanded-head-height')
 })
 
 watch([expanded, catalogOpen], ([exp, cat]) => {
@@ -942,15 +944,40 @@ watch(
   top: var(--header-height, 52px);
   z-index: 20;
 }
+/* Expanded doc reading: keep the bar above the fullscreen overlay and hide
+   the repository row so only the document context stays on screen. */
+.branch-page.is-doc-expanded .branch-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: calc(var(--z-expanded, 100) + 1);
+  box-shadow: 0 2px 10px rgba(24, 24, 27, 0.08);
+}
+.branch-page.is-doc-expanded .branch-context {
+  display: none;
+}
 .branch-bar-inner {
   width: 100%;
   margin: 0;
-  padding: 8px 24px;
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+}
+.branch-bar-row {
+  display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 6px 16px;
+  min-width: 0;
+}
+.branch-context {
+  padding: 6px 24px;
+}
+.file-context {
+  padding: 10px 24px 12px;
+  gap: 8px 20px;
+  border-top: 1px solid var(--border);
 }
 .branch-ident {
   display: flex;
@@ -989,30 +1016,93 @@ watch(
 .external-link {
   font-size: 12px;
   margin-left: 4px;
+  white-space: nowrap;
 }
 .branch-meta {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
   flex-wrap: wrap;
+  flex: 0 1 auto;
+  min-width: 0;
   font-size: 12px;
 }
+.commit-info {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  max-width: min(420px, 42vw);
+}
 .commit-msg {
-  max-width: min(320px, 60vw);
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-muted);
 }
 .commit-author {
-  max-width: min(180px, 40vw);
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.branch-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.file-ident {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.file-title {
+  font-size: 20px;
+  line-height: 1.35;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.file-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.file-sub > * {
+  flex: none;
+}
+.file-sub .current-path-text {
+  flex: 0 2 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-sub .commit-inline {
+  flex: 0 1 auto;
+  min-width: 0;
+}
 .current-path-text {
   max-width: 100%;
-  overflow-wrap: anywhere;
+}
+.file-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex: none;
+  flex-wrap: wrap;
 }
 .page-container > .info-banner {
   margin-top: 12px;
@@ -1101,12 +1191,12 @@ watch(
 }
 .doc-main.expanded {
   position: fixed;
-  inset: 0;
+  inset: var(--branch-bar-height, 64px) 0 0 0;
   z-index: var(--z-expanded, 100);
   overflow: auto;
   background: var(--surface);
   max-width: none;
-  padding: 0 24px 28px;
+  padding: 16px 24px 28px;
 }
 .doc-main.expanded :deep(.markdown-body h1),
 .doc-main.expanded :deep(.markdown-body h2),
@@ -1114,16 +1204,7 @@ watch(
 .doc-main.expanded :deep(.markdown-body h4),
 .doc-main.expanded :deep(.markdown-body h5),
 .doc-main.expanded :deep(.markdown-body h6) {
-  scroll-margin-top: calc(var(--expanded-head-height, 76px) + 16px);
-}
-.doc-main.expanded .doc-file-head {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--surface);
-  padding: 14px 0 12px;
-  margin-bottom: 18px;
-  border-bottom: 1px solid var(--border);
+  scroll-margin-top: 16px;
 }
 .doc-main.expanded :deep(.markdown-body) {
   max-width: none;
@@ -1146,40 +1227,12 @@ watch(
   max-width: 100%;
   height: auto;
 }
-.doc-file-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-  margin-bottom: 16px;
-  flex-wrap: wrap;
-}
-.doc-file-title {
-  min-width: 0;
-}
-.doc-file-title .page-title {
-  font-size: 22px;
-  margin-bottom: 4px;
-  overflow-wrap: anywhere;
-}
-.doc-file-sub {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  font-size: 12px;
-}
 .commit-inline {
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: min(420px, 70vw);
-}
-.doc-file-actions {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
 }
 .toc-pane {
   position: sticky;
@@ -1418,10 +1471,7 @@ watch(
     gap: 12px;
   }
   .doc-main.expanded {
-    padding: 0 14px 20px;
-  }
-  .doc-main.expanded .doc-file-head {
-    padding: 12px 0 10px;
+    padding: 14px 14px 20px;
   }
   .explorer-page.is-expanded {
     padding: 14px;
@@ -1477,11 +1527,29 @@ watch(
   .toc-mobile .toc-list a {
     padding: 8px 0;
   }
-  .branch-bar-inner {
+  .branch-context {
     padding: 8px 16px;
   }
-  .commit-msg {
-    max-width: 180px;
+  .branch-meta {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .commit-info {
+    max-width: 100%;
+  }
+  .file-context {
+    padding: 10px 16px;
+    gap: 8px 12px;
+  }
+  .file-ident {
+    flex-basis: 100%;
+  }
+  .file-title {
+    font-size: 18px;
+  }
+  .file-actions {
+    width: 100%;
+    justify-content: flex-start;
   }
 }
 </style>

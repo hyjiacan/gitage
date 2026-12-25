@@ -82,7 +82,6 @@
   /* Header offsets used by sticky panes and heading anchors */
   --header-height: 52px;
   --branch-bar-height: 52px;
-  --expanded-head-height: 76px;
 
   /* Code highlighting tokens */
   --hljs-text: #24292e;
