@@ -37,10 +37,10 @@ Gitage 是基于 Git 的内网静态站点与文档站点服务：通过 Webhook
 
 ```text
 .
-├── cmd/gitage/              # 入口：serve / init-admin / migrate / version / __askpass
+├── cmd/gitage/              # 入口：默认启动服务（无 serve 子命令）/ init-admin / migrate / version / __askpass
 ├── internal/
 │   ├── handler/             # Gin 路由、中间件（CSRF/鉴权/日志）、/raw、/hook/、REST API、SPA fallback
-│   ├── service/             # auth、platform、webhook、deploy、content、preview、admin
+│   ├── service/             # auth（含外部登录）、platform、webhook、deploy、content、admin、maintenance、notify、logging
 │   ├── store/               # SQLite 迁移与仓储、带 generation 的 LRU 缓存
 │   ├── platform/            # config、日志、加密信封、文件系统安全、编码、git CLI、平台 API 客户端
 │   └── model/               # 实体、DTO、错误码、branchKey（仅依赖标准库）
@@ -49,6 +49,8 @@ Gitage 是基于 Git 的内网静态站点与文档站点服务：通过 Webhook
 │   ├── src/views/public|admin, components, api, router, stores, utils, styles
 │   ├── dist/                # 前端构建产物（go:embed 嵌入；可用 yarn build 重新生成）
 │   └── embed.go             # //go:embed all:dist
+├── build.sh / build.ps1     # 构建脚本：前端构建 + Windows/Linux 交叉编译到 dist/（支持 VERSION、SKIP_WEB）
+├── dist/                    # 构建脚本产物（git 忽略）
 ├── config.example.yaml
 ├── Dockerfile / docker-compose.yml
 └── _bmad-output/            # BMAD 各阶段产物、评审记录、测试方案与结果
@@ -58,7 +60,7 @@ Gitage 是基于 Git 的内网静态站点与文档站点服务：通过 Webhook
 
 ### 前置要求
 
-- Go 1.24+（本地验证 1.26.3）
+- Go 1.26+（`go.mod` 要求 1.26.0；本地验证 1.26.3）
 - Node.js 22+、yarn 1.22+
 - 系统 `git`（运行时依赖，>=2.30）
 
@@ -81,7 +83,22 @@ go build -o gitage ./cmd/gitage
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o gitage-linux ./cmd/gitage
 ```
 
-### 3. 准备配置文件并启动
+> 手工 `go build` 未注入版本号，`gitage version` 输出 `gitage dev`。
+
+### 3. 构建脚本与版本注入
+
+仓库提供 `build.sh`（POSIX sh）与 `build.ps1`（PowerShell），一次完成前端构建与后端交叉编译：
+
+```bash
+./build.sh
+# 或 Windows: .\build.ps1
+```
+
+- 前端：调用 `pnpm run build` 生成 `web/dist/`；设置 `SKIP_WEB=1` 可跳过前端构建、复用现有 `web/dist/`。
+- 目标平台：`windows/amd64` 与 `linux/amd64`，产物输出到 `dist/gitage-windows-amd64.exe`、`dist/gitage-linux-amd64`（`dist/` 已被 git 忽略）。
+- 版本注入：默认取当天日期 `yy.MM.DD`（如 `26.12.26`），可用环境变量 `VERSION` 覆盖；通过 `-ldflags "-X main.Version=$VERSION"` 注入 `cmd/gitage` 的 `main.Version`，`gitage version` 输出 `gitage <version>`。
+
+### 4. 准备配置文件并启动
 
 ```bash
 cp config.example.yaml config.yaml
@@ -89,6 +106,8 @@ cp config.example.yaml config.yaml
 ./gitage --config config.yaml
 # 可选参数: --host / --port
 ```
+
+> 服务子命令即默认行为，请直接运行 `gitage [--config ...]`；没有 `serve` 子命令（传入 `serve` 会被当作非 flag 参数，导致其后的 `--config` 等参数被忽略）。
 
 访问：
 
@@ -99,7 +118,7 @@ cp config.example.yaml config.yaml
 
 > 配置只来自 `config.yaml`，不再通过环境变量覆盖；运行期配置可在管理后台「系统设置」修改并持久化到 SQLite。
 
-> **Webhook 验签开关（应急）**：`hook.verify_signature`（默认 `true`，运行期键同名）控制是否校验 Webhook 签名。仅在应急排障（例如 Webhook Secret 不一致导致 `reason=bad_signature`）时通过 `config.yaml` 或 `PATCH /api/v1/admin/config`（`{"hook.verify_signature": false}`）显式关闭；关闭后所有合法仓库的 Webhook 将跳过签名校验放行，每次放行记录 `event=webhook.signature_skipped` WARN 日志（含 platform/repo/eventName/deliveryId/requestId），存在被伪造请求触发部署的风险，排障完成后请立即恢复为 `true`。
+> **Webhook 验签开关（应急）**：`hook.verify_signature`（默认 `true`，运行期键同名）控制是否校验 Webhook 签名。仅在应急排障（例如 Webhook Secret 不一致导致 `reason=bad_signature`）时通过 `config.yaml` 或 `PATCH /api/v1/admin/config`（`{"hook.verify_signature": false}`）显式关闭；关闭后所有合法仓库的 Webhook 将跳过签名校验放行，每次放行记录 `event=webhook.signature_skipped` WARN 日志（含 platform/repo/eventName/deliveryId/requestId），存在被伪造请求触发部署的风险，排障完成后请立即恢复为 `true`。关闭后仍需存在该 `owner/repo` 的仓库绑定且绑定凭据的平台与请求平台匹配，未知仓库（无绑定）仍返回 401（`reason=unknown_repo`）；服务启动时若该开关为 `false`，会额外记录一次 `event=webhook.signature_verification_disabled` WARN 启动告警。
 
 ### 仓库分支内容配置（`gitage.config.*`）
 
@@ -196,7 +215,7 @@ go test ./... -count=1
 # 前端类型检查与构建
 cd web && yarn type-check && yarn build
 
-# E2E（Playwright，使用系统已安装的 Chrome/Edge）
+# E2E（Playwright，使用系统已安装的 Chrome：channel: 'chrome'，无 Edge 回退）
 cd e2e && yarn install && yarn test
 ```
 
@@ -204,10 +223,10 @@ cd e2e && yarn install && yarn test
 
 ## API 摘要
 
-- 公开只读：`GET /api/v1/meta`、`/api/v1/projects`、`/api/v1/users/:user/projects`、`/api/v1/projects/:user/:project/:branchKey`（概览）、`/tree`、`/catalog`、`/file`、`/file-meta`、`/deploy-status`、`/recent-updates`
-- 认证：`GET /api/v1/auth/providers`、`POST /auth/login`、`POST /auth/logout`、`GET /auth/me`、`/auth/login/:provider`、`/auth/callback/:provider`
-- 我的管理（需登录）：`/api/v1/me/profile`、`/me/password`、`/me/sessions`、`/me/credentials`、`/me/repositories`（含 `/hook`、`/deploy`、`/config`）、`/me/deploy-tasks`
-- 系统管理（需 admin）：`/api/v1/admin/users`、`/admin/credentials`、`/admin/repositories`、`/admin/deploy-tasks`、`/admin/config`、`/admin/audit-logs`、`/admin/health`、`/admin/cache/rebuild`
+- 公开只读：`GET /api/v1/meta`、`/api/v1/projects`、`/api/v1/users/:user/projects`、`/api/v1/projects/:user/:project/:branchKey`（概览）、`/tree`、`/catalog`、`/file`、`/file-meta`、`/deploy-status`、`/recent-updates`、`/search`；登录用户另可调用 `GET /api/v1/users/search?q=`（授权选择器用户搜索）
+- 认证与初始化：`GET /api/v1/auth/providers`、`GET /api/v1/setup/status`、`POST /api/v1/setup/init`（仅首次初始化可用）、`POST /api/v1/auth/register`、`POST /auth/login`、`POST /auth/logout`、`GET /auth/me`、`/auth/login/:provider`（GET/POST）、`/auth/callback/:provider`
+- 我的管理（需登录）：`/api/v1/me/profile`（GET/PATCH）、`/me/password`（PUT）、`/me/sessions`（含 `DELETE /me/sessions/:id`）、`DELETE /me/identities/:id`、`/me/credentials`（含 `/:id/test`、`/:id/repos`、`/:id/branches`）、`/me/repositories`（含 `/:id/hook`、`/:id/deploy`、`/:id/config`、`/:id/visibility` GET/PUT）、`/me/deploy-tasks`（含 `POST /me/deploy-tasks/:id/retry`）
+- 系统管理（需 admin）：`/api/v1/admin/users`（含 `/:id/approve`、`/:id/sessions`、`/:id/reset-password`、`/:id/toggle`）、`/admin/sessions`（GET/DELETE `/admin/sessions/:id`）、`/admin/credentials`（含 `/:id/toggle`）、`/admin/repositories`（含 `/:id/transfer`）、`/admin/deploy-tasks`、`/admin/config`、`/admin/audit-logs`（含 `/export`）、`/admin/health`、`/admin/logs/tail`、`/admin/cache/rebuild`
 - 兼容端点：`POST /hook/`、`GET|HEAD /raw/:user/:project/:branchKey/*`（`?download` 需开启 `content.allow_download`，否则 403；`Range`、`ETag`、目录 302）
 - 配置项说明见 `config.example.yaml`；运行期配置项（设置键与默认值）可在管理后台「系统设置」或 `GET/PATCH /api/v1/admin/config` 查看与修改
 
@@ -216,7 +235,7 @@ cd e2e && yarn install && yarn test
 - 创建绑定（`POST /api/v1/me/repositories`、`POST /api/v1/admin/repositories`）可选传 `hookName`；trim 后为空视为未指定，使用自动默认名。
 - 更新绑定（`PUT .../repositories/:id`）的 `hookName` 为三态语义：**缺省/不传 = 不改**；**trim 后为空字符串 = 清除自定义名称、恢复自动默认名**；**非空 = 设置为指定名称**。`trim` 前含换行/制表符等控制字符、或 trim 后超过 100 个 rune 时返回 400 校验错误。
 - 自动默认名公式：`gitage-<owner>/<repo>-<branch>`，保留 ASCII 字母数字及 `/`、`.`、`-`、`_`，其余字符替换为 `-`（纯 ASCII、稳定可复现）。有效名称超过 100 rune 时取前 91 个 rune + `-` + 完整名称 SHA-256 的前 8 位小写十六进制。
-- 绑定响应与列表返回 `hookName`（原值，空表示自动）和只读字段 `hookNameEffective`（后端算好的有效名称）。
+- 绑定响应与列表返回 `hookName`（原值；未设置时该字段在 JSON 中省略——即不返回空串，表示使用自动默认名）和只读字段 `hookNameEffective`（后端算好的有效名称）。
 - 保存绑定（`UpdateBinding`）只写数据库、不修改平台远端；Hook 注册/更新时始终把当前有效名称写入 Gitea/Gogs 的 `name` 字段（GitLab 无 name 字段、GitHub 固定 `web` 不变），Hook 复用仍按 URL 归一化匹配而非名称。已注册过 Webhook 的绑定修改名称后，需重新注册 Hook（管理界面会提示）以同步远端名称。
 
 ### 路径参数编码约定

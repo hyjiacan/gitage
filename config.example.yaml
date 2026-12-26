@@ -138,6 +138,8 @@ hook:
   # 是否校验 Webhook 签名（默认 true；运行期可改：hook.verify_signature）。
   # 仅在应急排障（如 Secret 不一致）时显式设为 false 跳过验签：关闭后任何来源都可伪造 Webhook 触发部署，
   # 每次放行都会记录 WARN 日志（webhook.signature_skipped），排障完成后请尽快恢复为 true。
+  # 关闭后仍需存在该 owner/repo 绑定且凭据平台匹配，未知仓库仍返回 401；启动时该开关为 false 会记录
+  # WARN 启动告警（webhook.signature_verification_disabled）。
   verify_signature: true
 
 notify:

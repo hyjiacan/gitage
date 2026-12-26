@@ -17,7 +17,7 @@ See `README.md` for the full feature list, configuration, API summary, and migra
 
 ### Backend (`cmd/gitage/`, `internal/`)
 
-- `cmd/gitage/`: CLI entry points — `serve` (default), `init-admin`, `migrate`, `version`, `__askpass` (git askpass helper)
+- `cmd/gitage/`: CLI entry points — default `gitage [--config config.yaml]` starts the server (there is no `serve` subcommand; passing `serve` makes `flag.Parse` stop at the first non-flag arg and silently ignore later flags such as `--config`), `init-admin`, `migrate`, `version`, `__askpass` (git askpass helper)
 - `internal/handler/`: Gin router, middleware (CSRF, auth, request log), raw file serving, webhooks, REST API handlers, SPA fallback
 - `internal/service/`: domain services — auth & external providers, platform credentials/bindings/hooks, webhook verification & normalization, deploy queue/publish pipeline, content indexing/serving, admin/user/config management
 - `internal/store/`: SQLite schema migrations, repositories, generation-based LRU cache
@@ -36,7 +36,7 @@ See `README.md` for the full feature list, configuration, API summary, and migra
 
 ## Key Conventions
 
-- URL compatibility: `/projects/:user/:project/:branchKey/...` pages, `/raw/:user/:project/:branchKey/*`, `POST /hook/`; new APIs under `/api/v1`. `branchKey` encodes `/` as `~` (literal `~` is not allowed in branch names).
+- URL compatibility: `/projects/:user/:project/:branchKey/...` pages, `/raw/:user/:project/:branchKey/*`, `POST /hook/`; new APIs under `/api/v1`. `owner`/`repo`/`branchKey` path segments use RFC 3986 percent-encoding (UTF-8, uppercase hex) as the canonical form: `branchKey` is the encoded branch name (`feature/x` → `feature%2Fx`), GitLab subgroup owner is a single encoded segment (`group/sub` → `group%2Fsub`); decoded once server-side, frontend must not double-encode. Literal `~` and `%` are not allowed in branch names (`internal/model/branch.go`).
 - State-changing `/api/*` requests require `X-Requested-With: XMLHttpRequest` plus a valid `Origin`/`Referer`.
 - Credentials and webhook secrets are encrypted with AES-256-GCM (`v1:<key_id>:<nonce>:<ciphertext>` with AAD) and never logged or placed in argv/URLs; git auth is injected through `GIT_ASKPASS` env vars.
 - Content access always goes through `platform.SafeJoin` / `ValidateContentRelPath`; branch content config `path`/`index` are branch-relative and validated.
@@ -52,6 +52,11 @@ go test ./... -count=1
 go run ./cmd/gitage --config config.yaml
 go build -o gitage ./cmd/gitage
 
+# Build scripts: frontend build + cross-compile windows/amd64 and linux/amd64 into dist/
+# VERSION defaults to yy.MM.DD and is injected via -ldflags "-X main.Version=$VERSION"; SKIP_WEB=1 skips the frontend build
+./build.sh          # or .\build.ps1 on Windows
+./dist/gitage-windows-amd64.exe version   # prints "gitage <version>" (manual go build prints "gitage dev")
+
 # Frontend (use yarn, never npm)
 cd web
 yarn install
@@ -59,7 +64,7 @@ yarn type-check
 yarn build
 yarn dev    # only one dev server at a time; proxies /api /raw /hook /healthz to 127.0.0.1:1997
 
-# E2E (Playwright, uses system Chrome/Edge)
+# E2E (Playwright, uses system Chrome via channel: 'chrome'; no Edge fallback)
 cd e2e && yarn install && yarn test
 ```
 
