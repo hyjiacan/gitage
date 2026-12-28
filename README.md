@@ -2,7 +2,7 @@
 
 Gitage 是基于 Git 的内网静态站点与文档站点服务：通过 Webhook 自动检出仓库并部署静态内容，提供文档阅读、目录浏览、文件预览、Git 平台凭据/仓库绑定/Webhook 管理与部署任务观测。
 
-本分支（`rewrite-go-vue`）为完整重写实现：
+本仓库为完整重写实现（原 `rewrite-go-vue` 分支，当前分支 `master`）：
 
 - 后端：Go + Gin + SQLite（`modernc.org/sqlite`，纯 Go 单文件），系统 `git` CLI 执行部署
 - 前端：Vue 3 + Vite + TypeScript + Pinia + Vue Router + Element Plus，Vite 多页应用（`index.html` 公开入口 + `admin.html` 管理入口），构建产物经 `web/embed.go` 嵌入二进制
@@ -47,7 +47,7 @@ Gitage 是基于 Git 的内网静态站点与文档站点服务：通过 Webhook
 ├── web/                     # Vue 3 + Vite 前端（index.html / admin.html 两入口）
 │   ├── src/entries/         # public.ts、admin.ts
 │   ├── src/views/public|admin, components, api, router, stores, utils, styles
-│   ├── dist/                # 前端构建产物（go:embed 嵌入；可用 yarn build 重新生成）
+│   ├── dist/                # 前端构建产物（go:embed 嵌入；可用 pnpm build 重新生成）
 │   └── embed.go             # //go:embed all:dist
 ├── build.sh / build.ps1     # 构建脚本：前端构建 + Windows/Linux 交叉编译到 dist/（支持 VERSION、SKIP_WEB）
 ├── dist/                    # 构建脚本产物（git 忽略）
@@ -61,16 +61,16 @@ Gitage 是基于 Git 的内网静态站点与文档站点服务：通过 Webhook
 ### 前置要求
 
 - Go 1.26+（`go.mod` 要求 1.26.0；本地验证 1.26.3）
-- Node.js 22+、yarn 1.22+
+- Node.js 22+、pnpm（锁文件 `web/pnpm-lock.yaml`、`e2e/pnpm-lock.yaml`，lockfileVersion 9.0；`web/`、`e2e/` 同时仍保留历史 `yarn.lock`，Dockerfile 的前端构建阶段目前仍使用 yarn）
 - 系统 `git`（运行时依赖，>=2.30）
 
 ### 1. 构建前端
 
 ```bash
 cd web
-yarn install
-yarn type-check
-yarn build
+pnpm install
+pnpm type-check
+pnpm build
 ```
 
 产物输出到 `web/dist/`（已随仓库提供构建结果，可跳过此步直接构建 Go）。
@@ -116,9 +116,9 @@ cp config.example.yaml config.yaml
 
 健康检查：`GET /healthz`。
 
-> 配置只来自 `config.yaml`，不再通过环境变量覆盖；运行期配置可在管理后台「系统设置」修改并持久化到 SQLite。
+> 配置只来自 `config.yaml`，不再通过环境变量覆盖；运行期配置可在管理后台「系统设置」修改并持久化到 SQLite（`hook.verify_signature` 例外：系统设置页暂未提供该控件，仅可经 `config.yaml` 或 `PATCH /api/v1/admin/config` 修改）。
 
-> **Webhook 验签开关（应急）**：`hook.verify_signature`（默认 `true`，运行期键同名）控制是否校验 Webhook 签名。仅在应急排障（例如 Webhook Secret 不一致导致 `reason=bad_signature`）时通过 `config.yaml` 或 `PATCH /api/v1/admin/config`（`{"hook.verify_signature": false}`）显式关闭；关闭后所有合法仓库的 Webhook 将跳过签名校验放行，每次放行记录 `event=webhook.signature_skipped` WARN 日志（含 platform/repo/eventName/deliveryId/requestId），存在被伪造请求触发部署的风险，排障完成后请立即恢复为 `true`。关闭后仍需存在该 `owner/repo` 的仓库绑定且绑定凭据的平台与请求平台匹配，未知仓库（无绑定）仍返回 401（`reason=unknown_repo`）；服务启动时若该开关为 `false`，会额外记录一次 `event=webhook.signature_verification_disabled` WARN 启动告警。
+> **Webhook 验签开关（应急）**：`hook.verify_signature`（默认 `true`，运行期键同名）控制是否校验 Webhook 签名。仅在应急排障（例如 Webhook Secret 不一致导致 `reason=bad_signature`）时通过 `config.yaml` 或 `PATCH /api/v1/admin/config`（`{"hook.verify_signature": false}`）显式关闭；系统设置页暂未提供该开关控件。关闭后所有合法仓库的 Webhook 将跳过签名校验放行，每次放行记录 `event=webhook.signature_skipped` WARN 日志（含 platform/repo/eventName/deliveryId/requestId），存在被伪造请求触发部署的风险，排障完成后请立即恢复为 `true`。关闭后仍需存在该 `owner/repo` 的仓库绑定且绑定凭据的平台与请求平台匹配，未知仓库（无绑定）仍返回 401（`reason=unknown_repo`）；服务启动时若该开关为 `false`，会额外记录一次 `event=webhook.signature_verification_disabled` WARN 启动告警。
 
 ### 仓库分支内容配置（`gitage.config.*`）
 
@@ -173,6 +173,8 @@ docker compose up -d --build
 ```
 
 > compose 将 `./config.yaml` 挂载到容器 `/app/config.yaml` 并以 `--config /app/config.yaml` 启动；生产请务必在 `config.yaml` 中设置 `security.master_key` 与 `server.public_url`。
+>
+> Dockerfile 的前端构建阶段目前仍使用 yarn（`COPY web/package.json web/yarn.lock`、`yarn install` / `yarn build`）；本地开发、构建脚本（`build.sh`/`build.ps1` 调用 `pnpm run build`）与仓库跟踪的锁文件（`pnpm-lock.yaml`）以 pnpm 为准。
 
 ## 开发
 
@@ -181,7 +183,7 @@ docker compose up -d --build
 go run ./cmd/gitage --config config.yaml
 
 # 前端开发服务器（代理 /api、/raw、/hook、/healthz 到 127.0.0.1:1997）
-cd web && yarn dev
+cd web && pnpm dev
 ```
 
 > 注意：同一时间只运行一个开发服务器实例。
@@ -213,10 +215,10 @@ cd web && yarn dev
 go test ./... -count=1
 
 # 前端类型检查与构建
-cd web && yarn type-check && yarn build
+cd web && pnpm type-check && pnpm build
 
 # E2E（Playwright，使用系统已安装的 Chrome：channel: 'chrome'，无 Edge 回退）
-cd e2e && yarn install && yarn test
+cd e2e && pnpm install && pnpm test
 ```
 
 测试方案、用例清单与执行结果见 `_bmad-output/implementation-artifacts/`。
@@ -228,7 +230,7 @@ cd e2e && yarn install && yarn test
 - 我的管理（需登录）：`/api/v1/me/profile`（GET/PATCH）、`/me/password`（PUT）、`/me/sessions`（含 `DELETE /me/sessions/:id`）、`DELETE /me/identities/:id`、`/me/credentials`（含 `/:id/test`、`/:id/repos`、`/:id/branches`）、`/me/repositories`（含 `/:id/hook`、`/:id/deploy`、`/:id/config`、`/:id/visibility` GET/PUT）、`/me/deploy-tasks`（含 `POST /me/deploy-tasks/:id/retry`）
 - 系统管理（需 admin）：`/api/v1/admin/users`（含 `/:id/approve`、`/:id/sessions`、`/:id/reset-password`、`/:id/toggle`）、`/admin/sessions`（GET/DELETE `/admin/sessions/:id`）、`/admin/credentials`（含 `/:id/toggle`）、`/admin/repositories`（含 `/:id/transfer`）、`/admin/deploy-tasks`、`/admin/config`、`/admin/audit-logs`（含 `/export`）、`/admin/health`、`/admin/logs/tail`、`/admin/cache/rebuild`
 - 兼容端点：`POST /hook/`、`GET|HEAD /raw/:user/:project/:branchKey/*`（`?download` 需开启 `content.allow_download`，否则 403；`Range`、`ETag`、目录 302）
-- 配置项说明见 `config.example.yaml`；运行期配置项（设置键与默认值）可在管理后台「系统设置」或 `GET/PATCH /api/v1/admin/config` 查看与修改
+- 配置项说明见 `config.example.yaml`；运行期配置项（设置键与默认值）可通过 `GET/PATCH /api/v1/admin/config` 查看与修改，大部分也在管理后台「系统设置」页面提供控件；`hook.verify_signature`（Webhook 验签应急开关）目前仅可通过 `config.yaml` 或 `PATCH /api/v1/admin/config` 修改，系统设置页暂未提供控件
 
 ### 仓库绑定 Hook 名称（`hookName`）
 

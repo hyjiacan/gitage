@@ -135,7 +135,8 @@ deploy:
 
 hook:
   auto_sync: true               # 启动/凭据变更/新增绑定与手动注册时幂等维护平台 Webhook；更新绑定仅写库，名称变更需重新注册同步（hook.auto_sync）
-  # 是否校验 Webhook 签名（默认 true；运行期可改：hook.verify_signature）。
+  # 是否校验 Webhook 签名（默认 true；运行期可改：hook.verify_signature；仅可经 config.yaml 或
+  # PATCH /api/v1/admin/config 修改，管理后台「系统设置」页暂未提供该控件）。
   # 仅在应急排障（如 Secret 不一致）时显式设为 false 跳过验签：关闭后任何来源都可伪造 Webhook 触发部署，
   # 每次放行都会记录 WARN 日志（webhook.signature_skipped），排障完成后请尽快恢复为 true。
   # 关闭后仍需存在该 owner/repo 绑定且凭据平台匹配，未知仓库仍返回 401；启动时该开关为 false 会记录

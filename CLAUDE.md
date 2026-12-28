@@ -28,7 +28,8 @@ See `README.md` for the full feature list, configuration, API summary, and migra
 
 - `entries/`: `public.ts` and `admin.ts` mount points
 - `views/public/` and `views/admin/`: page components; `components/`, `api/`, `router/`, `stores/`, `utils/`, `styles/`
-- `web/dist/` is the built output embedded by `web/embed.go`. Do not hand-edit it; regenerate with `cd web && yarn build` when shipping frontend changes (it is excluded from review-only changes in this workspace).
+- `web/dist/` is the built output embedded by `web/embed.go`. Do not hand-edit it; regenerate with `cd web && pnpm build` when shipping frontend changes (it is excluded from review-only changes in this workspace).
+- Dependency manager: pnpm is the canonical package manager (`web/pnpm-lock.yaml`, `e2e/pnpm-lock.yaml`, lockfileVersion 9.0; `build.sh`/`build.ps1` run `pnpm run build`). Both `web/` and `e2e/` still contain legacy `yarn.lock` files, and the Dockerfile web-build stage currently still uses yarn (`yarn install --frozen-lockfile` / `yarn build`).
 
 ### Runtime directories
 
@@ -57,15 +58,15 @@ go build -o gitage ./cmd/gitage
 ./build.sh          # or .\build.ps1 on Windows
 ./dist/gitage-windows-amd64.exe version   # prints "gitage <version>" (manual go build prints "gitage dev")
 
-# Frontend (use yarn, never npm)
+# Frontend (use pnpm; Dockerfile web-build stage still uses yarn for now)
 cd web
-yarn install
-yarn type-check
-yarn build
-yarn dev    # only one dev server at a time; proxies /api /raw /hook /healthz to 127.0.0.1:1997
+pnpm install
+pnpm type-check
+pnpm build
+pnpm dev    # only one dev server at a time; proxies /api /raw /hook /healthz to 127.0.0.1:1997
 
 # E2E (Playwright, uses system Chrome via channel: 'chrome'; no Edge fallback)
-cd e2e && yarn install && yarn test
+cd e2e && pnpm install && pnpm test
 ```
 
 ## Important Notes
