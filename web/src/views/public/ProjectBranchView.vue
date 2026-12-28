@@ -1167,7 +1167,7 @@ watch(
   grid-template-columns: 320px minmax(0, 1fr);
 }
 .doc-main :deep(.markdown-body) {
-  max-width: min(78ch, 100%);
+  max-width: min(90ch, 100%);
   width: 100%;
 }
 .catalog-pane {

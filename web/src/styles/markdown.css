@@ -4,7 +4,7 @@
   color: var(--text);
   overflow-wrap: anywhere;
   word-break: break-word;
-  max-width: min(78ch, 100%);
+  max-width: min(90ch, 100%);
   min-width: 0;
 }
 
